@@ -13,11 +13,10 @@ const source=`
 import {useState} from 'react';
 import {createRoot} from 'react-dom/client';
 import ReferenceExploration from './studio/reference-exploration.tsx';
-import {syncReferenceConsentAccount} from './lib/reference-session-consent.ts';
 import {useExplorationLoop} from './studio/use-exploration-loop.ts';
 import {createStudioState} from './lib/studio-state.ts';
 function FirstBatch(){const [connected,setConnected]=useState(false),[enabled,setEnabled]=useState(true),[state]=useState(()=>createStudioState({userId:'${user}',projectId:'${project}'}));const loop=useExplorationLoop({userId:'${user}',projectId:'${project}',state,getState:()=>state,hasApiKey:connected,getApiKey:()=>connected?'sk-synthetic-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx':'',isAuthenticated:()=>true,enabled,idea:'Uma oficina nova, ainda sem briefing'});return <><button onClick={()=>setConnected(true)}>Conectar chave de teste</button><button onClick={()=>setEnabled(false)}>Sair das referências</button><button onClick={loop.resume}>Pedir mais propostas</button><output id="exploration-status">{loop.status}</output></>;}
-function Demo(){const [userId,setUser]=useState('${user}'),[projectId,setProject]=useState('${project}'),[epoch,setEpoch]=useState(0),[selected,setSelected]=useState([]),[used,setUsed]=useState([]);return <><button onClick={()=>setProject('00000000-0000-4000-8000-000000000004')}>Outro projeto</button><button onClick={()=>setUser('00000000-0000-4000-8000-000000000002')}>Outra conta</button><button onClick={()=>setUser('${user}')}>Conta inicial</button><button onClick={()=>{syncReferenceConsentAccount(sessionStorage,null);setEpoch(x=>x+1);}}>Sair e entrar</button><FirstBatch/><output id="used">{JSON.stringify(used)}</output><ReferenceExploration key={userId+projectId+epoch} userId={userId} projectId={projectId} idea="Quero divulgar uma aula de cerâmica" initialLimit={Number(new URLSearchParams(location.search).get('limite'))||undefined} selectedOrigins={selected} onContinue={()=>setEpoch(x=>x+1)} onUseReference={async(reference,file)=>{setSelected(items=>[...items,reference.originUrl]);setUsed(items=>[...items,{userId,projectId,id:reference.id,size:file.size}]);}}/></>};createRoot(document.getElementById('root')).render(<Demo/>);`;
+function Demo(){const [userId,setUser]=useState('${user}'),[projectId,setProject]=useState('${project}'),[epoch,setEpoch]=useState(0),[selected,setSelected]=useState([]),[used,setUsed]=useState([]);return <><button onClick={()=>setProject('00000000-0000-4000-8000-000000000004')}>Outro projeto</button><button onClick={()=>setUser('00000000-0000-4000-8000-000000000002')}>Outra conta</button><button onClick={()=>setUser('${user}')}>Conta inicial</button><button onClick={()=>{setEpoch(x=>x+1);}}>Sair e entrar</button><FirstBatch/><output id="used">{JSON.stringify(used)}</output><ReferenceExploration key={userId+projectId+epoch} userId={userId} projectId={projectId} idea="Quero divulgar uma aula de cerâmica" initialLimit={Number(new URLSearchParams(location.search).get('limite'))||undefined} selectedOrigins={selected} onContinue={()=>setEpoch(x=>x+1)} onUseReference={async(reference,file)=>{setSelected(items=>[...items,reference.originUrl]);setUsed(items=>[...items,{userId,projectId,id:reference.id,size:file.size}]);}}/></>};createRoot(document.getElementById('root')).render(<Demo/>);`;
 async function fixture(t,{holdFirst=false,initialLimit}={}) {
   const result=await build({stdin:{contents:source,loader:'jsx',resolveDir:fileURLToPath(new URL('../',import.meta.url))},bundle:true,write:false,format:'esm',platform:'browser',target:'es2022',jsx:'automatic',loader:{'.css':'empty'},define:{'process.env.NODE_ENV':'"test"'}});
   const server=createServer((req,res)=>{if(req.url==='/fixture.js'){res.setHeader('content-type','text/javascript');res.end(result.outputFiles[0].text);}else{res.setHeader('content-type','text/html');res.end('<main id="root"></main><script type="module" src="/fixture.js"></script>');}});
@@ -49,12 +48,12 @@ async function fixture(t,{holdFirst=false,initialLimit}={}) {
   await page.goto(initialLimit?`${origin}?limite=${initialLimit}`:origin);return {page,searches,previews,external,release,generations};
 }
 const options={skip:!browserPath||!existsSync(browserPath),timeout:30000};
-test('busca automática avisa a pessoa, prioriza o histórico e só inclui imagens escolhidas',options,async t=>{
+test('busca automática prioriza o histórico e só inclui imagens escolhidas',options,async t=>{
   const {page,searches,previews}=await fixture(t);
-  await page.getByText(/busca no Pinterest e o carregamento de prévias são permitidos automaticamente/).waitFor();
-  assert.equal(await page.getByRole('button',{name:'Permitir nesta sessão'}).count(),0);
+  assert.equal(await page.getByRole('button',{name:/Permitir nesta sessão|Permitir uso na geração|Retirar permissão de geração/}).count(),0);
   await page.getByRole('heading',{name:'Usadas em posts que você aprovou'}).waitFor();
   await page.getByRole('checkbox',{name:'Escolher referência: Nova referência'}).waitFor();
+  assert.equal(await page.getByText(/prévia disponível após sua permissão|carregamento de prévias são permitidos automaticamente/i).count(),0);
   assert.equal(searches.length,1);assert.equal(searches[0].query,'Quero divulgar uma aula de cerâmica');assert.equal(await page.getByLabel('O que você quer explorar?').inputValue(),'');
   assert.deepEqual(await page.locator('.reference-results h3').allTextContents(),['Usada em post aprovado','Escolhida antes','Nova referência']);
   assert.deepEqual(JSON.parse(await page.locator('#used').textContent()),[],'prévia não escolhe pela pessoa');
@@ -90,7 +89,7 @@ test('busca reinicia no novo escopo após troca de projeto, conta e sessão',opt
     await result.waitFor();
     await assertEventually(()=>searches.length===count);
   }
-  assert.equal(await page.getByRole('button',{name:'Permitir nesta sessão'}).count(),0);
+  assert.equal(await page.getByRole('button',{name:/Permitir nesta sessão|Permitir uso na geração|Retirar permissão de geração/}).count(),0);
 });
 async function assertEventually(predicate){const until=Date.now()+5000;while(!predicate()){if(Date.now()>until)throw Error('busca esperada não observada');await new Promise(resolve=>setTimeout(resolve,25));}}
 test('digitar durante sugestão pendente não prende a busca manual',options,async t=>{

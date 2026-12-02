@@ -11,8 +11,7 @@ import {useObjectUrl} from './use-object-url.ts';
 import {ReviewDisclosureBadge} from './image-review-disclosure';
 import MessageMarkdown from './message-markdown';
 import {createParallelJournalStore} from '../lib/parallel-exploration-journal.ts';
-import {prepareSelectedVisualCandidates,visualInputImages} from '../lib/selected-visual-input.ts';
-import {referenceConsentGranted} from '../lib/reference-session-consent.ts';
+import {hasExternalReferences,prepareSelectedVisualCandidates,visualInputImages} from '../lib/selected-visual-input.ts';
 import {referenceSchema} from '../lib/studio-domain.ts';
 import {fetchPrivateImage} from '../lib/private-image-fetch.ts';
 import {sha256Hex} from "../lib/browser-bytes.ts";
@@ -36,7 +35,7 @@ import type {StudioContext} from '@compor/agents-api/studio-chat';
 import { recordImageNotDispatched } from '../lib/image-dispatch-state.ts';
 import type { ImageWaitStatus } from '@compor/agents-api/image-tool-reservation';
 import type { ImageQualityReason } from '@compor/agents-api/image-tool-reservation';
-import {readReferenceAuthorityConsent} from '../lib/reference-authority-consent.ts';
+import {ensureReferenceAuthorityConsent,readReferenceAuthorityConsent} from '../lib/reference-authority-consent.ts';
 import {parseVisualInputManifest,type VisualInputManifest} from '@compor/agents-api/visual-input-contract';
 import {assertReferenceVisualCapability,type VisualAuthorityScope} from '../lib/reference-visual-authority.ts';
 
@@ -87,15 +86,21 @@ async function requestVisualSnapshot(scope:{userId:string;projectId:string;conve
  const journal=createParallelJournalStore();
  try{return await journal.loadRequestVisualSnapshot(scope);}finally{journal.close();}
 }
-async function prepareRequestVisuals(state:StudioState,conversationId:string|undefined,requestId:string,loadReference:(id:string)=>Promise<StoredImage|null|undefined>,allowAuthorizedExtras:boolean) {
+async function prepareRequestVisuals(state:StudioState,conversationId:string|undefined,requestId:string,loadReference:(id:string)=>Promise<StoredImage|null|undefined>,allowAuthorizedExtras:boolean,authorizeExternal?:()=>boolean) {
  if(!conversationId)throw Error('Abra a conversa deste post para enviar as imagens selecionadas.');
  if(!allowAuthorizedExtras&&state.references.some(reference=>reference.source&&('originUrl' in reference.source||reference.source.kind==='generated')))throw Error('Referências externas ou geradas ainda não estão disponíveis neste fluxo. Remova-as para continuar com seus uploads.');
- let externalConsent=false;try{externalConsent=referenceConsentGranted(sessionStorage,state.userId)&&Boolean(readReferenceAuthorityConsent(state.userId));}catch{}
+ const useExternal=hasExternalReferences(state.references);
+ const externalConsent=useExternal&&Boolean(authorizeExternal||readReferenceAuthorityConsent(state.userId));
  const snapshot=await prepareSelectedVisualCandidates({references:state.references,projectId:state.projectId,externalConsent,maxBytes:1024*1024,loadReference:async id=>{
   const stored=await loadReference(id),metadata=referenceSchema.safeParse(stored?.metadata);
   return stored&&metadata.success?{file:stored.file,metadata:metadata.data}:null;
  }});
- const visualImages=await visualInputImages(snapshot),journal=createParallelJournalStore();
+ const visualImages=await visualInputImages(snapshot);
+ if(useExternal&&authorizeExternal){
+  try{await ensureReferenceAuthorityConsent(state.userId,authorizeExternal);}
+  catch{throw Error('Não foi possível preparar as referências do Pinterest. Confira as imagens e envie novamente.');}
+ }
+ const journal=createParallelJournalStore();
  try{await journal.saveRequestVisualSnapshot({userId:state.userId,projectId:state.projectId,conversationId,requestId},snapshot);}finally{journal.close();}
  return {visualInput:snapshot.manifest,visualImages};
 }
@@ -456,7 +461,10 @@ export default function StudioChat({
       if(!credentialIsCurrent())throw Error('A fonte da IA mudou. A tentativa anterior foi preservada.');
     }
     if(visual!==undefined&&visualAuthorityHeaders)assertReferenceVisualCapability(state.userId,visual,authorityHeaders);
-    if(typeof mode==='function')mode();
+    if(typeof mode==='function'){
+      controller.signal.throwIfAborted();
+      mode();
+    }
     const transport={path,body,key,conversationId,authorityHeaders,signal:controller.signal,credentialSource,credentialIsCurrent};
     return mode==='inspection'?sendStudioChatRequest(transport,true):sendStudioChatRequest(transport);
   }
@@ -829,7 +837,8 @@ export default function StudioChat({
       if(!available.hasApiKey||available.busy||available.pending||available.localBlocked||available.message.trim()||inspectionLock.current)return;
       const before=getState();
       if(referenceFingerprint(before)!==referenceSet||referenceContext(before)!==referenceContextValue||!before.references.length||!getCurrentDraft(before)||before.adjustments.some(item=>!['completed','failed'].includes(item.status)))return;
-      if(selectedVisualsAvailable&&before.references.every(reference=>!reference.source))return;
+      if(selectedVisualsAvailable&&(before.references.every(reference=>!reference.source)||
+        hasExternalReferences(before.references)&&!readReferenceAuthorityConsent(before.userId)))return;
       const existing=referenceRecord(),round=readReferenceRound(before);
       if(existing===null||!round||round.fingerprint!==referenceSet||existing?.status==='submitted')return;
       let prepared=false,submitted=false;
@@ -935,7 +944,9 @@ export default function StudioChat({
       const feedback=before.references.length?await loadReadinessFeedback(before.projectId,before.references,fetch,conversationId==='references'?undefined:conversationId):{referenceFeedback:[],accountHints:[],availability:'available' as const};
       const baseId=storedBase?selected?.pieceId:null;
       const anchorId=storedAnchor&&anchorFrame&&anchorFrame.id!==baseId?anchorFrame.id:null;
-      const visuals=selectedVisualsAvailable?await prepareRequestVisuals(before,conversationId,requestId,loadReference,Boolean(createVisualAuthoritySnapshot)):null;
+      const requestIsCurrent=()=>mounted.current&&credentialIsCurrent()&&visualIsCurrent()&&
+        isCurrent?.()!==false&&getState().revision===before.revision;
+      const visuals=selectedVisualsAvailable?await prepareRequestVisuals(before,conversationId,requestId,loadReference,Boolean(createVisualAuthoritySnapshot),requestIsCurrent):null;
       assertInitialPostIsCurrent();
       if(visuals&&createVisualAuthoritySnapshot){if(!conversationId)throw Error('Abra a conversa para confirmar a seleção.');await createVisualAuthoritySnapshot({userId:state.userId,projectId:state.projectId,conversationId,requestId,batchId:null,purpose:'artwork'},visuals.visualInput);}
       const visualReferences=[...(selectedVisualsAvailable?[]:before.references),...(baseId?[{id:baseId}]:[]),...(anchorId?[{id:anchorId}]:[])];
@@ -1436,16 +1447,18 @@ export default function StudioChat({
       const reservation={projectId:state.projectId,pieceId:target.pieceId,version:target.version,attemptId:action.attemptId,actionBinding:action.actionBinding};
       const artworkInput=action.artworkInput;
       async function dispatchImage(){
-        try {
-          if (localStorage.getItem(imageSubmissionMarker)) throw Error();
-          localStorage.setItem(imageSubmissionMarker, action.requestId);
-          if (localStorage.getItem(imageSubmissionMarker) !== action.requestId) throw Error();
-        } catch { throw Error("Não foi possível preservar o estado da geração. Nenhuma imagem foi enviada."); }
         return api("/api/agent/image", {
           ...reservation,
           ...(artworkInput?.visualInput&&createVisualAuthoritySnapshot?{requestId:action.requestId}:{}),
           explicitApproval: true,
           artworkInput,
+        },()=>{
+          if(!waitingIsCurrent())throw Error('O contexto mudou antes do envio da imagem.');
+          try {
+            if (localStorage.getItem(imageSubmissionMarker)) throw Error();
+            localStorage.setItem(imageSubmissionMarker, action.requestId);
+            if (localStorage.getItem(imageSubmissionMarker) !== action.requestId) throw Error();
+          } catch { throw Error('Não foi possível preservar o estado da geração. Nenhuma imagem foi enviada.'); }
         });
       }
       const clearUndispatched=()=>{

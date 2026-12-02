@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {grantReferenceAuthorityConsent,readReferenceAuthorityConsent,clearReferenceAuthorityConsent,readReferenceAuthorityWithdrawal,withdrawReferenceAuthorityConsent,inspectReferenceAuthorityWithdrawal} from '../lib/reference-authority-consent.ts';
+import {ensureReferenceAuthorityConsent,grantReferenceAuthorityConsent,readReferenceAuthorityConsent,clearReferenceAuthorityConsent,readReferenceAuthorityWithdrawal,withdrawReferenceAuthorityConsent,inspectReferenceAuthorityWithdrawal} from '../lib/reference-authority-consent.ts';
 const user='00000000-0000-4000-8000-000000000001',other='00000000-0000-4000-8000-000000000002';
 test('consentimento explícito fica somente em memória e é isolado por conta',async()=>{
  clearReferenceAuthorityConsent();let calls=0;const client={grant:async consentId=>{calls++;return {status:'granted',consentId,capability:'A'.repeat(43)};}};
@@ -45,4 +45,26 @@ test('consulta atrasada ou divergente não restaura capacidade nem sobrescreve n
  const lookup=inspectReferenceAuthorityWithdrawal(user,{consentState:consentId=>new Promise(resolve=>{release=()=>resolve({state:'active',consentId});})});
  await withdrawReferenceAuthorityConsent(user,{revoke:async consentId=>({status:'revoked',consentId})});release();await assert.rejects(lookup,/scope_changed/);assert.equal(readReferenceAuthorityWithdrawal(user).status,'revoked');
  await assert.rejects(inspectReferenceAuthorityWithdrawal(user,{consentState:async()=>({state:'revoked',consentId:other})}),/unconfirmed/);assert.equal(readReferenceAuthorityWithdrawal(user).status,'unknown');assert.equal(readReferenceAuthorityConsent(user),null);
+});
+
+test('pedidos explícitos da mesma conta compartilham e reaproveitam a autorização confirmada',async()=>{
+ clearReferenceAuthorityConsent();
+ let release;
+ let calls=0;
+ const client={grant:consentId=>new Promise(resolve=>{
+  calls++;
+  release=()=>resolve({status:'granted',consentId,capability:'A'.repeat(43)});
+ })};
+ let nextRequestCurrent=true;
+ const first=ensureReferenceAuthorityConsent(user,()=>true,client);
+ const second=ensureReferenceAuthorityConsent(user,()=>nextRequestCurrent,client);
+ assert.equal(calls,1);
+ assert.equal(readReferenceAuthorityConsent(user),null);
+ nextRequestCurrent=false;
+ release();
+ const consent=await first;
+ await assert.rejects(second,/scope_changed/);
+ assert.deepEqual(await ensureReferenceAuthorityConsent(user,()=>true,client),consent);
+ await assert.rejects(ensureReferenceAuthorityConsent(user,()=>false,client),/scope_changed/);
+ assert.equal(calls,1);
 });

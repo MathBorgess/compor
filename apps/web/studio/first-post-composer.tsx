@@ -37,7 +37,7 @@ export type FirstPostComposerProps = {
   references?: ReactNode;
   primaryAction: FirstPostAction;
   secondaryActions?: ReactNode;
-  notice?: { message: string; actions?: readonly FirstPostAction[] };
+  notice?: string;
   previewStatus?: string;
 };
 
@@ -179,10 +179,7 @@ export default function FirstPostComposer({
             </div>
 
             {notice && <div className="first-post-composer__notice">
-              <p role="status">{notice.message}</p>
-              {notice.actions && <div className="first-post-composer__inline-actions">
-                {notice.actions.map(action => <button key={action.label} type="button" className="studio-button-secondary" onClick={action.onClick} disabled={action.disabled}>{action.label}</button>)}
-              </div>}
+              <p role="status">{notice}</p>
             </div>}
 
             <div className="first-post-composer__submit">

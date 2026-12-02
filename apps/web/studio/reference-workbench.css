@@ -32,8 +32,6 @@
 .reference-source-control { display:grid;gap:8px;min-width:180px; }
 .reference-source-control select { width:100%;min-height:48px; }
 .reference-step .reference-exploration > :not(form):not(.reference-search-heading) { order:2; }
-.reference-step .reference-session-consent { gap:16px;max-width:65ch; }
-.reference-step .reference-session-consent p { font-size:16px; }
 .reference-step .reference-result-groups { display:grid;gap:32px;min-width:0; }
 .reference-step .reference-result-groups > section { display:grid;gap:16px;min-width:0; }
 .reference-step .reference-result-groups > section > h2 { color:var(--studio-ink);font-size:20px; }

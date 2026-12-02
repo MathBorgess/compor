@@ -1,6 +1,6 @@
 "use client";
 import StudioIcon from "./studio-icon";
-import { useCallback, useEffect, useEffectEvent, useRef, useState, useSyncExternalStore, type ReactNode, type FormEvent } from "react";
+import { useCallback, useEffect, useEffectEvent, useRef, useState, type ReactNode, type FormEvent } from "react";
 import {StudioAppShell, StudioPanel } from "./studio-shell";
 import { useFirstPostReview, useStudioNavigation, useStudioPostAddress } from "./use-studio-navigation";
 import {useProjectNameDisclosure} from "./project-name-tooltip";
@@ -85,8 +85,6 @@ import {useFirstPostRequest} from "./use-first-post-request";
 import {useFirstPostGeneration} from './use-first-post-generation';
 import {composerMaterial,useComposerReferences} from './use-composer-references';
 import {postRequestTextIsValid,suggestFirstPostContext} from '../lib/first-post-intent';
-import {readReferenceAuthorityConsent,subscribeReferenceAuthorityConsent} from '../lib/reference-authority-consent';
-import {referenceConsentGranted} from '../lib/reference-session-consent';
 import StudioDialog from "./studio-dialog";
 import StudioLoading from "./studio-loading";
 import { rootRoute, useStudioRoute, type StudioRoute } from "../lib/studio-route";
@@ -459,16 +457,12 @@ function ProjectStudio({
   const [creatingPost,setCreatingPost]=useState(false),[deletingPost,setDeletingPost]=useState(false);
   const {request:initialPostRequest,stageRequest:stageFirstPostRequest}=useFirstPostRequest();
   const bootstrappedFirstPost=useRef(false);
-  const hasPinterestConsent=useSyncExternalStore(subscribeReferenceAuthorityConsent,()=>{
-    try{return referenceConsentGranted(sessionStorage,userId)&&Boolean(readReferenceAuthorityConsent(userId));}
-    catch{return false;}
-  },()=>false);
   const [productPhoto,setProductPhoto]=useState<{pieceId:string;referenceId:string}|null>(null);
   const [postDeleteTarget,setPostDeleteTarget]=useState<{pieceId:string;name:string}|null>(null),[postDeleteError,setPostDeleteError]=useState('');
   const [explorationRequested,setExplorationRequested]=useState(false);
   const [recoveredCompletions,setRecoveredCompletions]=useState(0);
   const [proposalCheck,setProposalCheck]=useState<number|null>(null);
-  const [parallelGesture,setParallelGesture]=useState<{source:CredentialSource;epoch:number;scope:string}|null>(null);
+  const [parallelGesture,setParallelGesture]=useState<{source:CredentialSource;epoch:number;scope:string;expectedPlanRequestId?:string}|null>(null);
   const previousParallelAvailable=useRef(parallelAvailable);
   const [referenceTransition,setReferenceTransition]=useState(false);
   const referenceTransitionLock=useRef(false);
@@ -645,9 +639,10 @@ function ProjectStudio({
     const gesture=parallelGesture;
     if(!gesture)return;
     if(!usingParallel||!explorationVisible||gesture.source!==credentialSource||gesture.epoch!==credentialEpoch||gesture.scope!==referenceScope){setParallelGesture(null);return;}
-    if(hasApiKey&&explorationRequested&&parallel.epochReady){setParallelGesture(null);void parallelStart.current();}
+    if(hasApiKey&&explorationRequested&&parallel.epochReady){setParallelGesture(null);void parallelStart.current(gesture.expectedPlanRequestId);}
   },[parallelGesture,usingParallel,explorationVisible,credentialSource,credentialEpoch,referenceScope,hasApiKey,explorationRequested,parallel.epochReady]);
-  function requestProposals(){
+  function requestProposals(){runProposalRequest();}
+  function runProposalRequest(expectedPlanRequestId?:string){
     if(proposalsLocked||pendingTurn||usingParallel&&parallel.running)return;
     if(visualUnavailable){setNotice('O envio das imagens selecionadas está indisponível. Você pode continuar editando e consultar tentativas anteriores.');return;}
     if(selectedVisualsRequired&&!usingParallel){setNotice('A exploração com imagens selecionadas está indisponível. Consulte tentativas anteriores ou continue editando.');return;}
@@ -655,7 +650,7 @@ function ProjectStudio({
     const sequence=proposalRequest.current.sequence;proposalRequest.current.pending=true;
     setProposalCheck(sequence);
     const valid=()=>proposalRequest.current.sequence===sequence&&active.current&&isAuthenticated()&&document.visibilityState==='visible'&&document.hasFocus();
-    void (async()=>{try{const allowed=await checkReferenceAuthority();if(!valid())return;if(!allowed){setNotice('Consulte a seleção de referências antes de pedir novas propostas.');return;}if(usingParallel)setParallelGesture({source:credentialSource,epoch:credentialEpoch,scope:referenceScope});activateAI();setExplorationRequested(true);if(!usingParallel)void exploration.resume();}finally{if(proposalRequest.current.sequence===sequence){proposalRequest.current.pending=false;setProposalCheck(null);}}})();
+    void (async()=>{try{const allowed=await checkReferenceAuthority();if(!valid())return;if(!allowed){setNotice('Consulte a seleção de referências antes de pedir novas propostas.');return;}if(usingParallel)setParallelGesture({source:credentialSource,epoch:credentialEpoch,scope:referenceScope,expectedPlanRequestId});activateAI();setExplorationRequested(true);if(!usingParallel)void exploration.resume();}finally{if(proposalRequest.current.sequence===sequence){proposalRequest.current.pending=false;setProposalCheck(null);}}})();
   }
   async function inspectLegacyExploration(){
     const scope=referenceScope;setSerialInspection({scope,message:'Consultando tentativa anterior…'});
@@ -1727,7 +1722,7 @@ function ProjectStudio({
       );
     }
   }
-  const parallelRecovery=referencesOpen&&(!usingParallel||!explorationRequested||parallel.phase==='blocked'||parallel.paused||parallel.awaitingFeedback)&&<ParallelExplorationRecovery {...(referenceAuthorityEnabled?{createVisualAuthoritySnapshot,visualAuthorityHeaders}:{})} userId={userId} projectId={project.id} conversationId={referenceScope} credentialSource={credentialSource} credentialEpoch={credentialEpoch} replacementAvailable={usingParallel&&!visualUnavailable} allowReplacement={!referenceUploading&&usingParallel&&!visualUnavailable&&(!referenceAuthorityEnabled||authorityStatus==='ready')&&canUseProjectAI&&parallel.ready&&Boolean(s&&!s.adjustments.some(item=>!['completed','failed'].includes(item.status)))} getReplacementReferences={getReplacementReferences} generationFingerprint={s?JSON.stringify({idea,post:referenceScope==='references'?null:postContext(s,referenceScope),brief:s.brief,persona:s.persona,direction:s.direction,offerFacts:s.offerFacts,references:s.references}):undefined} getReplacementContext={async()=>{const value=session.get();if(!value)throw Error('context_unavailable');const state=conversationContext(value,referenceScope);const currentIdea=referenceScope==='references'?idea:postContext(state,referenceScope).message||idea;return parallelExplorationContext(state,project.id,referenceScope,currentIdea);}} getApiKey={getApiKey} isAuthenticated={isAuthenticated} onCompleted={async (...args)=>{await onExplorationCompleted(...args);if(active.current)setRecoveredCompletions(value=>value+1);}} onContinuePlan={!pendingTurn&&!referenceUploading&&canUseProjectAI&&usingParallel&&!parallel.running&&!visualUnavailable&&(!referenceAuthorityEnabled||authorityStatus==='ready')&&parallel.ready&&parallel.epochReady?requestProposals:undefined}/>;
+  const parallelRecovery=referencesOpen&&(!usingParallel||!explorationRequested||parallel.phase==='blocked'||parallel.paused||parallel.awaitingFeedback)&&<ParallelExplorationRecovery {...(referenceAuthorityEnabled?{createVisualAuthoritySnapshot,visualAuthorityHeaders}:{})} userId={userId} projectId={project.id} conversationId={referenceScope} credentialSource={credentialSource} credentialEpoch={credentialEpoch} replacementAvailable={usingParallel&&!visualUnavailable} allowReplacement={!referenceUploading&&usingParallel&&!visualUnavailable&&(!referenceAuthorityEnabled||authorityStatus==='ready')&&canUseProjectAI&&parallel.ready&&Boolean(s&&!s.adjustments.some(item=>!['completed','failed'].includes(item.status)))} getReplacementReferences={getReplacementReferences} generationFingerprint={s?JSON.stringify({idea,post:referenceScope==='references'?null:postContext(s,referenceScope),brief:s.brief,persona:s.persona,direction:s.direction,offerFacts:s.offerFacts,references:s.references}):undefined} getReplacementContext={async()=>{const value=session.get();if(!value)throw Error('context_unavailable');const state=conversationContext(value,referenceScope);const currentIdea=referenceScope==='references'?idea:postContext(state,referenceScope).message||idea;return parallelExplorationContext(state,project.id,referenceScope,currentIdea);}} getApiKey={getApiKey} isAuthenticated={isAuthenticated} onCompleted={async (...args)=>{await onExplorationCompleted(...args);if(active.current)setRecoveredCompletions(value=>value+1);}} onContinuePlan={!pendingTurn&&!referenceUploading&&canUseProjectAI&&usingParallel&&!parallel.running&&!visualUnavailable&&(!referenceAuthorityEnabled||authorityStatus==='ready')&&parallel.ready&&parallel.epochReady?runProposalRequest:undefined}/>;
   const explorationRecovery=<>{!exploration.parallelBlocked&&(exploration.awaitingFeedback ? <div className="studio-message studio-exploration-recovery" data-role="assistant"><p>Mostrei duas rodadas de propostas. Você já está satisfeito com alguma delas? Conte o que achou ou peça mais opções.</p>{exploration.resumeError && <p role="alert">{exploration.resumeError}</p>}{canUseProjectAI && <button type="button" className="studio-button-secondary" disabled={exploration.resuming} onClick={requestProposals}>{exploration.resuming?'Retomando…':'Gerar mais propostas'}</button>}</div> : exploration.blocked ? <div className="studio-exploration-recovery"><p role="status">{exploration.status}</p>{canUseProjectAI && <button type="button" onClick={requestProposals}>Consultar e retomar</button>}</div> : exploration.awaitingAnswer && <div className="studio-exploration-recovery"><p role="status">{exploration.status}</p>{canUseProjectAI && <button type="button" className="studio-button-secondary" onClick={requestProposals}>Gerar mais propostas</button>}</div>)}</>;
   const renderChat = (conversationId:string|undefined,intro=false,readOnly=false,referenceWorkbench=false) => (
     <StudioChat key={`${userId}:${project.id}:${conversationId??"legacy"}`} conversationId={conversationId} selectedVisualsAvailable={selectedVisualsAvailable} selectedVisualsRequired={selectedVisualsRequired} referenceAuthorityBlocked={referenceAuthorityEnabled&&authorityStatus!=='ready'} {...(referenceAuthorityEnabled?{checkReferenceAuthority,createVisualAuthoritySnapshot,visualAuthorityHeaders}:{})} portalTarget={conversationId===referenceScope&&referencesOpen?referenceChatTarget:null} intro={intro&&!(conversationId===referenceScope&&referenceChatTarget)} readOnly={readOnly} referenceWorkbench={referenceWorkbench||Boolean(conversationId===referenceScope&&referencesOpen)} allowReferenceAnalysis={!inFirstComposer&&referencesOpen&&(explorationRequested||Boolean(s?.references.length))&&!proposalsLocked&&conversationId===referenceScope} onReferenceWait={reportReferenceWait} onRevealArt={conversationId&&conversationId!=='references'?()=>setChatMinimized(true):undefined}
@@ -1958,7 +1953,7 @@ function ProjectStudio({
     onUpload={files=>{void addFiles(files);}} uploadDisabled={referenceTransition||referenceUploading||selectionBlocked} uploadStatus={referenceUploading?'Adicionando imagens à seleção…':referenceUploadFeedback?.scope===referenceScope?referenceUploadFeedback.message:undefined} selectionStatus={authorityPanel} recovery={parallelRecovery}
     onRequestProposals={requestProposals} proposalsDisabled={referenceTransition||referenceUploading||selectionBlocked||Boolean(proposalBlock)||proposalsRunning} proposalBlock={proposalBlock} proposalDisclosure={proposalDisclosure} proposalsRunning={proposalsRunning} proposalsLocked={proposalsLocked} onPauseProposals={()=>{proposalRequest.current.sequence++;proposalRequest.current.pending=false;setProposalCheck(null);setParallelGesture(null);exploration.pause();}} proposalPhase={exploration.phase} proposalProgress={exploration.progress} proposalStatus={referenceTransition?'Preservando a proposta para o post…':serialInspection?.scope===referenceScope&&proposalBlock?serialInspection.message:checkingProposal||parallelGesture!==null?'Verificando as condições para gerar propostas…':proposalsLocked&&usingParallel&&confirmedProposals>0?`${confirmedProposals} de 3 imagens confirmadas.`:explorationRequested?exploration.status:undefined} onScope={!embedded&&!preparing&&draft?wide=>{if(referenceUploadLock.current)return;exploration.pause();setExplorationRequested(false);setReferenceScope(wide?'references':draft.pieceId);}:undefined}
     selection={<>{referenceAuthorityEnabled&&!selectionBlocked&&<p>Seleção de referências confirmada.</p>}<ReferenceSelectionTray items={scopedReferences.map(reference=>({...reference,url:references.find(item=>item.id===reference.id)?.url,scopeLabel:s.projectReferenceIds.includes(reference.id)?'Do projeto':'Deste post',removeLabel:referenceScope==='references'?'Remover do projeto':s.projectReferenceIds.includes(reference.id)?'Deixar de usar neste post':'Remover deste post',...(referenceScope!=='references'&&!s.projectReferenceIds.includes(reference.id)?{onShare:()=>{void selectExistingReference(reference,'references').catch(()=>setNotice('Não foi possível confirmar o compartilhamento.'));}}:{})}))} availableShared={referenceScope==='references'?[]:s.references.filter(reference=>s.projectReferenceIds.includes(reference.id)&&!scopedReferences.some(item=>item.id===reference.id)).map(reference=>({...reference,url:references.find(item=>item.id===reference.id)?.url}))} onUseShared={referenceScope==='references'?undefined:useSharedReference} limit={STUDIO_LIMITS.references} onRemove={async id=>{await removeFile(id);}}/></>}
-    search={sourceControl=><ReferenceExploration active={!embedded||composerPanelOpen} initialLimit={embedded?3:undefined} authorityConsentRequired={referenceAuthorityEnabled} sourceControl={sourceControl} key={referenceScope} userId={userId} projectId={project.id} idea={referenceDiscoverySubject(s,referenceScope==='references'?idea:postContext(s,referenceScope).message||idea)} postFormat={referenceScope==='references'?undefined:activeFormat} selectedOrigins={selectedOrigins} onUseReference={useExploredReference} onRemoveReference={async originUrl=>{const reference=effectiveReferences(local.get(),referenceScope).find(item=>item.source&&'originUrl' in item.source&&item.source.originUrl===originUrl);if(!reference||!await removeFile(reference.id))throw Error('reference_removal_not_confirmed');}}/>}
+    search={sourceControl=><ReferenceExploration active={!embedded||composerPanelOpen} initialLimit={embedded?3:undefined} sourceControl={sourceControl} key={referenceScope} userId={userId} projectId={project.id} idea={referenceDiscoverySubject(s,referenceScope==='references'?idea:postContext(s,referenceScope).message||idea)} postFormat={referenceScope==='references'?undefined:activeFormat} selectedOrigins={selectedOrigins} onUseReference={useExploredReference} onRemoveReference={async originUrl=>{const reference=effectiveReferences(local.get(),referenceScope).find(item=>item.source&&'originUrl' in item.source&&item.source.originUrl===originUrl);if(!reference||!await removeFile(reference.id))throw Error('reference_removal_not_confirmed');}}/>}
     proposals={<section className="reference-workbench-proposals">{usingParallel&&parallel.progress&&<ParallelExplorationProgress progress={parallel.progress}/>}<ExplorationGallery projectId={project.id} completed={exploration.completed+recoveredCompletions} phase={exploration.phase} countdown={exploration.countdown} onUseReference={async (imageId,file,ordinal)=>{
       if(embedded&&composerGenerationInProgress())throw Error('post_preparing');
       if(!embedded||!draft||!proposalsRunning){await useGeneratedReference(imageId,file,ordinal);return;}
@@ -2021,13 +2016,11 @@ function ProjectStudio({
       setComposerPromptNotice({pieceId:draft.pieceId,message:'Confira a oferta e o público extraídos do seu pedido.'});
     } else setComposerPromptNotice({pieceId:draft.pieceId,message:'Você pode complementar a oferta e o público antes de gerar.'});
   }
-  function generateFromComposer(withoutPinterest=false) {
+  function generateFromComposer() {
     if(!s||!draft||!composerContext)return;
     return runComposerGeneration({
       scope:{pieceId:draft.pieceId,context:composerContext,expected:s,references:composerMaterials,proposal:composerReferences.picked,productPhotoId},
       canGenerate:canGenerateFirstPost&&!referenceUploading,
-      includePinterest:!withoutPinterest,
-      pinterestBlocked:needsPinterestConsent,
       getState:session.get,isActive:isStudioActive,
       isCurrentCredential:()=>composerCredential.current.source===credentialSource&&composerCredential.current.epoch===credentialEpoch,
       async stopExploration() {
@@ -2039,7 +2032,6 @@ function ProjectStudio({
         if(status==='absent')return (await parallel.pauseForPost())!=='unconfirmed';
         return ['completed','rejected','failed','quality_held','not_started'].includes(status);
       },
-      removeReference:removeFile,
       async commitProposal({imageId,file,ordinal},pieceId) {
         await useGeneratedReference(imageId,file,ordinal,pieceId);
         composerReferences.clear();
@@ -2057,8 +2049,6 @@ function ProjectStudio({
       },
     });
   }
-  const needsPinterestConsent=Boolean(inFirstComposer&&selectedVisualsAvailable&&referenceAuthorityEnabled&&
-    composerMaterials.some(item=>item.source&&'originUrl' in item.source)&&!hasPinterestConsent);
   const composerBusy=composerGenerating||referenceUploading;
   const composer=draft&&composerContext&&inFirstComposer&&<FirstPostComposer
     message={composerContext.message} onMessageChange={updateComposerMessage}
@@ -2080,13 +2070,7 @@ function ProjectStudio({
       {!canUseProjectAI&&<button type="button" className="studio-button-secondary" onClick={()=>setSettings('ai')}>Escolher IA</button>}
       <button type="button" className="studio-button-secondary studio-button-quiet" disabled={composerGenerating} onClick={manualComposer}>{composerNotice?.recover?'Abrir conversa':'Abrir no editor'}</button>
     </>}
-    notice={composerNotice||needsPinterestConsent||!canGenerateFirstPost&&notice?{
-      message:composerNotice?.message??(needsPinterestConsent?'Você pode autorizar o Pinterest ou retirar essas referências deste post para gerar.':notice),
-      actions:needsPinterestConsent?[
-        {label:'Abrir referências',onClick:openComposerReferences,disabled:composerBusy},
-        {label:'Retirar Pinterest e gerar',onClick:()=>{void generateFromComposer(true);},disabled:composerBusy||!canGenerateFirstPost||!composerContext.message.trim()},
-      ]:undefined,
-    }:undefined}
+    notice={composerNotice?.message??(!canGenerateFirstPost&&notice?notice:undefined)}
     previewStatus={composerGenerating?'Preparando seu pedido…':undefined}
     details={<ReviewDisclosureBadge compact />}
   />;

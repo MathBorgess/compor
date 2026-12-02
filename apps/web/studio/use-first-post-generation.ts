@@ -17,13 +17,10 @@ type ComposerScope = {
 type GenerationOptions = {
   scope: ComposerScope;
   canGenerate: boolean;
-  includePinterest: boolean;
-  pinterestBlocked: boolean;
   getState: () => StudioState | null;
   isActive: () => boolean;
   isCurrentCredential: () => boolean;
   stopExploration: () => Promise<boolean>;
-  removeReference: (id:string, pieceId:string) => Promise<boolean>;
   commitProposal: (proposal: ProposalPick, pieceId:string) => Promise<void>;
   send: (pieceId:string,instruction:string,onSettled:(sent:boolean)=>void) => void;
 };
@@ -34,15 +31,11 @@ export function useFirstPostGeneration(pieceId: string | undefined) {
   const [notice, setNotice] = useState<ComposerNotice | null>(null);
 
   async function generate(options: GenerationOptions) {
-    const {scope,includePinterest,canGenerate,pinterestBlocked,getState,isActive,isCurrentCredential} = options;
+    const {scope,canGenerate,getState,isActive,isCurrentCredential} = options;
     if(lock.current||!scope.context.message.trim()||!canGenerate)return;
     const report=(message:string,recover=false)=>{
       if(isActive())setNotice({pieceId:scope.pieceId,message,recover});
     };
-    if(includePinterest&&pinterestBlocked){
-      report('Autorize o uso das imagens do Pinterest antes de gerar.');
-      return;
-    }
     const referenceIds=new Set(scope.references.map(reference=>reference.id));
     const fingerprint=firstPostContextFingerprint(scope.expected,scope.pieceId);
     function sameRequest() {
@@ -70,13 +63,6 @@ export function useFirstPostGeneration(pieceId: string | undefined) {
       if(!sameRequest()){
         report('O pedido mudou enquanto as propostas eram pausadas. Revise o texto e gere novamente.');
         return;
-      }
-      if(!includePinterest){
-        for(const reference of scope.references){
-          if(!reference.source||!('originUrl' in reference.source))continue;
-          if(!sameRequest()||!await options.removeReference(reference.id,scope.pieceId))throw Error('reference_removal_not_confirmed');
-          referenceIds.delete(reference.id);
-        }
       }
       if(scope.proposal){
         if(!sameRequest())throw Error('reference_selection_changed');
