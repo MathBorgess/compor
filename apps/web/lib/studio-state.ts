@@ -1,7 +1,7 @@
 import {referenceSourceSchema,studioStateSchema, type StudioState, type StudioDraft, type PieceContent, type PieceFrame, type PostFormat, type BrandVoice, type CreativeField, type Approval, type DraftContext, type StudioReference, type StudioMark, type AdjustmentContext, type Adjustment, type AdjustmentResult, type ActionResult, type ActionReceipt, type StudioMessage, type StudioEvent, type CreativeCriterion, type CreativeDecision, type Persona, type Brief, type RequestStatus} from './studio-domain.ts';
 export type * from './studio-domain.ts';
 import { parseDirection, proposeCriterion, decideCriterion } from './studio-direction.ts';
-import {conversationDirection,effectiveReferences,emptyPostSettings,postContext,validatePostSettings} from './studio-post-context.ts';
+import {conversationDirection,effectiveReferences,emptyPostSettings,postContext,validatePostSettings} from './studio-post-projection.ts';
 import { audienceResolution } from './studio-context.ts';
 import { clampFrameCount, postFormatOption, resizeFrames } from './studio-post-formats.ts';
 import {carouselPlanJson} from './carousel-plan-json.ts';

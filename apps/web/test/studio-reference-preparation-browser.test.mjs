@@ -38,7 +38,7 @@ test('referências no primeiro projeto recuperam seleção e intenção e aceita
  await page.context().addCookies([sessionCookie(origin)]);
  page.setDefaultTimeout(12000);
 
- let savedProject,selectionAvailable=false,epochAvailable=false,revision=0;
+ let savedProject,savedPost,selectionAvailable=false,epochAvailable=false,revision=0;
  let state={version:1,references:[],projectReferenceIds:[],posts:[]};
  let sessionCheck,sessionUser=user;
  const receipts=new Map(),requests=[],errors=[];
@@ -58,7 +58,8 @@ test('referências no primeiro projeto recuperam seleção e intenção e aceita
    if(body){savedProject={id:project,title:body.title,revision:1};return route.fulfill({json:{project:savedProject}});}
    return route.fulfill({json:{projects:savedProject&&sessionUser===user?[savedProject]:[]}});
   }
-  if(path==='/api/pieces')return route.fulfill({json:{versions:[]}});
+  if(path==='/api/posts'&&body){savedPost={...body,deleted:false};return route.fulfill({json:{status:'created',post:savedPost}});}
+  if(path==='/api/pieces')return route.fulfill({json:{versions:[],posts:savedPost?[savedPost]:[]}});
   if(path==='/api/ai/credential-status')return route.fulfill({json:{defaultAvailable:false}});
   if(path==='/api/studio/explorations'&&request.method()==='GET')return route.fulfill({json:{images:[]}});
   if(path==='/api/studio/explorations/status')return route.fulfill({json:{status:'active'}});
@@ -91,16 +92,21 @@ test('referências no primeiro projeto recuperam seleção e intenção e aceita
  await page.goto(origin);
  await page.getByLabel('Nome do projeto',{exact:true}).fill('Oficina do Bairro');
  await button('Criar projeto e continuar').click();
- await page.getByRole('textbox',{name:'O que vamos divulgar?',exact:true}).fill('Inscrições para uma oficina de cerâmica');
- await button('Continuar').click();
- await button('Continuar para a IA').click();
- await button('Escolher depois').click();
- const upload=button('Enviar imagem'),proposals=button('Pedir 3 propostas');
+ await page.getByRole('textbox',{name:'O que você quer criar?',exact:true}).fill('Inscrições para uma oficina de cerâmica');
+ assert.ok(savedPost?.pieceId);
+ const references=page.getByRole('dialog',{name:'Referências deste post',exact:true});
+ const referenceButton=name=>references.getByRole('button',{name,exact:true});
+ async function openProposals(){
+  await button('Adicionar referências ao post').click();
+  await referenceButton('Propostas do Compor').click();
+ }
+ await openProposals();
+ const upload=referenceButton('Enviar imagem'),proposals=referenceButton('Pedir 3 propostas');
  await page.getByText(/Não foi possível verificar a seleção de referências/).waitFor();
  assert.equal(await upload.isDisabled(),true);
  assert.equal(await proposals.isDisabled(),true);
  selectionAvailable=true;
- await button('Consultar confirmação').click();
+ await referenceButton('Consultar confirmação').click();
  await page.getByText('Escolha uma IA para pedir propostas.',{exact:true}).waitFor();
  assert.equal(await proposals.isDisabled(),true);
  assert.equal(requests.filter(({path,op})=>path.endsWith('/reference-authority/selection')&&op==='write').length,0,'consultar não publica uma seleção');
@@ -129,16 +135,17 @@ test('referências no primeiro projeto recuperam seleção e intenção e aceita
  assert.equal(state.references[0].inputOrigin,'local-upload');
  assert.equal(requests.filter(({path})=>path.endsWith('/intent')||path.endsWith('/plan')).length,0);
 
- await button('Escolher IA').click();
+ await referenceButton('Propostas do Compor').click();
+ await referenceButton('Escolher IA').click();
  await page.getByRole('button',{name:/^Usar minha chave Conectar/}).click();
  await page.getByLabel('Chave OpenAI',{exact:true}).fill(syntheticKey);
  await button('Usar minha chave').click();
- await button('Continuar para referências').click();
+ await button('Voltar ao post').click();
+ await openProposals();
  await page.getByText('Não foi possível verificar a disponibilidade da exploração.',{exact:true}).waitFor();
  assert.equal(await proposals.isDisabled(),true);
  epochAvailable=true;
- await button('Verificar disponibilidade').click();
- assert.equal(await page.getByRole('combobox',{name:'Fonte',exact:true}).inputValue(),'search');
+ await referenceButton('Verificar disponibilidade').click();
  await proposals.and(page.locator(':enabled')).waitFor();
  const epochReads=()=>requests.filter(({path})=>path.endsWith('/intent/epoch')).length;
  const beforeFocus=epochReads();
@@ -161,8 +168,11 @@ test('referências no primeiro projeto recuperam seleção e intenção e aceita
  const plan=await planning,submission=plan.postDataJSON();
  assert.equal(plan.headers()['x-compor-openai-key']===syntheticKey,true);
  assert.equal(submission.op,'submit');
- assert.deepEqual(submission.visualInput.entries.map(item=>item.id),state.projectReferenceIds);
- assert.equal(submission.referenceImages.length,1);
+ assert.deepEqual(state.projectReferenceIds,[]);
+ const postSelection=state.posts.find(item=>item.pieceId===savedPost.pieceId);
+ assert.ok(postSelection?.referenceIds.length);
+ assert.deepEqual(submission.visualInput.entries.map(item=>item.id),postSelection.referenceIds);
+ assert.deepEqual(submission.referenceImages,[{id:postSelection.referenceIds[0],mime:'image/png',data:image}]);
  assert.equal(requests.filter(({path})=>path.endsWith('/intent')).length,1);
  const inspect=page.getByRole('region',{name:'Tentativa paralela anterior'}).getByRole('button',{name:'Consultar tentativa anterior',exact:true});
  await inspect.click();

@@ -1,7 +1,7 @@
-import * as z from '../lib/schema.ts';
+import * as z from './schema.ts';
 import type { ImageProposal } from '@compor/agents-api/image-proposal';
-import type { prepareArtworkInput, ArtworkConversion } from '../lib/studio-artwork-input';
-import type {SelectedVisualInput} from '../lib/selected-visual-input';
+import type { prepareArtworkInput, ArtworkConversion } from './studio-artwork-input';
+import type {SelectedVisualInput} from './selected-visual-input';
 type ArtworkInput=Awaited<ReturnType<typeof prepareArtworkInput>>;
 
 const usageSchema=z.object({input_tokens:z.optional(z.nullable(z.number())),output_tokens:z.optional(z.nullable(z.number()))});

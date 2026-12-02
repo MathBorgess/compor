@@ -7,14 +7,14 @@ import {browserModuleSource} from './browser-module-source.mjs';
 const browserPath=process.env.BROWSER_EXECUTABLE_PATH||'/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 
 test('transição em relógio virtual preserva pausa, recibos e gate de duas rodadas',{skip:!existsSync(browserPath)},async t=>{
- const server=createServer(async(request,response)=>{const files={'/journal.js':'../lib/parallel-exploration-journal.ts','/planner.js':'../../../packages/agents-api/src/exploration-plan-contract.mjs'};if(files[request.url]){response.setHeader('Content-Type','text/javascript');response.end(await browserModuleSource(new URL(files[request.url],import.meta.url)));}else response.end('<!doctype html>');});
+ const server=createServer(async(request,response)=>{const files={'/journal.js':'./parallel-exploration-journal-fixture.ts','/planner.js':'../../../packages/agents-api/src/exploration-plan-contract.mjs'};if(files[request.url]){response.setHeader('Content-Type','text/javascript');response.end(await browserModuleSource(new URL(files[request.url],import.meta.url)));}else response.end('<!doctype html>');});
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));t.after(()=>{server.closeAllConnections();return new Promise(resolve=>server.close(resolve));});
  const browser=await chromium.launch({executablePath:browserPath,headless:true});t.after(()=>browser.close());const page=await browser.newPage();await page.goto(`http://127.0.0.1:${server.address().port}`);
  const result=await page.evaluate(async()=>{
-  const {createParallelJournalStore}=await import('/journal.js'),{validateExplorationPlan}=await import('/planner.js');
+  const {createParallelJournalFixtureStore}=await import('/journal.js'),{validateExplorationPlan}=await import('/planner.js');
   const id=n=>`00000000-0000-4000-8000-${String(n).padStart(12,'0')}`;
   const context={idea:'Oficina',offer:'',audience:'',goal:'',direction:'',offerFacts:[],accepted:[],rejected:[],feedback:[]},plan=validateExplorationPlan({version:1,items:[1,2,3].map(position=>({position,creativePrompt:`caminho ${position}`,composition:`composição ${position}`,contrast:`contraste ${position}`,differenceFromOthers:`diferença ${position}`}))},context);
-  const store=createParallelJournalStore(),gates={visible:true,sessionActive:true,originalCredential:true,generationAllowed:true,questionResolved:true,feedbackAllowed:true,noOtherPending:true};
+  const store=createParallelJournalFixtureStore(),gates={visible:true,sessionActive:true,originalCredential:true,generationAllowed:true,questionResolved:true,feedbackAllowed:true,noOtherPending:true};
   async function complete(round,expectedEpoch){
    const scope={userId:id(1),projectId:id(2),batchId:id(10+round)},intentId=id(20+round),imageIds=[1,2,3].map(n=>id(30+round*3+n));
    let prep=await store.createBeforePlanning({version:1,...scope,conversationId:'references',planRequestId:id(50+round),credentialSource:'byok',intentId,expectedEpoch,planSubmitted:false,revocationRequested:false,imageIds,context,plan:null,stage:'planning',revision:0});

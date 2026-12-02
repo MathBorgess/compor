@@ -1,14 +1,20 @@
 "use client";
+import type {InitialPostRequest} from "./use-first-post-request";
 import {conversationContext,postContext,postFormatOf} from '../lib/studio-post-context';
 import {scheduleSelectionReading} from '../lib/selection-reading-timer';
 import { useEffect, useRef, useState, type RefObject, type ReactNode, type FormEvent } from "react";
-import {byokJsonHeaders} from '../lib/openai-byok-transport.ts';
+import {sendStudioChatRequest} from '../lib/studio-chat-client';
 import {createPortal} from 'react-dom';
 import {conversationMessages} from '../lib/studio-workflow';
 import {useConversationDraft} from './use-conversation-draft';
 import {useObjectUrl} from './use-object-url.ts';
 import {ReviewDisclosureBadge} from './image-review-disclosure';
 import MessageMarkdown from './message-markdown';
+import {createParallelJournalStore} from '../lib/parallel-exploration-journal.ts';
+import {prepareSelectedVisualCandidates,visualInputImages} from '../lib/selected-visual-input.ts';
+import {referenceConsentGranted} from '../lib/reference-session-consent.ts';
+import {referenceSchema} from '../lib/studio-domain.ts';
+import {fetchPrivateImage} from '../lib/private-image-fetch.ts';
 import {sha256Hex} from "../lib/browser-bytes.ts";
 import {
   prepareAdjustment,
@@ -27,7 +33,7 @@ import { referenceImagesForRequest } from "../lib/studio-reference-images.ts";
 import { submitOnEnter } from "../lib/submit-on-enter.ts";
 import {offerContext} from '../lib/studio-context.ts';
 import type {StudioContext} from '@compor/agents-api/studio-chat';
-import { imageRejectedBeforeDispatch,recordImageNotDispatched } from '../lib/image-dispatch-state.ts';
+import { recordImageNotDispatched } from '../lib/image-dispatch-state.ts';
 import type { ImageWaitStatus } from '@compor/agents-api/image-tool-reservation';
 import type { ImageQualityReason } from '@compor/agents-api/image-tool-reservation';
 import {readReferenceAuthorityConsent} from '../lib/reference-authority-consent.ts';
@@ -41,9 +47,30 @@ import type { SaveDraftInput } from '../lib/studio-journey-controller';
 import { uuid, errorMessage, type ImageSelection } from './studio-ui-types';
 import { parseTasteReply, quickReplyKey, readQuickReplies, rememberQuickReply, recordQuickReplyAnswer, quickReplyStatus, quickReplyMessage, QUICK_REPLY_ADJUST_PREFIX, type QuickReplyEntry, type QuickReplyOption } from '../lib/studio-quick-replies.ts';
 import TasteReadingCard from './studio-taste-reading';
-import { chatResponseSchema, pendingInspectionSchema, closedImageResponseSchema, errorResponseSchema, defaultCredentialNotSubmittedSchema, chatMarkerSchema, receiptSchema, type ChatResponse, type PendingInspection, type ImageAction, type ImageContext, type ImageReceipt, preparedImageTargetSchema, type PreparedImageTarget, type Usage, type Inspection } from './studio-chat-contract';
+import { closedImageResponseSchema, chatMarkerSchema, receiptSchema, type ChatResponse, type PendingInspection, type ImageAction, type ImageContext, type ImageReceipt, preparedImageTargetSchema, type PreparedImageTarget, type Usage, type Inspection } from '../lib/studio-chat-contract';
 import ImageAttemptNotice, { type ImageAttemptScreen } from './image-attempt-notice';
 const getCurrentDraft=(state:StudioState)=>state.drafts.find(item=>item.pieceId===state.selection?.pieceId&&item.baseVersion===state.selection.baseVersion)??null;
+function historyForChat(state:StudioState,conversationId:string|undefined) {
+  return conversationMessages(state,conversationId).filter(item=>item.role!=='system').slice(-30).map(({role,text})=>({role,text}));
+}
+function contextForChat(
+  state:StudioState, draft:StudioState['drafts'][number] | null, conversationId:string|undefined,
+  feedback:Awaited<ReturnType<typeof loadReadinessFeedback>>,
+  readiness:Omit<ReturnType<typeof assessReadiness>,'next'>,
+) {
+  return {
+    revision:state.revision, pieceId:draft?.pieceId??null,
+    baseVersion:draft?.baseVersion??0, expectedLatestVersion:draft?.expectedLatestVersion??0,
+    content:carouselCopyForChat(draft?.content), approval:draft?.approval??null,
+    brief:state.brief, persona:state.persona, direction:state.direction, ...offerContext(state),
+    ...(conversationId&&conversationId!=='references'?{postContext:postContext(state,conversationId)}:{}),
+    readiness, referenceFeedback:feedback.referenceFeedback,
+    accountReferenceHints:feedback.accountHints, feedbackAvailability:feedback.availability,
+    marks:state.marks.filter(mark=>mark.pieceId===draft?.pieceId&&mark.baseVersion===draft?.baseVersion),
+    references:state.references,
+  } satisfies StudioContext;
+}
+
 function matchesImageText(draft:StudioState['drafts'][number],input:NonNullable<ImageAction['artworkInput']>) {
   const text=input.literalText;
   const targetFrame=input.frame?draft.content.frames?.find(item=>item.id===input.frame?.id):undefined;
@@ -57,14 +84,12 @@ function contextDigest(state:StudioState) {
  return sha256Hex(referenceContext(state));
 }
 async function requestVisualSnapshot(scope:{userId:string;projectId:string;conversationId:string;requestId:string}) {
- const {createParallelJournalStore}=await import('../lib/parallel-exploration-journal.ts');
  const journal=createParallelJournalStore();
  try{return await journal.loadRequestVisualSnapshot(scope);}finally{journal.close();}
 }
 async function prepareRequestVisuals(state:StudioState,conversationId:string|undefined,requestId:string,loadReference:(id:string)=>Promise<StoredImage|null|undefined>,allowAuthorizedExtras:boolean) {
  if(!conversationId)throw Error('Abra a conversa deste post para enviar as imagens selecionadas.');
  if(!allowAuthorizedExtras&&state.references.some(reference=>reference.source&&('originUrl' in reference.source||reference.source.kind==='generated')))throw Error('Referências externas ou geradas ainda não estão disponíveis neste fluxo. Remova-as para continuar com seus uploads.');
- const [{prepareSelectedVisualCandidates,visualInputImages},{referenceConsentGranted},{createParallelJournalStore},{referenceSchema}]=await Promise.all([import('../lib/selected-visual-input.ts'),import('../lib/reference-session-consent.ts'),import('../lib/parallel-exploration-journal.ts'),import('../lib/studio-domain.ts')]);
  let externalConsent=false;try{externalConsent=referenceConsentGranted(sessionStorage,state.userId)&&Boolean(readReferenceAuthorityConsent(state.userId));}catch{}
  const snapshot=await prepareSelectedVisualCandidates({references:state.references,projectId:state.projectId,externalConsent,maxBytes:1024*1024,loadReference:async id=>{
   const stored=await loadReference(id),metadata=referenceSchema.safeParse(stored?.metadata);
@@ -111,13 +136,6 @@ type ImageHold = {screen:'none'} | {
   sameProject:boolean;
   projectId:string;
   projectTitle:string;
-};
-export type InitialPostRequest={
-  pieceId:string;
-  credentialSource:CredentialSource;
-  credentialEpoch:number;
-  claim:()=>boolean;
-  isCurrent:()=>boolean;
 };
 const sourceNotice=(source:CredentialSource)=>source==='default'?'Esta tentativa começou com a IA do Compor. Volte a essa opção para consultá-la; ela não será reenviada.':'Esta tentativa começou com sua chave OpenAI. Reconecte a chave original para consultá-la; ela não será reenviada.';
 function imageReceiptFor(input:unknown,userId:string,projectId:string):ImageReceipt|null{
@@ -439,50 +457,8 @@ export default function StudioChat({
     }
     if(visual!==undefined&&visualAuthorityHeaders)assertReferenceVisualCapability(state.userId,visual,authorityHeaders);
     if(typeof mode==='function')mode();
-    const response = await fetch(path, {
-      method: "POST",
-      headers: { "content-type": "application/json",...authorityHeaders,...(credentialSource==='byok'?byokJsonHeaders(key):{}) },
-      body: JSON.stringify({ ...body, ...(conversationId&&path.startsWith("/api/studio/")?{conversationId}:{}) }),
-      signal: controller.signal,
-    });
-    if(!credentialIsCurrent())throw Error('A fonte da IA mudou. A tentativa anterior foi preservada.');
-    const input:unknown = await response.json();
-    if(!credentialIsCurrent())throw Error('A fonte da IA mudou. A tentativa anterior foi preservada.');
-    if(mode==='inspection'){if(!response.ok)throw Error('Consulta indisponível.');return pendingInspectionSchema.parse(input);}
-    const envelope = errorResponseSchema.parse(input);
-    if(response.status===503&&envelope.error==='default_credential_unavailable'){
-      const fresh=path==='/api/studio/chat'&&(body.op===undefined||body.op==='submit'||body.op==='reference_selection');
-      const proof=defaultCredentialNotSubmittedSchema.safeParse(input);
-      if(credentialSource==='default'&&fresh&&proof.success&&proof.data.requestId===body.requestId)return proof.data;
-      throw Error('A IA do Compor está indisponível. A tentativa anterior continua preservada para consulta.');
-    }
-    if (path === "/api/agent/image" && response.status === 502 && envelope.error === "result_unknown")
-      return uuid(envelope.assetId)
-        ? {status:"unknown",assetId:envelope.assetId,retryAutomatically:false}
-        : {status:"failed",closureReason:"result_unknown",providerOutcome:"unconfirmed",retryAutomatically:false};
-    if (path === "/api/agent/image" && imageRejectedBeforeDispatch(response.status,envelope.error))
-      return {status:"failed",error:"image_invalid_request"};
-    if (path === "/api/agent/image" && response.ok && (envelope.status === "busy" || envelope.status === "blocked"))
-      return {status:"failed",error:`image_${envelope.status}`};
-    if (
-      path === "/api/studio/chat" &&
-      body.op !== "poll" &&
-      [400, 401, 403, 404, 413].includes(response.status) &&
-      [
-        "invalid_request",
-        "unauthorized",
-        "invalid_origin",
-        "not_found",
-      ].includes(envelope.error ?? "")
-    )
-      return { status: "failed" };
-    if (!response.ok && response.status !== 202 && envelope.status !== "failed")
-      throw Error(
-        envelope.error === "turn_in_progress"
-          ? "Uma solicitação anterior ainda está em andamento."
-          : "Não foi possível concluir a consulta. O resultado pode estar incerto.",
-      );
-    return chatResponseSchema.parse(input);
+    const transport={path,body,key,conversationId,authorityHeaders,signal:controller.signal,credentialSource,credentialIsCurrent};
+    return mode==='inspection'?sendStudioChatRequest(transport,true):sendStudioChatRequest(transport);
   }
   async function inspectOrphaned(requestId:string) {
     if(inspectionLock.current||pollLock.current||busy||!canUseAI||!credentialIsCurrent())return;
@@ -885,9 +861,9 @@ export default function StudioChat({
         localStorage.setItem(referenceMarker,JSON.stringify({fingerprint:referenceSet,context:digest,requestId,status:'submitted',epoch:round.epoch,credentialSource}));
         remember(requestId);setPending(requestId);setPendingSource(credentialSource);availability.current.pending=requestId;
         const draft=getCurrentDraft(next);
-        const context={revision:next.revision,pieceId:draft?.pieceId??null,baseVersion:draft?.baseVersion??0,expectedLatestVersion:draft?.expectedLatestVersion??0,content:carouselCopyForChat(draft?.content),approval:draft?.approval??null,baseImageId:null,brief:next.brief,persona:next.persona,...offerContext(next),...(conversationId&&conversationId!=='references'?{postContext:postContext(next,conversationId)}:{}),direction:next.direction,readiness,referenceFeedback:feedback.referenceFeedback,accountReferenceHints:feedback.accountHints,feedbackAvailability:feedback.availability,marks:next.marks.filter(mark=>mark.pieceId===draft?.pieceId&&mark.baseVersion===draft?.baseVersion),references:next.references} satisfies StudioContext;
+        const context={...contextForChat(next,draft,conversationId,feedback,readiness),baseImageId:null};
         submitted=true;
-        const data=await api('/api/studio/chat',{op:'reference_selection',projectId:state.projectId,requestId,context,history:conversationMessages(before,conversationId).filter(item=>item.role!=='system').slice(-30).map(({role,text})=>({role,text})),referenceImages,...(visuals??{})});
+        const data=await api('/api/studio/chat',{op:'reference_selection',projectId:state.projectId,requestId,context,history:historyForChat(before,conversationId),referenceImages,...(visuals??{})});
         await handle(data,requestId);
       } catch(error) {
         if(credentialIsCurrent()){
@@ -905,10 +881,12 @@ export default function StudioChat({
   }
   useEffect(()=>{
     if(!initialPostRequest?.claim())return;
-    const instruction='Gere a arte e a legenda do primeiro post com o objetivo, a mensagem e o contexto do projeto já informados. Use a chamada para ação se estiver preenchida.';
+    const {instruction}=initialPostRequest;
     const approvedScope=initialPostRequest.credentialSource===credentialSource&&initialPostRequest.credentialEpoch===credentialEpoch;
     void (async()=>{
-      const submitted=approvedScope&&await submitText(instruction,{fromComposer:false,isCurrent:initialPostRequest.isCurrent});
+      let submitted=false;
+      try {submitted=approvedScope&&Boolean(await submitText(instruction,{fromComposer:false,isCurrent:initialPostRequest.isCurrent}));}
+      finally {initialPostRequest.onSettled(submitted);}
       if(!submitted&&mounted.current&&initialPostRequest.isCurrent()&&!availability.current.message.trim()){
         setMessage(instruction);
         setNotice(current=>current||'O pedido ficou pronto na conversa. Envie quando a IA estiver disponível.');
@@ -954,7 +932,7 @@ export default function StudioChat({
       assertInitialPostIsCurrent();
       if(!credentialIsCurrent()||!visualIsCurrent())return;
       if(!selected)throw Error("Selecione um post antes de conversar.");
-      const feedback=before.references.length?await loadReadinessFeedback(before.projectId,before.references,fetch,conversationId==='references'?undefined:conversationId):{referenceFeedback:[],accountHints:[],availability:'available'};
+      const feedback=before.references.length?await loadReadinessFeedback(before.projectId,before.references,fetch,conversationId==='references'?undefined:conversationId):{referenceFeedback:[],accountHints:[],availability:'available' as const};
       const baseId=storedBase?selected?.pieceId:null;
       const anchorId=storedAnchor&&anchorFrame&&anchorFrame.id!==baseId?anchorFrame.id:null;
       const visuals=selectedVisualsAvailable?await prepareRequestVisuals(before,conversationId,requestId,loadReference,Boolean(createVisualAuthoritySnapshot)):null;
@@ -1007,31 +985,12 @@ export default function StudioChat({
         hasVoice = Boolean(next.brandVoice && (next.brandVoice.tone.trim() || next.brandVoice.examples.trim() || next.brandVoice.avoid.trim())),
         {level, evidence, gaps, limitations} = assessReadiness({brief:next.brief,persona:next.persona,direction:next.direction,references:next.references,referenceFeedback:feedback.referenceFeedback}),
         context = {
-          revision: next.revision,
-          pieceId: draft?.pieceId ?? null,
-          baseVersion: draft?.baseVersion ?? 0,
-          expectedLatestVersion: draft?.expectedLatestVersion ?? 0,
-          content: carouselCopyForChat(draft?.content),
-          approval: draft?.approval ?? null,
+          ...contextForChat(next,draft,conversationId,feedback,{level,evidence,gaps,limitations}),
           baseImageId: baseId,
           ...(anchorId ? { anchorImageId: anchorId } : {}),
           ...(draftFormat !== 'single' ? { postFormat: draftFormat } : {}),
           ...(hasVoice && next.brandVoice ? { brandVoice: next.brandVoice } : {}),
           ...(draftFrames ? { frames: draftFrames, activeFrameId: activeFrameId ?? draftFrames[0]?.id ?? null } : {}),
-          brief: next.brief,
-          ...offerContext(next),...(conversationId&&conversationId!=='references'?{postContext:postContext(next,conversationId)}:{}),
-          persona: next.persona,
-          direction: next.direction,
-          readiness: {level, evidence, gaps, limitations},
-          referenceFeedback: feedback.referenceFeedback,
-          accountReferenceHints: feedback.accountHints,
-          feedbackAvailability: feedback.availability,
-          marks: next.marks.filter(
-            (mark) =>
-              mark.pieceId === draft?.pieceId &&
-              mark.baseVersion === draft?.baseVersion,
-          ),
-          references: next.references,
           projectTitleProvisional: next.projectTitleProvisional && projectRevision===1,
         } satisfies StudioContext;
       if(!beforeDispatch)submitted=true;
@@ -1040,10 +999,7 @@ export default function StudioChat({
         requestId,
         message: text.trim(),
         context,
-        history: conversationMessages(before,conversationId)
-          .filter(item=>item.role!=='system')
-          .slice(-30)
-          .map(({ role, text }) => ({ role, text })),
+        history:historyForChat(before,conversationId),
         referenceImages,
         ...(visuals??{}),
         // A quick reply starts a text-only turn; it never resumes a tool-enabled session.
@@ -1568,8 +1524,6 @@ export default function StudioChat({
       if (data.assetId) {
         setImageScreen(null);
         if(!uuid(data.assetId))throw Error("A referência da imagem não pôde ser confirmada.");
-        const { fetchPrivateImage } =
-          await import("../lib/private-image-fetch.ts");
         const image = await fetchPrivateImage(
           new URLSearchParams({
             projectId: state.projectId,

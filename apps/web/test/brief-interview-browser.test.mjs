@@ -8,6 +8,7 @@ import {chromium} from 'playwright-core';
 import {connectOwnOpenAiKey} from './openai-credentials.mjs';
 import {stopApp, waitForApp} from './wait-for-app.mjs';
 import {sessionCookie,sessionCookieHeaders} from './session-cookie.mjs';
+import {mockPostCatalog} from './mock-post-catalog.mjs';
 
 const browserPath = process.env.BROWSER_EXECUTABLE_PATH || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 const userId = '00000000-0000-4000-8000-000000000001';
@@ -48,7 +49,7 @@ async function app(t, {withReferences = false} = {}) {
     if (url.pathname === '/auth/session') return route.fulfill({json: {state: 'connected', userId}});
     if (url.pathname === '/api/ai/credential-status') return route.fulfill({json:{defaultAvailable:false}});
     if (url.pathname === '/api/projects') return route.fulfill({json: {projects: [{id: projectId, title: 'Direção opcional'}]}});
-    if (url.pathname === '/api/pieces' && request.method() === 'GET') return route.fulfill({json: {versions: []}});
+    if (url.pathname === '/api/pieces' && request.method() === 'GET') return route.fulfill({json: {versions:[],posts:[...catalog.records.values()]}});
     if (url.pathname === '/api/studio/references/history')return route.fulfill({json:{references:[]}});
     if (url.pathname === '/api/studio/references/signals' && request.postDataJSON().action === 'selected') {
       const body=request.postDataJSON();referenceSelectionSignals.push(body);
@@ -93,6 +94,7 @@ async function app(t, {withReferences = false} = {}) {
     }
     return route.continue();
   });
+  const catalog=await mockPostCatalog(page);
   return {page, origin, calls, errors, external, images, paging, selectionSignals, referenceSelectionSignals};
 }
 

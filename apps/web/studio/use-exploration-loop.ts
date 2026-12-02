@@ -6,6 +6,7 @@ import { createExplorationPrompt } from "@compor/agile-deliberation/exploration"
 import { pendingSelectionQuestion } from "../lib/studio-state";
 import type { StudioState } from "../lib/studio-domain";
 import {audienceResolution} from '../lib/studio-context.ts';
+import {createParallelJournalStore} from '../lib/parallel-exploration-journal.ts';
 import { markBeforeDispatch } from "../lib/exploration-pending";
 import { BATCH_SIZE,pendingSchema,readBatchProgress,recordBatchCompletion,nextBatch,freezeBatchWait,resumeBatchWait,reviewBatchProgress,resumeAfterFeedback,selectedExplorationKey,type BatchProgress } from "../lib/exploration-batch";
 import {readExplorationGate,readExplorationSignals,planningCriteria,planningFeedback} from '../lib/exploration-feedback.ts';
@@ -112,7 +113,6 @@ export function useExplorationLoop(props: LoopProps) {
         await navigator.locks.request(`compor-exploration:${props.userId}`, { signal: cancel.signal }, async () => {
           if (!active) return;
           // Check inside the same account lock used by the parallel flow.
-          const {createParallelJournalStore}=await import('../lib/parallel-exploration-journal.ts');
           const journal=createParallelJournalStore();
           try {if(await journal.loadPreparation(props.userId)){setParallelBlocked(true);stop('Há um lote paralelo anterior a consultar. A exploração sequencial permanece pausada.');return;}setParallelBlocked(false);}
           finally {journal.close();}

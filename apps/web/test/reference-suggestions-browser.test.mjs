@@ -17,8 +17,8 @@ import {syncReferenceConsentAccount} from './lib/reference-session-consent.ts';
 import {useExplorationLoop} from './studio/use-exploration-loop.ts';
 import {createStudioState} from './lib/studio-state.ts';
 function FirstBatch(){const [connected,setConnected]=useState(false),[enabled,setEnabled]=useState(true),[state]=useState(()=>createStudioState({userId:'${user}',projectId:'${project}'}));const loop=useExplorationLoop({userId:'${user}',projectId:'${project}',state,getState:()=>state,hasApiKey:connected,getApiKey:()=>connected?'sk-synthetic-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx':'',isAuthenticated:()=>true,enabled,idea:'Uma oficina nova, ainda sem briefing'});return <><button onClick={()=>setConnected(true)}>Conectar chave de teste</button><button onClick={()=>setEnabled(false)}>Sair das referências</button><button onClick={loop.resume}>Pedir mais propostas</button><output id="exploration-status">{loop.status}</output></>;}
-function Demo(){const [userId,setUser]=useState('${user}'),[projectId,setProject]=useState('${project}'),[epoch,setEpoch]=useState(0),[selected,setSelected]=useState([]),[used,setUsed]=useState([]);return <><button onClick={()=>setProject('00000000-0000-4000-8000-000000000004')}>Outro projeto</button><button onClick={()=>setUser('00000000-0000-4000-8000-000000000002')}>Outra conta</button><button onClick={()=>setUser('${user}')}>Conta inicial</button><button onClick={()=>{syncReferenceConsentAccount(sessionStorage,null);setEpoch(x=>x+1);}}>Sair e entrar</button><FirstBatch/><output id="used">{JSON.stringify(used)}</output><ReferenceExploration key={userId+projectId+epoch} userId={userId} projectId={projectId} idea="Quero divulgar uma aula de cerâmica" selectedOrigins={selected} onContinue={()=>setEpoch(x=>x+1)} onUseReference={async(reference,file)=>{setSelected(items=>[...items,reference.originUrl]);setUsed(items=>[...items,{userId,projectId,id:reference.id,size:file.size}]);}}/></>};createRoot(document.getElementById('root')).render(<Demo/>);`;
-async function fixture(t,{holdFirst=false}={}) {
+function Demo(){const [userId,setUser]=useState('${user}'),[projectId,setProject]=useState('${project}'),[epoch,setEpoch]=useState(0),[selected,setSelected]=useState([]),[used,setUsed]=useState([]);return <><button onClick={()=>setProject('00000000-0000-4000-8000-000000000004')}>Outro projeto</button><button onClick={()=>setUser('00000000-0000-4000-8000-000000000002')}>Outra conta</button><button onClick={()=>setUser('${user}')}>Conta inicial</button><button onClick={()=>{syncReferenceConsentAccount(sessionStorage,null);setEpoch(x=>x+1);}}>Sair e entrar</button><FirstBatch/><output id="used">{JSON.stringify(used)}</output><ReferenceExploration key={userId+projectId+epoch} userId={userId} projectId={projectId} idea="Quero divulgar uma aula de cerâmica" initialLimit={Number(new URLSearchParams(location.search).get('limite'))||undefined} selectedOrigins={selected} onContinue={()=>setEpoch(x=>x+1)} onUseReference={async(reference,file)=>{setSelected(items=>[...items,reference.originUrl]);setUsed(items=>[...items,{userId,projectId,id:reference.id,size:file.size}]);}}/></>};createRoot(document.getElementById('root')).render(<Demo/>);`;
+async function fixture(t,{holdFirst=false,initialLimit}={}) {
   const result=await build({stdin:{contents:source,loader:'jsx',resolveDir:fileURLToPath(new URL('../',import.meta.url))},bundle:true,write:false,format:'esm',platform:'browser',target:'es2022',jsx:'automatic',loader:{'.css':'empty'},define:{'process.env.NODE_ENV':'"test"'}});
   const server=createServer((req,res)=>{if(req.url==='/fixture.js'){res.setHeader('content-type','text/javascript');res.end(result.outputFiles[0].text);}else{res.setHeader('content-type','text/html');res.end('<main id="root"></main><script type="module" src="/fixture.js"></script>');}});
   await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));const origin=`http://127.0.0.1:${server.address().port}`;
@@ -39,12 +39,14 @@ async function fixture(t,{holdFirst=false}={}) {
     if(url.pathname==='/api/studio/references/history')return route.fulfill({json:{references:[{...pin('chosen','Escolhida antes'),approvedVersions:0,selectedAt:'2026-11-09T13:00:00.000Z'},{...pin('approved','Usada em post aprovado'),approvedVersions:2,selectedAt:'2026-11-09T12:00:00.000Z'}]}});
     if(url.pathname==='/api/studio/references/search'){
       searches.push(request.postDataJSON());if(holdFirst&&searches.length===1)await gate;
-      try{return await route.fulfill({json:{status:'ok',references:[pin('new','Nova referência'),pin('approved','Usada em post aprovado')]}});}catch{return;}
+      const references=[pin('new','Nova referência'),pin('approved','Usada em post aprovado')];
+      if(initialLimit)references.push(pin('more','Outra inspiração'),pin('last','Última inspiração'));
+      try{return await route.fulfill({json:{status:'ok',references}});}catch{return;}
     }
     if(url.pathname==='/api/studio/references/preview'){previews.push(request.postDataJSON());return route.fulfill({contentType:'image/png',body:pixels});}
     return route.continue();
   });
-  await page.goto(origin);return {page,searches,previews,external,release,generations};
+  await page.goto(initialLimit?`${origin}?limite=${initialLimit}`:origin);return {page,searches,previews,external,release,generations};
 }
 const options={skip:!browserPath||!existsSync(browserPath),timeout:30000};
 test('busca automática avisa a pessoa, prioriza o histórico e só inclui imagens escolhidas',options,async t=>{
@@ -58,6 +60,26 @@ test('busca automática avisa a pessoa, prioriza o histórico e só inclui image
   assert.deepEqual(JSON.parse(await page.locator('#used').textContent()),[],'prévia não escolhe pela pessoa');
   await page.getByRole('checkbox',{name:'Escolher referência: Nova referência'}).click();await page.getByRole('checkbox',{name:'Escolher referência: Nova referência',checked:true}).waitFor();
   assert.equal(previews.length,1);assert.equal(JSON.parse(await page.locator('#used').textContent()).length,1);
+});
+test('o seletor compacto limita três resultados entre grupos e expande preservando o foco',options,async t=>{
+  const {page}=await fixture(t,{initialLimit:3});
+  const titles=page.locator('.reference-results h3');
+  const initial=['Usada em post aprovado','Escolhida antes','Nova referência'];
+  await page.getByText('Mostrando 3 de 5 referências',{exact:true}).waitFor();
+  assert.deepEqual(await titles.allTextContents(),initial);
+  assert.equal(await page.getByText('Presente em 2 versões aprovadas',{exact:true}).count(),1);
+  const more=page.getByRole('button',{name:'Ver mais referências',exact:true});
+  assert.equal(await more.getAttribute('aria-expanded'),'false');
+  await more.click();
+  const less=page.getByRole('button',{name:'Ver menos referências',exact:true});
+  await page.getByText('Mostrando 5 de 5 referências',{exact:true}).waitFor();
+  assert.deepEqual(await titles.allTextContents(),[...initial,'Outra inspiração','Última inspiração']);
+  assert.equal(await less.getAttribute('aria-expanded'),'true');
+  assert.equal(await less.evaluate(el=>document.activeElement===el),true);
+  await page.getByLabel('O que você quer explorar?').fill('ateliê');
+  await page.getByRole('button',{name:'Buscar referências',exact:true}).click();
+  await page.getByText('Mostrando 3 de 5 referências',{exact:true}).waitFor();
+  assert.deepEqual(await titles.allTextContents(),initial);
 });
 test('busca reinicia no novo escopo após troca de projeto, conta e sessão',options,async t=>{
   const {page,searches}=await fixture(t);

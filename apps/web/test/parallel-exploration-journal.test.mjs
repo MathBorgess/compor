@@ -12,18 +12,18 @@ test('ausência de IndexedDB impede preparar despacho',async()=>{
  await assert.rejects(store.loadForRecovery({userId:'00000000-0000-4000-8000-000000000001',projectId:'00000000-0000-4000-8000-000000000002',batchId:'00000000-0000-4000-8000-000000000003'}),error=>error.code==='parallel_storage_unavailable');
 });
 test('journal local é transacional, preserva escopo e recupera espera sem repetir lote',{skip:!existsSync(browserPath)},async t=>{
- const server=createServer(async(request,response)=>{if(request.url==='/journal.js'){response.setHeader('Content-Type','text/javascript');response.end(await browserModuleSource(new URL('../lib/parallel-exploration-journal.ts',import.meta.url)));}else if(request.url==='/planner.js'){response.setHeader('Content-Type','text/javascript');response.end(await browserModuleSource(new URL('../../../packages/agents-api/src/exploration-plan-contract.mjs',import.meta.url)));}else{response.setHeader('Content-Type','text/html');response.end('<!doctype html><title>Journal local</title>');}});
+ const server=createServer(async(request,response)=>{if(request.url==='/journal.js'){response.setHeader('Content-Type','text/javascript');response.end(await browserModuleSource(new URL('./parallel-exploration-journal-fixture.ts',import.meta.url)));}else if(request.url==='/planner.js'){response.setHeader('Content-Type','text/javascript');response.end(await browserModuleSource(new URL('../../../packages/agents-api/src/exploration-plan-contract.mjs',import.meta.url)));}else{response.setHeader('Content-Type','text/html');response.end('<!doctype html><title>Journal local</title>');}});
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));t.after(()=>{server.closeAllConnections();return new Promise(resolve=>server.close(resolve));});
  const browser=await chromium.launch({executablePath:browserPath,headless:true});t.after(()=>browser.close());
  const page=await browser.newPage();await page.goto(`http://127.0.0.1:${server.address().port}`);
  const results=await page.evaluate(async()=>{
-  const {createParallelJournalStore}=await import('/journal.js'),{validateExplorationPlan}=await import('/planner.js');
+  const {createParallelJournalStore,createParallelJournalFixtureStore}=await import('/journal.js'),{validateExplorationPlan}=await import('/planner.js');
   const id=n=>`00000000-0000-4000-8000-${String(n).padStart(12,'0')}`;
   const context={idea:'Oficina de desenho',offer:'',audience:'',goal:'',direction:'',offerFacts:[],accepted:[],rejected:[],feedback:[]};
   const plan=validateExplorationPlan({version:1,items:[1,2,3].map(position=>({position,creativePrompt:`caminho ${position}`,composition:`composição ${position}`,contrast:`contraste ${position}`,differenceFromOthers:`diferença ${position}`}))},context);
   const scope={userId:id(1),projectId:id(2),batchId:id(3)};
   const input={version:1,...scope,conversationId:id(4),planRequestId:id(5),credentialSource:'byok',context,plan,revision:0,progress:{children:[1,2,3].map(position=>({requestId:id(position+5),position,status:'unconfirmed',revision:0,confirmedAt:null})),wait:{mode:'none'}}};
-  const a=createParallelJournalStore(),b=createParallelJournalStore();
+  const a=createParallelJournalFixtureStore(),b=createParallelJournalFixtureStore();
   const expectCode=async(operation,code)=>{try{await operation;return false;}catch(error){return error.code===code;}};
   const invalid=await expectCode(a.createBeforeDispatch({...input,planBinding:'proof'}),'parallel_storage_invalid');
   const secret=await expectCode(a.createBeforeDispatch({...input,apiKey:'sk-test-secret'}),'parallel_storage_invalid');

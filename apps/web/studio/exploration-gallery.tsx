@@ -1,33 +1,18 @@
 "use client";
 
-import {explorationImageOutcomes} from '../lib/exploration-image-outcome.ts';
 import { useEffect, useRef, useState } from "react";
-import * as z from '../lib/schema.ts';
+import {listExplorationImages,fetchExplorationImageFile,explorationImageUrl,type ExplorationImageRecord} from '../lib/studio-reference-client';
 import ReferencePreview from './reference-preview';
 import { rememberShownExplorations } from '../lib/shown-explorations';
 
-const imagesSchema = z.object({
-  images: z.array(z.object({
-    id: z.string().check(z.uuid()),
-    project_id: z.string().check(z.uuid()),
-    state: z.enum(explorationImageOutcomes),
-    created_at: z.string(),
-    ordinal: z.optional(z.number().check(z.int()).check(z.positive())),
-    batch_id: z.optional(z.nullable(z.string().check(z.uuid()))),
-    batch_position: z.optional(z.nullable(z.number().check(z.int()).check(z.minimum(1)).check(z.maximum(3)))),
-  })).check(z.maxLength(100)),
-  nextBeforeOrdinal: z.optional(z.nullable(z.number().check(z.int()).check(z.positive()))),
-});
-type ImageRecord = z.infer<typeof imagesSchema>["images"][number];
-
-function mergeImages(incoming: ImageRecord[], previous: ImageRecord[]) {
+function mergeImages(incoming: ExplorationImageRecord[], previous: ExplorationImageRecord[]) {
   const byId = new Map(previous.map(item => [item.id, item]));
   for (const item of incoming) byId.set(item.id, item);
   return [...byId.values()].sort((a, b) => (b.ordinal ?? 0) - (a.ordinal ?? 0));
 }
 
 export default function ExplorationGallery({ projectId, completed, selectedIds, onUseReference, onRemoveReference, phase = "idle", countdown = null }: { projectId: string; completed: number; selectedIds: string[]; onUseReference: (imageId: string, file: File, ordinal?: number) => Promise<void>; onRemoveReference?:(imageId:string)=>Promise<void>; phase?: "idle" | "generating" | "waiting" | "blocked"; countdown?: number | null }) {
-  const [images, setImages] = useState<ImageRecord[] | null>(null);
+  const [images, setImages] = useState<ExplorationImageRecord[] | null>(null);
   const [notice, setNotice] = useState("");
   const [loading, setLoading] = useState(false);
   const [loadingPrevious, setLoadingPrevious] = useState(false);
@@ -45,10 +30,7 @@ export default function ExplorationGallery({ projectId, completed, selectedIds, 
       setLoading(true);
       setNotice("");
       try {
-        const response = await fetch(`/api/studio/explorations?${new URLSearchParams({ projectId })}`, { cache: "no-store" });
-        if (!response.ok) throw Error("unavailable");
-        const result = imagesSchema.parse(await response.json());
-        if (result.images.some((item) => item.project_id !== projectId)) throw Error("scope");
+        const result = await listExplorationImages(projectId);
         if (active) {
           setImages(current => mergeImages(result.images, current ?? []));
           if (!loadedPrevious.current) setNextBeforeOrdinal(result.nextBeforeOrdinal ?? null);
@@ -67,10 +49,7 @@ export default function ExplorationGallery({ projectId, completed, selectedIds, 
     setLoadingPrevious(true);
     setNotice("");
     try {
-      const response = await fetch(`/api/studio/explorations?${new URLSearchParams({ projectId, beforeOrdinal: String(nextBeforeOrdinal) })}`, { cache: "no-store" });
-      if (!response.ok) throw Error("unavailable");
-      const result = imagesSchema.parse(await response.json());
-      if (result.images.some(item => item.project_id !== projectId || (item.ordinal !== undefined && item.ordinal >= nextBeforeOrdinal)) || (result.nextBeforeOrdinal && result.nextBeforeOrdinal >= nextBeforeOrdinal)) throw Error("invalid page");
+      const result = await listExplorationImages(projectId,nextBeforeOrdinal);
       loadedPrevious.current = true;
       setImages(current => mergeImages(result.images, current ?? []));
       setNextBeforeOrdinal(result.nextBeforeOrdinal ?? null);
@@ -86,11 +65,7 @@ export default function ExplorationGallery({ projectId, completed, selectedIds, 
     setSelecting(imageId);
     setNotice("");
     try {
-      const response = await fetch(`/api/studio/explorations/image?${new URLSearchParams({ projectId, imageId })}`, { cache: "no-store" });
-      if (!response.ok) throw Error("unavailable");
-      const blob = await response.blob();
-      if (blob.type !== "image/png" || !blob.size || blob.size > 8 * 1024 * 1024) throw Error("invalid image");
-      await onUseReference(imageId, new File([blob], `exploracao-${imageId}.png`, { type: "image/png" }), ordinal);
+      await onUseReference(imageId,await fetchExplorationImageFile(projectId,imageId),ordinal);
       setNotice("Imagem adicionada à conversa e à Direção neste navegador.");
     } catch {
       setNotice("Não foi possível adicionar esta imagem. Suas outras referências foram preservadas.");
@@ -113,10 +88,10 @@ export default function ExplorationGallery({ projectId, completed, selectedIds, 
   const shown=(previousOpen?[...latest,...previous]:latest).filter(item=>item.state==='completed' && item.ordinal!==undefined).map(item=>({id:item.id,ordinal:item.ordinal!}));
   const shownKey=JSON.stringify(shown);
   useEffect(()=>{try{rememberShownExplorations(projectId,JSON.parse(shownKey));}catch{}},[projectId,shownKey]);
-  function imageCard(item: ImageRecord) {
+  function imageCard(item: ExplorationImageRecord) {
     const label = item.ordinal ? String(item.ordinal) : item.id, selected = selectedIds.includes(item.id);
     return <figure key={item.id} data-image-id={item.id} data-selected={selected ? "true" : undefined}>
-      {item.state === "completed" ? <><ReferencePreview src={`/api/studio/explorations/image?${new URLSearchParams({projectId,imageId:item.id})}`} title={`Imagem ${label}`}/><figcaption>Imagem {label}</figcaption><div className="reference-card-actions"><label className="reference-choice"><input type="checkbox" aria-label={`Escolher imagem ${label}`} checked={selected} disabled={selected&&!onRemoveReference} aria-disabled={Boolean(selecting)||undefined} onChange={()=>{if(selected)void removeImage(item.id);else void useImage(item.id,item.ordinal);}}/>{selecting===item.id?'Atualizando…':selected?'Escolhida':'Escolher'}</label><span className="reference-source" data-origin="generated">Gerada pelo Compor</span></div></> : <><p role="status">{item.state === "running" ? "Geração em andamento." : item.state === "rejected" ? "Chave recusada; nenhuma imagem foi gerada." : item.state === "quality_held" ? "Proposta retida pela revisão de qualidade." : item.state === "failed" ? "A imagem não chegou. Você pode tentar de novo." : "Resultado não confirmado."}</p><figcaption>Imagem {label}</figcaption></>}
+      {item.state === "completed" ? <><ReferencePreview src={explorationImageUrl(projectId,item.id)} title={`Imagem ${label}`}/><figcaption>Imagem {label}</figcaption><div className="reference-card-actions"><label className="reference-choice"><input type="checkbox" aria-label={`Escolher imagem ${label}`} checked={selected} disabled={selected&&!onRemoveReference} aria-disabled={Boolean(selecting)||undefined} onChange={()=>{if(selected)void removeImage(item.id);else void useImage(item.id,item.ordinal);}}/>{selecting===item.id?'Atualizando…':selected?'Escolhida':'Escolher'}</label><span className="reference-source" data-origin="generated">Gerada pelo Compor</span></div></> : <><p role="status">{item.state === "running" ? "Geração em andamento." : item.state === "rejected" ? "Chave recusada; nenhuma imagem foi gerada." : item.state === "quality_held" ? "Proposta retida pela revisão de qualidade." : item.state === "failed" ? "A imagem não chegou. Você pode tentar de novo." : "Resultado não confirmado."}</p><figcaption>Imagem {label}</figcaption></>}
 
     </figure>;
   }

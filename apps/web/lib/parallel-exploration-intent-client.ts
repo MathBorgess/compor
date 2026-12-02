@@ -28,12 +28,12 @@ export function createParallelIntentClient(fetchApi:typeof fetch=fetch){
   }
   async function revoke(preparation:ParallelPreparation):Promise<z.infer<typeof revocation>>{
     if(!preparation.intentId||preparation.expectedEpoch===undefined)throw Error('intent_invalid');
-    const response=await fetchApi('/api/studio/exploration-batches/intent/revoke',{method:'POST',headers,keepalive:true,body:JSON.stringify({projectId:preparation.projectId,intentId:preparation.intentId,expectedEpoch:preparation.intentEpoch??preparation.expectedEpoch})});
+    const response=await fetchApi('/api/studio/exploration-batches/intent/revoke',{method:'POST',headers,keepalive:true,signal:AbortSignal.timeout(15000),body:JSON.stringify({projectId:preparation.projectId,intentId:preparation.intentId,expectedEpoch:preparation.intentEpoch??preparation.expectedEpoch})});
     if(response.status!==200&&response.status!==409)throw Error('intent_unconfirmed');return revocation.parse(await response.json());
   }
   async function inspect(preparation:ParallelPreparation):Promise<z.infer<typeof intentState>>{
     if(!preparation.intentId)throw Error('intent_invalid');
-    const response=await fetchApi('/api/studio/exploration-batches/intent/state',{method:'POST',headers,body:JSON.stringify({projectId:preparation.projectId,intentId:preparation.intentId})});
+    const response=await fetchApi('/api/studio/exploration-batches/intent/state',{method:'POST',headers,signal:AbortSignal.timeout(15000),body:JSON.stringify({projectId:preparation.projectId,intentId:preparation.intentId})});
     if(!response.ok)throw Error('intent_unconfirmed');return intentState.parse(await response.json());
   }
   return {readEpoch,create,revoke,inspect};

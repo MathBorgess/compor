@@ -1,6 +1,6 @@
 "use client";
 
-import {useEffect,useRef,useState} from 'react';
+import {useCallback,useEffect,useRef,useState} from 'react';
 import {readExplorationGate} from '../lib/exploration-feedback.ts';
 import {audienceResolution} from '../lib/studio-context.ts';
 import {pendingSelectionQuestion} from '../lib/studio-state.ts';
@@ -17,10 +17,15 @@ import type {StoredReference} from '../lib/studio-storage.ts';
 import {prepareSelectedVisualCandidates} from '../lib/selected-visual-input.ts';
 import {readReferenceAuthorityConsent} from '../lib/reference-authority-consent.ts';
 import {referenceConsentGranted} from '../lib/reference-session-consent.ts';
+import {isReplaceableExplorationOutcome} from '../lib/exploration-image-outcome.ts';
 import type {VisualAuthorityScope} from '../lib/reference-visual-authority.ts';
 import {parseVisualInputManifest,type VisualInputManifest} from '@compor/agents-api/visual-input-contract';
 
 type Props={userId:string;projectId:string;conversationId:string;state:StudioState|null;getState:()=>StudioState|null;source:'byok'|'default';credentialEpoch:number;hasApiKey:boolean;getApiKey:()=>string;isAuthenticated:()=>boolean;available:boolean;selectedVisualsAvailable?:boolean;selectedVisualsRequired?:boolean;checkReferenceAuthority?:()=>Promise<boolean>;createVisualAuthoritySnapshot?:(scope:VisualAuthorityScope,manifest:VisualInputManifest)=>Promise<void>;visualAuthorityHeaders?:(scope:VisualAuthorityScope,manifest:VisualInputManifest)=>Promise<Record<string,string>>;loadReference?:(id:string)=>Promise<StoredReference|null|undefined>;visible:boolean;idea:string;onCompleted:(imageId:string,ordinal:number,conversationId:string,creationContext?:StudioState['drafts'][number]['creationContext'])=>Promise<void>};
+export type ParallelPauseOutcome='idle'|'revoked'|'unconfirmed';
+type ParallelPauseState=ParallelPauseOutcome|'pausing';
+type RunningExploration={stop:()=>Promise<ParallelPauseOutcome>;stopping:()=>boolean;valid:()=>boolean};
+const pauseScope=(props:Props)=>JSON.stringify([props.userId,props.projectId,props.conversationId,props.source,props.credentialEpoch]);
 const abortableWait=(ms:number,signal:AbortSignal)=>new Promise<void>(resolve=>{
   if(signal.aborted){resolve();return;}
   const done=()=>{clearTimeout(timer);signal.removeEventListener('abort',done);resolve();};
@@ -29,15 +34,47 @@ const abortableWait=(ms:number,signal:AbortSignal)=>new Promise<void>(resolve=>{
 });
 const fingerprint=(state:StudioState,idea:string)=>JSON.stringify({idea,brief:state.brief,persona:state.persona,direction:state.direction,offerFacts:state.offerFacts,references:state.references});
 
+async function readSavedPause(userId:string,projectId:string):Promise<ParallelPauseOutcome>{
+  const store=createParallelJournalStore();
+  try{
+    if(localStorage.getItem(`compor-exploration-pending:${userId}`)!==null)return 'unconfirmed';
+    const preparation=await store.loadPreparation(userId);
+    if(!preparation)return 'idle';
+    if(preparation.revocationConfirmed)return 'revoked';
+    if(preparation.stage==='failed'||preparation.stage==='completed')return 'idle';
+    if(preparation.stage==='executing'){
+      const journal=await store.load({userId,projectId:preparation.projectId,batchId:preparation.batchId});
+      if(journal?.progress.children.every(item=>item.status==='completed'||isReplaceableExplorationOutcome(item.status)))return 'idle';
+    }
+    if(preparation.projectId===projectId&&preparation.revocationRequested&&(await createParallelIntentClient().inspect(preparation)).state==='revoked')return 'revoked';
+    return 'unconfirmed';
+  }catch{return 'unconfirmed';}
+  finally{store.close();}
+}
+
 /** Disabled unless the server explicitly supplies availability. A user gesture starts each session. */
 export function useParallelExploration(props:Props){
   const [status,setStatus]=useState('Aguardando seu pedido.'),[progress,setProgress]=useState<ParallelProgress|null>(null),[completed,setCompleted]=useState(0),[phase,setPhase]=useState<'idle'|'generating'|'waiting'|'blocked'>('idle'),[countdown,setCountdown]=useState<number|null>(null),[paused,setPaused]=useState(false),[awaitingFeedback,setAwaitingFeedback]=useState(false),[legacyPending,setLegacyPending]=useState(false),[pageVisible,setPageVisible]=useState(true);
   const [epochStatus,setEpochStatus]=useState<'checking'|'ready'|'unavailable'>('checking');
   const [epochCheck,setEpochCheck]=useState(0);
   const [running,setRunning]=useState(false);
-  const current=useRef(props),epoch=useRef<number|null>(null),run=useRef<{stop:()=>void;valid:()=>boolean}|null>(null),pendingStart=useRef(false);current.current=props;
+  const [postPause,setPostPause]=useState<{scope:string;state:ParallelPauseState}|null>(null);
+  const postPauseRequest=useRef<{scope:string;promise:Promise<ParallelPauseOutcome>}|null>(null);
+  const current=useRef(props),epoch=useRef<number|null>(null),run=useRef<RunningExploration|null>(null),pendingStart=useRef(false);current.current=props;
+  const postPauseScope=pauseScope(props);
+  const pauseState=postPause?.scope===postPauseScope?postPause.state:'idle';
   const audienceConflict=props.state?audienceResolution(props.state).status==='conflict':false;
   const ready=!audienceConflict&&Boolean(props.idea.trim()||props.state?.brief.offer.trim()||props.state?.brief.direction.trim());
+  const showPause=useCallback((status:string)=>{
+    setPaused(true);
+    setPhase('idle');
+    setCountdown(null);
+    setStatus(status);
+  },[]);
+  const pause=useCallback(()=>{
+    void run.current?.stop();
+    showPause('Exploração pausada.');
+  },[showPause]);
   // A focus event can open this screen before session revalidation has finished.
   const canReadEpoch=props.available&&props.visible&&pageVisible&&props.isAuthenticated();
   useEffect(()=>{
@@ -48,19 +85,45 @@ export function useParallelExploration(props:Props){
     }).catch(()=>{if(live)setEpochStatus('unavailable');});
     return()=>{live=false;};
   },[canReadEpoch,props.userId,props.projectId,epochCheck]);
-  useEffect(()=>{if(run.current&&!run.current.valid()){run.current.stop();setPaused(true);setPhase('idle');setCountdown(null);setStatus('Exploração pausada.');}});
+  useEffect(()=>{if(run.current&&!run.current.stopping()&&!run.current.valid())pause();});
   useEffect(()=>{const onHide=()=>run.current?.stop();window.addEventListener('pagehide',onHide);return()=>{window.removeEventListener('pagehide',onHide);run.current?.stop();};},[]);
-  useEffect(()=>{const update=()=>{const visible=document.visibilityState==='visible'&&document.hasFocus();setPageVisible(visible);if(!visible&&run.current){run.current.stop();setPaused(true);setPhase('idle');setCountdown(null);setStatus('Exploração pausada.');}};document.addEventListener('visibilitychange',update);window.addEventListener('blur',update);window.addEventListener('focus',update);update();return()=>{document.removeEventListener('visibilitychange',update);window.removeEventListener('blur',update);window.removeEventListener('focus',update);};},[]);
+  useEffect(()=>{const update=()=>{const visible=document.visibilityState==='visible'&&document.hasFocus();setPageVisible(visible);if(!visible&&run.current&&!run.current.stopping())pause();};document.addEventListener('visibilitychange',update);window.addEventListener('blur',update);window.addEventListener('focus',update);update();return()=>{document.removeEventListener('visibilitychange',update);window.removeEventListener('blur',update);window.removeEventListener('focus',update);};},[pause]);
 
-  function pause(){run.current?.stop();setPaused(true);setPhase('idle');setCountdown(null);setStatus('Exploração pausada.');}
+  /** Confirms a pause, not availability for a foreground image claim. */
+  function pauseForPost():Promise<ParallelPauseOutcome>{
+    if(postPauseRequest.current?.scope===postPauseScope)return postPauseRequest.current.promise;
+    if(!props.isAuthenticated()){
+      setPostPause({scope:postPauseScope,state:'unconfirmed'});
+      return Promise.resolve('unconfirmed');
+    }
+    const stopping=run.current?.stop();
+    if(stopping)showPause('Confirmando a pausa das propostas…');
+    setPostPause({scope:postPauseScope,state:'pausing'});
+    const promise=(async():Promise<ParallelPauseOutcome>=>{
+      const result=(await stopping)??'idle';
+      const outcome=result==='idle'?await readSavedPause(props.userId,props.projectId):result;
+      return pauseScope(current.current)===postPauseScope&&current.current.isAuthenticated()?outcome:'unconfirmed';
+    })();
+    postPauseRequest.current={scope:postPauseScope,promise};
+    void promise.then(outcome=>{
+      if(postPauseRequest.current?.promise!==promise)return;
+      postPauseRequest.current=null;
+      if(pauseScope(current.current)===postPauseScope){
+        setPostPause({scope:postPauseScope,state:outcome});
+        if(stopping)showPause(outcome==='unconfirmed'?'A pausa das propostas ainda não foi confirmada.':'Exploração pausada.');
+      }
+    });
+    return promise;
+  }
   async function start(){
     if(props.selectedVisualsRequired&&!props.selectedVisualsAvailable){setStatus('O envio das imagens selecionadas está indisponível.');return;}
-    if(pendingStart.current||run.current||!props.available||!props.visible||!pageVisible||!props.hasApiKey||!props.isAuthenticated()||!ready)return;
+    if(pendingStart.current||run.current||postPauseRequest.current||!props.available||!props.visible||!pageVisible||!props.hasApiKey||!props.isAuthenticated()||!ready)return;
     const capturedEpoch=epoch.current;
     if(capturedEpoch===null){setStatus('Não foi possível verificar a intenção. Atualize a tela antes de pedir propostas.');return;}
     pendingStart.current=true;
     setRunning(true);
     setPaused(false);
+    setPostPause(null);
     setLegacyPending(false);
     setPhase('generating');
     setStatus('Verificando as condições para gerar propostas…');
@@ -70,13 +133,35 @@ export function useParallelExploration(props:Props){
     const stopController=new AbortController();
     const sleep=(ms:number)=>abortableWait(ms,stopController.signal);
     const store=createParallelJournalStore();
-    const runtime:{stopping:Promise<unknown>|null;freezing:Promise<unknown>|null}={stopping:null,freezing:null};
+    let stopping:Promise<ParallelPauseOutcome>|null=null,freezing:Promise<unknown>|null=null;
+    const seen=new Set<string>();
     const valid=()=>{
       const p=current.current,s=p.getState();
       if(!s)return false;
       return active&&document.visibilityState==='visible'&&document.hasFocus()&&p.available&&p.visible&&!(p.selectedVisualsRequired&&!p.selectedVisualsAvailable)&&(p.selectedVisualsAvailable===true)===identity.visual&&p.userId===identity.userId&&p.projectId===identity.projectId&&p.conversationId===identity.conversationId&&p.source===identity.source&&p.credentialEpoch===identity.credentialEpoch&&p.hasApiKey&&p.getApiKey()===identity.key&&p.isAuthenticated()&&!s.adjustments.some(item=>!['completed','failed'].includes(item.status))&&audienceResolution(s).status!=='conflict'&&(pendingSelectionQuestion(s,identity.conversationId)===initialQuestion||pendingSelectionQuestion(s,identity.conversationId)===null)&&(snapshotFingerprint===null||fingerprint(s,p.idea)===snapshotFingerprint);
     };
-    const stop=()=>{if(!active)return;active=false;const pausedAt=Date.now();stoppedAt=pausedAt;stopController.abort();if(dispatcher)runtime.stopping=dispatcher.stop();if(last){const scope={userId:last.preparation.userId,projectId:last.preparation.projectId,batchId:last.preparation.batchId};runtime.freezing=(async()=>{const journal=await store.load(scope);if(journal)await store.update(scope,journal.revision,{kind:'pause',now:pausedAt});})();}};run.current={stop,valid};
+    const stop=():Promise<ParallelPauseOutcome>=>{
+      if(stopping)return stopping;
+      active=false;const pausedAt=Date.now();stoppedAt=pausedAt;stopController.abort();
+      const revoking=dispatcher?.stop()??Promise.resolve('idle' as const);
+      if(last){
+        const scope={userId:last.preparation.userId,projectId:last.preparation.projectId,batchId:last.preparation.batchId};
+        freezing=(async()=>{const journal=await store.load(scope);if(journal)await store.update(scope,journal.revision,{kind:'pause',now:pausedAt});})();
+      }
+      stopping=Promise.all([revoking,freezing]).then(([result])=>result==='unknown'?'unconfirmed':result,()=> 'unconfirmed');
+      return stopping;
+    };
+    run.current={stop,stopping:()=>stopping!==null,valid};
+    async function publishConfirmed(snapshot:BatchSnapshot,preparation:ParallelPreparation){
+      for(const image of [...snapshot.images].sort((a,b)=>a.ordinal-b.ordinal)){
+        if(!valid())return;
+        if(image.status!=='completed'||seen.has(image.requestId))continue;
+        await current.current.onCompleted(image.requestId,image.ordinal,preparation.conversationId,preparation.creationContext);
+        if(!valid())return;
+        seen.add(image.requestId);
+        setCompleted(value=>value+1);
+      }
+    }
     async function requireGate(allowResume:boolean){
       const status=await readExplorationGate(identity.projectId,stopController.signal);if(!valid())throw Error('paused');
       if(status==='active'){setAwaitingFeedback(false);return 'active' as const;}
@@ -89,11 +174,11 @@ export function useParallelExploration(props:Props){
       const client=createParallelExplorationClient({store,canInspect:valid});
       const observed=await client.inspectBatch(preparation,Date.now,false);
       journal=observed.journal;if(observed.snapshot.state!=='completed'||!journal.progress.children.every(item=>item.status==='completed'))throw Error('batch_unconfirmed');
-      last={preparation,snapshot:observed.snapshot,progress:journal.progress};setProgress(journal.progress);setCompleted(value=>value+1);
-      for(const image of [...observed.snapshot.images].sort((a,b)=>a.ordinal-b.ordinal)){if(!valid())throw Error('paused');await current.current.onCompleted(image.requestId,image.ordinal,preparation.conversationId,preparation.creationContext);if(!valid())throw Error('paused');}
+      last={preparation,snapshot:observed.snapshot,progress:journal.progress};setProgress(journal.progress);
+      await publishConfirmed(observed.snapshot,preparation);
     }
     async function freezeWait(scope:{userId:string;projectId:string;batchId:string}){
-      if(runtime.freezing)await runtime.freezing.catch(()=>{});
+      if(freezing)await freezing.catch(()=>{});
       const saved=await store.load(scope);
       if(saved&&saved.progress.wait.mode==='running')await store.update(scope,saved.revision,{kind:'pause',now:stoppedAt??Date.now()});
     }
@@ -150,10 +235,9 @@ export function useParallelExploration(props:Props){
           const preparation=existing??{version:1,userId:identity.userId,projectId:identity.projectId,batchId:crypto.randomUUID(),conversationId:identity.conversationId,planRequestId:crypto.randomUUID(),credentialSource:identity.source,intentId:crypto.randomUUID(),expectedEpoch:nextEpoch,planSubmitted:false,revocationRequested:false,imageIds:[crypto.randomUUID(),crypto.randomUUID(),crypto.randomUUID()],context,...(visualSnapshot?{visualInput:visualSnapshot.manifest}:{}),creationContext:{postContext:identity.conversationId==='references'?{objective:'',message:'',action:''}:postContext(state,identity.conversationId),references:visualSnapshot?state.references.filter(reference=>visualSnapshot.manifest.entries.some(entry=>entry.id===reference.id.toLowerCase())):[]},plan:null,stage:'planning',revision:0};
           if(existing&&existing.credentialSource!==identity.source){setStatus('O plano anterior depende da fonte e chave originais.');setPhase('blocked');return;}
           setProgress(null);
-          const seen=new Set<string>();
           dispatcher=createParallelDispatcher({store,allowed:valid,canInspect:valid,visible:()=>false,...(current.current.createVisualAuthoritySnapshot?{createVisualAuthoritySnapshot:current.current.createVisualAuthoritySnapshot}:{}),...(current.current.visualAuthorityHeaders?{visualAuthorityHeaders:current.current.visualAuthorityHeaders}:{}),beforePlan:async(value,signal)=>{if(gateState==='resume'){if(!valid())throw Error('paused');const manifest=value.visualInput===undefined?undefined:parseVisualInputManifest(value.visualInput),scope:VisualAuthorityScope={userId:value.userId,projectId:value.projectId,conversationId:value.conversationId,requestId:value.planRequestId,batchId:value.batchId,purpose:'parallel'};const authority=manifest&&current.current.visualAuthorityHeaders?{requestId:value.planRequestId,headers:await current.current.visualAuthorityHeaders(scope,manifest)}:undefined;if(!valid())throw Error('paused');await resumeParallelReview(value,identity.key,signal,fetch,authority);if(!valid())throw Error('paused');setAwaitingFeedback(false);}allowResume=false;},onPlanning:value=>{if(active){setPhase('generating');setStatus(value==='planning'?'Planejando três caminhos…':'Aguardando confirmação das propostas…');}},onUnavailable:()=>{if(active)setStatus('Sem confirmação recente. As tentativas continuam preservadas.');},onSnapshot:async({snapshot,journal})=>{
             if(!valid())return;setProgress(journal.progress);last={preparation:await store.loadPreparation(identity.userId)??preparation,snapshot,progress:journal.progress};
-            for(const image of [...snapshot.images].filter(item=>item.status==='completed').sort((a,b)=>a.ordinal-b.ordinal))if(!seen.has(image.requestId)&&valid()){await current.current.onCompleted(image.requestId,image.ordinal,identity.conversationId,last.preparation.creationContext);seen.add(image.requestId);setCompleted(value=>value+1);}
+            await publishConfirmed(snapshot,last.preparation);
           },sleep,now:Date.now});
           if(existing)await dispatcher.resumePlanned(existing,crypto.randomUUID(),identity.key);else await dispatcher.start(preparation,identity.key,visualSnapshot);
           if(last&&last.snapshot.images.some(image=>image.status==='unknown'))await dispatcher.stop();
@@ -163,8 +247,8 @@ export function useParallelExploration(props:Props){
           await finishWait(last.preparation);return;
         }
       });
-    }catch{if(active){stop();if(run.current?.stop===stop)run.current=null;setStatus('Não foi possível confirmar esta tentativa. Ela permanece preservada.');setPhase('blocked');}}
-    finally{active=false;if(runtime.stopping)await runtime.stopping.catch(()=>{});if(runtime.freezing)await runtime.freezing.catch(()=>{});store.close();if(run.current?.stop===stop)run.current=null;pendingStart.current=false;setRunning(false);}
+    }catch{if(active){void stop();setStatus('Não foi possível confirmar esta tentativa. Ela permanece preservada.');setPhase('blocked');}}
+    finally{active=false;if(stopping)await stopping;store.close();if(run.current?.stop===stop)run.current=null;pendingStart.current=false;setRunning(false);}
   }
-  return {start,pause,running,status,progress,completed,phase,countdown,paused,awaitingFeedback,legacyPending,epochReady:epochStatus==='ready',epochStatus,recheckEpoch:()=>setEpochCheck(value=>value+1),ready,audienceConflict,clearLegacyPending:()=>setLegacyPending(false)};
+  return {start,pause,pauseForPost,pauseState,running,status,progress,completed,phase,countdown,paused,awaitingFeedback,legacyPending,epochReady:epochStatus==='ready',epochStatus,recheckEpoch:()=>setEpochCheck(value=>value+1),ready,audienceConflict,clearLegacyPending:()=>setLegacyPending(false)};
 }

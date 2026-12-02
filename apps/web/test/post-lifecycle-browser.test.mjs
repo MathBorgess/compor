@@ -48,9 +48,9 @@ for(const width of [1440,390])test(`nome, confirmação e exclusão de posts em 
  await page.goto(new URL('/',page.url()).href);await button('Mentoria ENEM Abrir projeto').click();await name.waitFor();assert.equal(await name.inputValue(),'Live gratuita — Matemática no ENEM');
  let release;catalog.createGate=new Promise(resolve=>{release=resolve;});const posted=page.waitForRequest(request=>new URL(request.url()).pathname==='/api/posts');
  await button('Continuar para criação').click();await posted;assert.ok(await button('Criando post…').isDisabled());assert.equal((await stored()).drafts.length,0);release();catalog.createGate=null;
- await page.getByRole('textbox',{name:'Sua mensagem',exact:true}).waitFor();assert.equal(catalog.calls.filter(call=>call.method==='POST').length,1);
- assert.equal(await page.locator('.studio-post-identity h2').textContent(),'Live gratuita — Matemática no ENEM');
+ await page.getByRole('textbox',{name:'O que você quer criar?',exact:true}).waitFor();assert.equal(catalog.calls.filter(call=>call.method==='POST').length,1);
  await openPostEditor(page);
+ assert.equal(await page.locator('.studio-post-identity h2').textContent(),'Live gratuita — Matemática no ENEM');
  for(const [label,title] of [['Textos','Editar textos, legenda e aprovação'],['Versões','Versões e variantes deste post'],['Imagem-base','Usar uma imagem-base própria']]){
   const toggle=button(label);if(await toggle.getAttribute('aria-expanded')!=='true')await toggle.click();
   const close=button(`Fechar ${title}`);await close.focus();await page.keyboard.press('Enter');
@@ -65,14 +65,14 @@ for(const width of [1440,390])test(`nome, confirmação e exclusão de posts em 
  await card.getByRole('button',{name:'Excluir post',exact:true}).click();await dialog.getByRole('button',{name:'Excluir post',exact:true}).click();await dialog.waitFor({state:'hidden'});assert.equal(await page.locator('.studio-project-entry').count(),1);
  const saved=await stored();assert.equal(saved.drafts.length,2,'histórico local preservado');assert.ok(Object.values(saved.posts).some(post=>post.deleted));
  await page.goto(new URL('/',page.url()).href);await button('Mentoria ENEM Abrir projeto').click();await button('Criar novo post').waitFor();assert.equal(await page.locator('.studio-project-entry').count(),1);assert.equal(await page.getByText('Live gratuita — Matemática no ENEM',{exact:true}).count(),0);
- const other=await harness(t,width,{records:catalog.records});assert.equal(await other.page.locator('.studio-project-entry').count(),1);await other.page.getByRole('button',{name:/^Dica de porcentagem .*Abrir post e conversa$/}).click();await other.page.getByRole('textbox',{name:'Sua mensagem',exact:true}).waitFor();assert.equal(await other.page.locator('.studio-post-identity h2').textContent(),'Dica de porcentagem');
+ const other=await harness(t,width,{records:catalog.records});assert.equal(await other.page.locator('.studio-project-entry').count(),1);await other.page.getByRole('button',{name:/^Dica de porcentagem .*Abrir post e conversa$/}).click();await openPostEditor(other.page);assert.equal(await other.page.locator('.studio-post-identity h2').textContent(),'Dica de porcentagem');
  const remaining=[...catalog.records.values()].find(post=>!post.deleted);remaining.deleted=true;await other.page.goto(new URL('/',other.page.url()).href);await other.page.getByRole('button',{name:'Mentoria ENEM Abrir projeto',exact:true}).click();await other.page.getByRole('button',{name:'Criar novo post',exact:true}).waitFor();assert.equal(await other.page.locator('.guided-workspace:visible').count(),0);
  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));assert.deepEqual(errors,[]);assert.deepEqual(other.errors,[]);
 });
 test('falhas não criam ou removem posts e a repetição usa a mesma identidade',{timeout:90000},async t=>{
  const {page,catalog,button,stored,errors}=await harness(t,1440);await button('Criar novo post').click();await page.getByLabel('Nome do post',{exact:true}).fill('Convite para a live');catalog.failCreate=true;
  await button('Continuar para criação').click();await page.getByText(/^Não foi possível confirmar a criação/).waitFor();assert.equal((await stored()).drafts.length,0);assert.equal(catalog.calls.length,1);
- catalog.failCreate=false;await button('Continuar para criação').click();await page.getByRole('textbox',{name:'Sua mensagem',exact:true}).waitFor();assert.equal(catalog.calls[0].body.pieceId,catalog.calls[1].body.pieceId);
+ catalog.failCreate=false;await button('Continuar para criação').click();await page.getByRole('textbox',{name:'O que você quer criar?',exact:true}).waitFor();assert.equal(catalog.calls[0].body.pieceId,catalog.calls[1].body.pieceId);
  await button('Posts do projeto').click();catalog.failDelete=true;await button('Excluir post').click();const dialog=page.getByRole('dialog',{name:'Excluir post?',exact:true});await dialog.getByRole('button',{name:'Excluir post',exact:true}).click();await dialog.getByRole('alert').waitFor();assert.equal(await page.locator('.studio-project-entry').count(),1);assert.equal(catalog.calls.length,3);
  catalog.failDelete=false;
  const rejectPending=route=>route.fulfill({status:409,json:{status:'pending'}});

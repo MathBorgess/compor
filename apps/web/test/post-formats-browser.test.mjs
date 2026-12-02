@@ -8,7 +8,7 @@ import { chromium } from 'playwright-core';
 import { waitForApp, stopApp } from './wait-for-app.mjs';
 import {mockPostCatalog} from './mock-post-catalog.mjs';
 import { sessionCookie } from './session-cookie.mjs';
-import { finishPreparation, openConversation, closeSettings } from './guided-navigation.mjs';
+import { openConversation, closeSettings } from './guided-navigation.mjs';
 
 const id = n => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 const alice = id(1), project = id(3);
@@ -137,8 +137,10 @@ test('formatos, Voz da marca e download completo do carrossel funcionam sem gera
     await page.goto(origin);
     await page.getByLabel('Nome do projeto', { exact: true }).fill('Estúdio Editorial');
     await button('Criar projeto e continuar').click();
-    await page.getByRole('textbox', { name: 'O que vamos divulgar?', exact: true }).fill('Curso de fotografia de café');
-    await finishPreparation(page, { preparePost: false });
+    await page.getByRole('heading', { name: 'Crie seu primeiro post', exact: true }).waitFor();
+    const offer = page.getByRole('textbox', { name: 'Oferta', exact: true });
+    if (!await offer.isVisible()) await button('Editar oferta e público').click();
+    await offer.fill('Curso de fotografia de café');
 
     // 1. Preencher Voz da marca em Configurações do projeto -> Marca e direção
     await button('Configurações do projeto').click();
@@ -148,7 +150,9 @@ test('formatos, Voz da marca e download completo do carrossel funcionam sem gera
     await page.getByLabel('Palavras, clichês ou estilos a evitar', { exact: true }).fill('destrave, revolucione');
     await closeSettings(page);
 
-    // 2. Preparar Carrossel com 4 lâminas
+    // 2. Preparar um carrossel nomeado com 4 lâminas.
+    await button('Posts do projeto').click();
+    await button('Criar novo post').click();
     await page.getByLabel('Nome do post', { exact: true }).fill('Carrossel de luz natural');
     await page.locator('.studio-format-option[data-format="carousel"]').click();
     await page.getByLabel('Quantas lâminas no carrossel?', { exact: true }).fill('4');
