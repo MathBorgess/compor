@@ -1,4 +1,5 @@
-import {postMutationSchema,postNameSchema,type PostRecord} from './post-catalog';
+import {postNameSchema,type PostRecord} from './post-catalog';
+import {createStudioPost} from './studio-post-client';
 import {savedVersionSchema,type PieceVersion} from './studio-piece-contract';
 import {changeStudioState,editDraft,getCurrentDraft,recordSavedVersion,samePieceContent,selectVersion,setPostFormat,updateBrandVoice,updateBrief} from './studio-state';
 import {cancelPostPreparation,completePostPreparation,startPostPreparation,updateLegacyPostName,updatePostPreparation,updateWorkflow} from './studio-workflow';
@@ -100,28 +101,25 @@ export function createStudioJourneyController(port:StatePort) {
     try {
       await port.flush();
       if(!sameScope(value))return {status:'unknown'};
-      const response=await fetchImpl('/api/posts',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({projectId:value.projectId,pieceId,name:parsed.data})});
-      if(!response.ok)throw Error('unconfirmed');
-      const result=postMutationSchema.parse(await response.json());
-      if(result.status!=='created'||result.post.projectId!==value.projectId||result.post.pieceId!==pieceId||result.post.name!==parsed.data||result.post.deleted)throw Error('unconfirmed');
+      const post=await createStudioPost({projectId:value.projectId,pieceId,name:parsed.data},fetchImpl);
       if(!sameScope(value))return {status:'unknown'};
-      options.onPostCreated(result.post);
+      options.onPostCreated(post);
       const latest=port.getState(),currentPiece=latest.workflow.pendingPost?.pieceId??latest.selection?.pieceId,currentName=latest.workflow.pendingPost?.name??latest.posts[pieceId]?.name;
       const currentParsedName=postNameSchema.safeParse(currentName);
       if(currentPiece!==pieceId||!currentParsedName.success||currentParsedName.data!==parsed.data){
         if(plannedHandoff&&latest.workflow.referenceHandoff===plannedHandoff&&latest.workflow.latestExplorations?.[plannedHandoff]?.imageId===plannedImage)change(state=>updateWorkflow(state,{referenceHandoff:null}));
         await port.flush();
-        return {status:'superseded',post:result.post};
+        return {status:'superseded',post};
       }
       change(state=>updateWorkflow(completePostPreparation(state),{view:'prepare-post'}));
       await port.flush();
       const retained:RetainedProposal=plannedHandoff?await options.retainReferenceProposal(plannedHandoff):{result:'none',hasImage:false};
       if(!sameScope(value))return {status:'unknown'};
       const retainedState=port.getState();
-      if(retainedState.selection?.pieceId!==pieceId||retainedState.workflow.pendingPost)return {status:'superseded',post:result.post};
+      if(retainedState.selection?.pieceId!==pieceId||retainedState.workflow.pendingPost)return {status:'superseded',post};
       change(state=>updateWorkflow(state,{view:retained.hasImage?'studio':'compose',referenceHandoff:null}));
       await port.flush();
-      return {status:'created',post:result.post,retained};
+      return {status:'created',post,retained};
     } catch {return {status:'unknown'};}
     finally {locks.creation.current=false;}
   }

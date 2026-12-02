@@ -1,0 +1,53 @@
+.embedded, .embedded :global(.reference-gallery-surface), .embedded :global(.reference-workbench-explore) {
+  display: grid;
+  min-width: 0;
+  gap: 12px;
+}
+
+.embedded [hidden] { display: none !important; }
+.embedded :global(.reference-workbench-actions) { display: flex; align-items: stretch; flex-wrap: wrap; gap: 6px; }
+.embedded :global(.reference-workbench-actions) > button { flex: 1; min-width: 94px; }
+.embedded :global(.reference-workbench-actions) > button[aria-pressed='true'] { background: var(--studio-blue-tint); }
+.embedded :is(button, select, summary) { min-height: 44px; }
+
+.embedded :global(.reference-exploration) { padding: 0; border: 0; }
+.embedded :global(.reference-exploration) :is(input:not([type='checkbox']), select) { min-height: 44px; border: 1px solid var(--studio-line); border-radius: 8px; }
+.embedded :global(.reference-workbench-source) { padding: 0; border: 0; }
+.embedded :global(.reference-workbench-source) > div { display: grid; min-width: 0; gap: 10px; }
+.embedded :global(.reference-workbench-source) > div > button { justify-self: start; }
+.embedded :global(.reference-upload-help) { font-size: 13px; color: var(--studio-muted); }
+
+.embedded :global(.reference-exploration-status), .embedded :global(.reference-workbench-block) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: start;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--studio-blue-tint);
+}
+
+.embedded :global(.reference-results), .embedded :global(.studio-exploration-grid) {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 132px), 1fr));
+  overflow: visible;
+  gap: 8px;
+  padding: 0;
+  margin: 0;
+}
+
+.embedded :global(.reference-results) > article, .embedded :global(.studio-exploration-grid) > figure {
+  min-width: 0;
+  width: auto;
+  margin: 0;
+  padding: 6px;
+}
+
+.embedded :global(.reference-image-preview) { width: 100%; min-height: 0; height: 96px; overflow: hidden; }
+.embedded :global(.reference-image-preview) img { width: 100%; height: 100%; object-fit: contain; }
+.embedded :global(.reference-choice) { display: inline-flex; align-items: center; min-height: 44px; gap: 6px; }
+.embedded :global(.reference-selection-list) { max-width: 100%; }
+.embedded :global(.reference-step-actions) { padding: 0; margin: 0; border: 0; }
+.embedded :global(.reference-workbench-selection) { margin: 0; }
+.embedded :global(.reference-workbench-selection) > summary { display: list-item; padding-block: 12px; cursor: pointer; }
+.embedded :global(.reference-workbench-conversation) { display: grid; min-width: 0; gap: 8px; }

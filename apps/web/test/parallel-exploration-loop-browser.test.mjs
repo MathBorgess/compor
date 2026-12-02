@@ -35,10 +35,20 @@ test('gesto explícito mostra recibos progressivos e espera entre duas rodadas',
    if(path.endsWith('/plan')){const version=body.visualInput?.version===2?2:1,plan=validateExplorationPlan({version,items:[1,2,3].map(position=>({position,creativePrompt:'caminho '+position,composition:'composição '+position,contrast:'contraste '+position,differenceFromOthers:'diferença '+position})),...(version===2?{referenceIds:body.visualInput.entries.map(entry=>entry.id)}:{})},body.context,body.visualInput);return Response.json({status:'completed',retryAutomatically:false,requestId:body.requestId,batchId:body.batchId,plan,planBinding:'synthetic-proof'});}
    if(path.endsWith('/execute')){batches.set(body.batchId,{ids:body.imageIds,reads:0});return new Promise(()=>{});}
    if(path==='/api/studio/exploration-batches/status'){const batch=batches.get(body.batchId);if(!batch)return Response.json({status:'absent',projectId:body.projectId,batchId:body.batchId});batch.reads++;const unknown=location.search==='?unknown',done=!unknown&&batch.reads>=2;if(done&&!batch.counted){batch.counted=true;window.completeBatches++;}return Response.json({batchId:body.batchId,projectId:body.projectId,pieceId:null,state:unknown?'unknown':done?'completed':'running',completedAt:null,nextAt:null,closedAt:null,images:batch.ids.map((requestId,index)=>({requestId,position:index+1,ordinal:index+1,status:unknown&&index===1?'unknown':done||index===2?'completed':'running',revision:done||index===2||unknown&&index===1?2:1,replacesImageId:null}))});}
-   if(path.endsWith('/intent/revoke'))return Response.json({status:'revoked',epoch:2,revocationEpoch:2});
+   if(path.endsWith('/intent/revoke')){
+    if(location.search.startsWith('?foreground'))return new Promise(resolve=>{
+     window.releaseRevoke=()=>resolve(location.search==='?foreground-unknown'
+       ?Response.json({status:'unknown'},{status:503})
+       :Response.json({status:'revoked',epoch:2,revocationEpoch:2}));
+    });
+    return Response.json({status:'revoked',epoch:2,revocationEpoch:2});
+   }
+   if(path.endsWith('/intent/state')&&location.search==='?foreground-unknown'){
+    return Response.json({state:'revoked',epoch:2,revocationEpoch:2});
+   }
    throw Error('unexpected '+path);
   };
-  function Screen(){const [authenticated,setAuthenticated]=useState(location.search!=='?reauth'),[source,setSource]=useState('byok'),[generation,setGeneration]=useState(0),[studio,setStudio]=useState(state),[visible,setVisible]=useState(true);const loop=useParallelExploration({userId:id(1),projectId:id(2),conversationId:'references',state:studio,getState:()=>studio,source,credentialEpoch:generation,hasApiKey:true,getApiKey:()=>source==='byok'?key:'',isAuthenticated:()=>authenticated,available:true,selectedVisualsAvailable:visualMode,selectedVisualsRequired:location.search==='?required',loadReference:async()=>({metadata:reference,file}),visible,idea:'Oficina',onCompleted:async(...args)=>{if(window.slowCallback){window.callbackEntered=true;await new Promise(resolve=>{window.releaseCallback=resolve;});window.slowCallback=false;}window.applied.push(args);}});function ask(){const requestId=crypto.randomUUID(),at=new Date().toISOString(),prepared=prepareAdjustment(createPost(studio,{pieceId:id(80)}),{requestId,messageId:crypto.randomUUID(),instruction:REFERENCE_SELECTION_EVENT,origin:'system',createdAt:at,eventId:crypto.randomUUID()});setStudio(settleAdjustment(prepared,{requestId,status:'completed',result:{messageId:crypto.randomUUID(),text:'Posso seguir?'},createdAt:at,eventId:crypto.randomUUID()}));}return <><button disabled={!loop.epochReady} onClick={()=>void loop.start()}>Pedir propostas</button>{location.search==='?reauth'&&<button onClick={()=>setAuthenticated(true)}>Confirmar sessão</button>}<button onClick={loop.pause}>Pausar</button><button onClick={()=>{setSource('default');setGeneration(value=>value+1);}}>Trocar fonte</button><button onClick={()=>setVisible(false)}>Sair</button><button onClick={ask}>Perguntar</button><p role="status">{loop.status}</p>{loop.progress&&<ParallelExplorationProgress progress={loop.progress}/>}</>;}
+  function Screen(){const [authenticated,setAuthenticated]=useState(location.search!=='?reauth'),[source,setSource]=useState('byok'),[generation,setGeneration]=useState(0),[studio,setStudio]=useState(state),[visible,setVisible]=useState(true);const loop=useParallelExploration({userId:id(1),projectId:id(2),conversationId:'references',state:studio,getState:()=>studio,source,credentialEpoch:generation,hasApiKey:true,getApiKey:()=>source==='byok'?key:'',isAuthenticated:()=>authenticated,available:true,selectedVisualsAvailable:visualMode,selectedVisualsRequired:location.search==='?required',loadReference:async()=>({metadata:reference,file}),visible,idea:'Oficina',onCompleted:async(...args)=>{if(window.slowCallback){window.callbackEntered=true;await new Promise(resolve=>{window.releaseCallback=resolve;});window.slowCallback=false;}window.applied.push(args);}});function ask(){const requestId=crypto.randomUUID(),at=new Date().toISOString(),prepared=prepareAdjustment(createPost(studio,{pieceId:id(80)}),{requestId,messageId:crypto.randomUUID(),instruction:REFERENCE_SELECTION_EVENT,origin:'system',createdAt:at,eventId:crypto.randomUUID()});setStudio(settleAdjustment(prepared,{requestId,status:'completed',result:{messageId:crypto.randomUUID(),text:'Posso seguir?'},createdAt:at,eventId:crypto.randomUUID()}));}return <><button disabled={!loop.epochReady} onClick={()=>void loop.start()}>Pedir propostas</button>{location.search==='?reauth'&&<button onClick={()=>setAuthenticated(true)}>Confirmar sessão</button>}<button onClick={loop.pause}>Pausar</button><button onClick={()=>{const result=loop.pauseForPost();window.pauseDeduplicated=result===loop.pauseForPost();void result.then(outcome=>{window.pauseOutcome=outcome;});}}>Pausar para o post</button><output data-testid="pause-state">{loop.pauseState}</output><output data-testid="confirmed-proposals">{loop.completed}</output><button onClick={()=>{setSource('default');setGeneration(value=>value+1);}}>Trocar fonte</button><button onClick={()=>setVisible(false)}>Sair</button><button onClick={ask}>Perguntar</button><p role="status">{loop.status}</p>{loop.progress&&<ParallelExplorationProgress progress={loop.progress}/>}</>;}
   createRoot(document.getElementById('root')).render(<Screen/>);
  `},bundle:true,write:false,format:'esm',platform:'browser',target:'es2022'});
  const server=createServer((request,response)=>{if(request.url==='/fixture.js'){response.setHeader('Content-Type','text/javascript');response.end(bundled.outputFiles[0].text);}else response.end('<!doctype html><div id="root"></div><script type="module" src="/fixture.js"></script>');});
@@ -54,9 +64,13 @@ test('gesto explícito mostra recibos progressivos e espera entre duas rodadas',
  await page.clock.pauseAt(new Date(Date.now()+1000));
  assert.equal((await page.evaluate(()=>window.calls)).filter(call=>call.path.endsWith('/plan')||call.path.endsWith('/execute')).length,0,'abertura não planeja nem gera');
  await page.getByRole('button',{name:'Pedir propostas'}).click();await page.getByText('1 de 3 imagens confirmadas.',{exact:true}).waitFor();
- assert.equal((await page.evaluate(()=>window.calls)).filter(call=>call.path.endsWith('/execute')).length,1);
+ const firstExecute=(await page.evaluate(()=>window.calls)).find(call=>call.path.endsWith('/execute'));
+ const firstProposal={imageId:firstExecute.body.imageIds[2],ordinal:3,batchId:firstExecute.body.batchId,conversationId:'references'};
+ await page.getByTestId('confirmed-proposals').filter({hasText:/^1$/}).waitFor();
+ assert.deepEqual((await page.evaluate(()=>window.applied)).map(([id,ordinal])=>({id,ordinal})),[{id:firstProposal.imageId,ordinal:3}]);
  await page.evaluate(()=>{window.slowCallback=true;});await page.clock.fastForward(3000);await waitForPage(page,()=>window.callbackEntered===true,'a última imagem ainda espera o callback');
  await page.clock.fastForward(20000);assert.equal((await page.evaluate(()=>window.calls)).filter(call=>call.path.endsWith('/execute')).length,1,'callback lento não consome espera visível');
+ assert.equal(await page.getByTestId('confirmed-proposals').textContent(),'1','imagem sem callback concluído ainda não pode ser selecionada');
  await page.evaluate(()=>window.releaseCallback());await page.getByText(/Próximo lote em/).waitFor();
  await page.clock.fastForward(14999);assert.equal((await page.evaluate(()=>window.calls)).filter(call=>call.path.endsWith('/execute')).length,1,'14.999 ms não iniciam novo lote');
  await page.clock.fastForward(1);await page.getByText('Lote concluído. Peça mais propostas para gerar outro.',{exact:true}).waitFor();
@@ -76,6 +90,37 @@ test('gesto explícito mostra recibos progressivos e espera entre duas rodadas',
   await other.clock.fastForward(30000);assert.equal((await other.evaluate(()=>window.calls)).filter(call=>call.path.endsWith('/execute')).length,1,action+' não repete execução');
   await other.reload();await other.waitForFunction(()=>document.querySelector('button')&&!document.querySelector('button').disabled);assert.equal((await other.evaluate(()=>window.calls)).filter(call=>call.path.endsWith('/plan')||call.path.endsWith('/execute')).length,0,'recarregar não envia efeitos');await context.close();
  }
+ for(const [mode,outcome] of [['foreground','revoked'],['foreground-unknown','unconfirmed']]){
+  const context=await browser.newContext(),foreground=await context.newPage();
+  foreground.setDefaultTimeout(5000);
+  await foreground.clock.install();
+  await foreground.goto(`http://127.0.0.1:${server.address().port}/?${mode}`);
+  await foreground.waitForFunction(()=>!document.querySelector('button').disabled);
+  await foreground.clock.pauseAt(new Date(Date.now()+1000));
+  await foreground.getByRole('button',{name:'Pedir propostas'}).click();
+  await foreground.getByText('1 de 3 imagens confirmadas.',{exact:true}).waitFor();
+  const proposalOutput=foreground.getByTestId('confirmed-proposals');
+  await proposalOutput.filter({hasText:/^1$/}).waitFor();
+  const availableProposal=await proposalOutput.textContent();
+  await foreground.getByRole('button',{name:'Pausar para o post',exact:true}).click();
+  await waitForPage(foreground,()=>typeof window.releaseRevoke==='function','o estúdio solicitou revogação');
+  await foreground.getByTestId('pause-state').filter({hasText:/^pausing$/}).waitFor();
+  assert.deepEqual(await foreground.evaluate(()=>[window.pauseDeduplicated,window.pauseOutcome]),[true,undefined]);
+  assert.equal(await proposalOutput.textContent(),availableProposal,'pausar preserva a candidata confirmada');
+  await foreground.evaluate(()=>window.releaseRevoke());
+  await foreground.getByTestId('pause-state').filter({hasText:outcome}).waitFor();
+  assert.equal(await foreground.evaluate(()=>window.pauseOutcome),outcome);
+  await foreground.clock.fastForward(30000);
+  if(outcome==='unconfirmed'){
+   await foreground.getByRole('button',{name:'Pausar para o post',exact:true}).click();
+   await foreground.getByTestId('pause-state').filter({hasText:/^revoked$/}).waitFor();
+  }
+  const calls=await foreground.evaluate(()=>window.calls);
+  assert.equal(calls.filter(call=>call.path.endsWith('/execute')).length,1);
+  assert.equal(calls.filter(call=>call.path.endsWith('/intent/revoke')).length,1,'um gesto para o post não repete a revogação');
+  assert.equal(calls.filter(call=>call.path.endsWith('/intent/state')).length,outcome==='unconfirmed'?1:0);
+  await context.close();
+ }
  const hiddenContext=await browser.newContext(),hiddenPage=await hiddenContext.newPage();await hiddenPage.clock.install({time:new Date('2026-01-01T00:00:00Z')});await hiddenPage.goto(`http://127.0.0.1:${server.address().port}`);await hiddenPage.waitForFunction(()=>document.querySelector('button')&&!document.querySelector('button').disabled);
  // Exact remaining time must depend only on virtual time, including on a busy CI runner.
  await hiddenPage.clock.pauseAt(new Date('2026-01-01T01:00:00Z'));
@@ -87,7 +132,7 @@ test('gesto explícito mostra recibos progressivos e espera entre duas rodadas',
  await hiddenPage.clock.fastForward(30000);await hiddenPage.evaluate(()=>{Object.defineProperty(document,'visibilityState',{configurable:true,value:'visible'});document.dispatchEvent(new Event('visibilitychange'));});
  assert.equal((await hiddenPage.evaluate(()=>window.calls)).filter(call=>call.path.endsWith('/execute')).length,1,'tempo oculto e retorno não iniciam novo lote');await hiddenContext.close();
  const gateContext=await browser.newContext(),gatePage=await gateContext.newPage();await gatePage.goto(`http://127.0.0.1:${server.address().port}/?gate`);await gatePage.waitForFunction(()=>document.querySelector('button')&&!document.querySelector('button').disabled);
- await gatePage.getByRole('button',{name:'Pedir propostas'}).click();await gatePage.waitForFunction(()=>window.gateEntered===true);await gatePage.getByText('Verificando as condições para gerar propostas…',{exact:true}).waitFor();await gatePage.getByRole('button',{name:'Pausar'}).click();await gatePage.evaluate(()=>window.releaseGate());
+ await gatePage.getByRole('button',{name:'Pedir propostas'}).click();await gatePage.waitForFunction(()=>window.gateEntered===true);await gatePage.getByText('Verificando as condições para gerar propostas…',{exact:true}).waitFor();await gatePage.getByRole('button',{name:'Pausar',exact:true}).click();await gatePage.evaluate(()=>window.releaseGate());
  await gatePage.waitForTimeout(200);assert.equal((await gatePage.evaluate(()=>window.calls)).filter(call=>call.path.endsWith('/resume')||call.path.endsWith('/plan')||call.path.endsWith('/execute')).length,0,'leitura atrasada após pausa não retoma gate nem envia efeitos');await gateContext.close();
  const questionContext=await browser.newContext(),questionPage=await questionContext.newPage();await questionPage.goto(`http://127.0.0.1:${server.address().port}`);await questionPage.waitForFunction(()=>document.querySelector('button')&&!document.querySelector('button').disabled);
  await questionPage.getByRole('button',{name:'Perguntar'}).click();await questionPage.waitForTimeout(200);
@@ -104,7 +149,7 @@ test('gesto explícito mostra recibos progressivos e espera entre duas rodadas',
   assert.equal(calls[resume].mediaType,'application/vnd.compor.byok+json');
   if(mode==='resume')assert(plan>resume,'planejamento depois da retomada protegida');else assert.equal(plan,-1,'resposta incerta não inicia planejamento');await context.close();
  }
- const resumeContext=await browser.newContext(),resumePage=await resumeContext.newPage();await resumePage.goto(`http://127.0.0.1:${server.address().port}/?resume-hold`);await resumePage.waitForFunction(()=>document.querySelector('button')&&!document.querySelector('button').disabled);await resumePage.getByRole('button',{name:'Pedir propostas'}).click();await resumePage.waitForFunction(()=>window.resumeEntered);await resumePage.getByRole('button',{name:'Pausar'}).click();await resumePage.evaluate(()=>window.releaseResume());await resumePage.waitForTimeout(200);assert.equal((await resumePage.evaluate(()=>window.calls)).filter(call=>call.path.endsWith('/plan')||call.path.endsWith('/execute')).length,0,'pausa durante retomada não planeja nem executa');await resumeContext.close();
+ const resumeContext=await browser.newContext(),resumePage=await resumeContext.newPage();await resumePage.goto(`http://127.0.0.1:${server.address().port}/?resume-hold`);await resumePage.waitForFunction(()=>document.querySelector('button')&&!document.querySelector('button').disabled);await resumePage.getByRole('button',{name:'Pedir propostas'}).click();await resumePage.waitForFunction(()=>window.resumeEntered);await resumePage.getByRole('button',{name:'Pausar',exact:true}).click();await resumePage.evaluate(()=>window.releaseResume());await resumePage.waitForTimeout(200);assert.equal((await resumePage.evaluate(()=>window.calls)).filter(call=>call.path.endsWith('/plan')||call.path.endsWith('/execute')).length,0,'pausa durante retomada não planeja nem executa');await resumeContext.close();
  const unknownContext=await browser.newContext(),unknownPage=await unknownContext.newPage();await unknownPage.clock.install();await unknownPage.goto(`http://127.0.0.1:${server.address().port}/?unknown`);await unknownPage.waitForFunction(()=>document.querySelector('button')&&!document.querySelector('button').disabled);
  await unknownPage.getByRole('button',{name:'Pedir propostas'}).click();await unknownPage.getByText('Resultado desconhecido',{exact:true}).waitFor();await unknownPage.waitForFunction(()=>window.calls.some(call=>call.path.endsWith('/intent/revoke')));
  await unknownPage.clock.fastForward(30000);const unknownCalls=await unknownPage.evaluate(()=>window.calls);assert.equal(unknownCalls.filter(call=>call.path==='/api/studio/exploration-batches/status').length,1);assert.equal(unknownCalls.filter(call=>call.path.endsWith('/execute')).length,1);await unknownContext.close();

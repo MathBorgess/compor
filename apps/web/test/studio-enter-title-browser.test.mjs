@@ -8,6 +8,8 @@ import {chromium} from 'playwright-core';
 import {connectOwnOpenAiKey} from './openai-credentials.mjs';
 import {waitForApp,stopApp} from './wait-for-app.mjs';
 import {sessionCookie} from './session-cookie.mjs';
+import {mockPostCatalog} from './mock-post-catalog.mjs';
+import {createStudioState} from '../lib/studio-state.ts';
 
 const browserPath=process.env.BROWSER_EXECUTABLE_PATH||'/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 const skip=!existsSync(browserPath);
@@ -33,12 +35,18 @@ async function studio(t,{touch=false,projects=[],createDelay=0,completeExplorati
  await context.addCookies([sessionCookie(origin)]);
  const page=await context.newPage();page.setDefaultTimeout(15000);
  if(landingIdea)await page.addInitScript(({userId,idea})=>sessionStorage.setItem(`compor-objective:user:${userId}`,idea),{userId,idea:landingIdea});
- const posts=[],chats=[],actions=[],renames=[],errors=[],external=[],explorations=[],generatedRows=[],flow={chat:()=>({status:'completed',text:'Resposta sintética.'})};
+ const posts=[],chats=[],actions=[],renames=[],errors=[],external=[],explorations=[],creativeRequests=[],generatedRows=[],flow={chat:()=>({status:'completed',text:'Resposta sintética.'})};
  page.on('pageerror',error=>errors.push(error.message));
  await page.route('**/*',async route=>{
   const request=route.request(),url=new URL(request.url());
   if(url.origin!==origin){external.push(url.origin);return route.abort();}
   if(url.pathname==='/auth/session')return route.fulfill({json:{state:'connected',userId}});
+  if(request.method()==='POST'){
+   const creative=['/api/studio/explorations','/api/studio/exploration-batches/execute','/api/studio/exploration-batches/replace','/api/studio/action','/api/agent/image'];
+   const submitChat=url.pathname==='/api/studio/chat'&&!['poll','inspect_pending'].includes(request.postDataJSON().op);
+   const submitPlan=url.pathname==='/api/studio/exploration-batches/plan'&&request.postDataJSON().op==='submit';
+   if(creative.includes(url.pathname)||submitChat||submitPlan)creativeRequests.push(url.pathname);
+  }
   if(url.pathname==='/api/ai/credential-status')return route.fulfill({json:{defaultAvailable:false}});
   if(url.pathname==='/api/projects'){
    if(request.method()==='GET')return route.fulfill({json:{projects}});
@@ -50,7 +58,7 @@ async function studio(t,{touch=false,projects=[],createDelay=0,completeExplorati
    renames.push(body);const index=projects.findIndex(project=>project.id===body.projectId);
    const project={...projects[index],title:body.title,revision:projects[index].revision+1};projects[index]=project;return route.fulfill({json:{status:'renamed',project}});
   }
-  if(url.pathname==='/api/pieces')return route.fulfill({json:{versions:[]}});
+  if(url.pathname==='/api/pieces')return route.fulfill({json:{versions:[],posts:[...catalog.records.values()].filter(post=>post.projectId===url.searchParams.get('projectId'))}});
   if(url.pathname==='/api/studio/chat'){const body=request.postDataJSON();if(body.op!=='poll')chats.push(body);return route.fulfill({status:202,json:await flow.chat(body)});}
   if(url.pathname==='/api/studio/action'){const body=request.postDataJSON();actions.push(body);return route.fulfill({status:202,json:await flow.action(body)});}
   if(url.pathname==='/api/studio/explorations'&&request.method()==='GET')return route.fulfill({json:{images:generatedRows.filter(row=>row.project_id===url.searchParams.get('projectId')&&(!url.searchParams.has('beforeOrdinal')||row.ordinal<Number(url.searchParams.get('beforeOrdinal')))),nextBeforeOrdinal:null}});
@@ -69,9 +77,10 @@ async function studio(t,{touch=false,projects=[],createDelay=0,completeExplorati
   if(url.pathname.startsWith('/api/'))throw Error(`API inesperada ${url.pathname}`);
   return route.continue();
  });
+ const catalog=await mockPostCatalog(page);
  await page.goto(origin,{timeout:60000});
  const idea=page.getByLabel('Nome do projeto',{exact:true});await idea.waitFor();
- return {page,idea,posts,chats,actions,renames,flow,errors,external,projects,explorations};
+ return {page,idea,posts,chats,actions,renames,flow,errors,external,projects,explorations,catalog,creativeRequests};
 }
 async function openChat(page){
  await finishPreparation(page);
@@ -83,33 +92,36 @@ async function connectKey(page){
 }
 
 async function prepareFirstPost(page,idea){
- const button=name=>page.getByRole('button',{name,exact:true});
- await idea.fill('Oficina de cerâmica');await button('Criar projeto e continuar').click();
- await page.getByRole('textbox',{name:'O que vamos divulgar?',exact:true}).fill('Oficina de cerâmica aos sábados');
- await button('Continuar').click();
- await page.getByRole('textbox',{name:'Quem você quer alcançar?',exact:true}).fill('Adultos iniciantes');
- await button('Continuar para a IA').click();
- await page.getByText(/o Compor envia a imagem gerada e o pedido à OpenAI com a chave de revisão do Compor/).waitFor();
- await connectOwnOpenAiKey(page,apiKey);await button('Continuar para referências').click();
- await finishPreparation(page,{preparePost:false});
- return button;
+ await idea.fill('Oficina de cerâmica');await page.getByRole('button',{name:'Criar projeto e continuar',exact:true}).click();
+ const composer=page.getByRole('region',{name:'Crie seu primeiro post',exact:true});
+ await composer.getByRole('textbox',{name:'O que você quer criar?',exact:true}).waitFor();
+ await composer.getByRole('button',{name:'Editar oferta e público',exact:true}).click();
+ await composer.getByLabel('Oferta',{exact:true}).fill('Oficina de cerâmica aos sábados');
+ await composer.getByLabel('Público',{exact:true}).fill('Adultos iniciantes');
+ await connectOwnOpenAiKey(page,apiKey);await closeSettings(page);
+ return composer;
 }
 
-test('Gerar primeiro post usa o contexto revisado sem uma segunda mensagem',{skip,timeout:90000},async t=>{
- const {page,idea,chats,errors,external}=await studio(t);
- const button=await prepareFirstPost(page,idea);
- const generate=button('Gerar primeiro post');
- await generate.waitFor();assert.equal(await generate.isDisabled(),true);
- const firstPostRegion=page.getByRole('region',{name:'Vamos preparar o primeiro post'});
- await firstPostRegion.getByText(/Revisão automática de qualidade ativa/).click();
- await firstPostRegion.getByText(/Imagens com erro grave podem ser retidas antes da entrega/).waitFor();
- assert.equal(await page.getByLabel('Nome do post',{exact:true}).inputValue(),'Post 1 · Abertura');
- const message=page.getByLabel('O que este post deve comunicar?',{exact:true});
- assert.equal(await message.inputValue(),'Oficina de cerâmica aos sábados');
+test('primeiro post abre sem gastos e gera uma única vez com o contexto revisado',{skip,timeout:90000},async t=>{
+ const {page,idea,chats,errors,external,catalog,creativeRequests}=await studio(t);
+ const composer=await prepareFirstPost(page,idea);
+ const generate=composer.getByRole('button',{name:'Gerar post',exact:true});
+ assert.equal(await generate.isDisabled(),true,'um pedido vazio não habilita geração');
+ assert.deepEqual(catalog.calls.map(call=>[call.method,call.body.name]),[['POST','Post 1 · Abertura']]);
+ await composer.getByText(/Revisão automática de qualidade ativa/).click();
+ await composer.getByText(/Imagens com erro grave podem ser retidas antes da entrega/).waitFor();
+ const message=composer.getByRole('textbox',{name:'O que você quer criar?',exact:true});
+ assert.equal(await message.inputValue(),'');
  await message.fill('A oficina de cerâmica aceita pessoas iniciantes');
- await page.getByLabel('Objetivo deste post',{exact:true}).fill('Apresentar a oficina');
- await page.getByLabel('Chamada para ação (opcional)',{exact:true}).fill('Conheça a oficina');
- assert.equal(chats.length,0);
+ await composer.getByRole('button',{name:'Adicionar referências ao post',exact:true}).click();
+ const references=page.getByRole('dialog',{name:'Referências deste post',exact:true});
+ await references.getByRole('button',{name:'Fechar referências do post',exact:true}).click();
+ await page.getByRole('button',{name:'Configurações do Post',exact:true}).click();
+ const settings=page.getByRole('dialog',{name:'Configurações do Post',exact:true});
+ await settings.getByLabel('Objetivo deste post',{exact:true}).fill('Apresentar a oficina');
+ await settings.getByLabel('Chamada para ação (opcional)',{exact:true}).fill('Conheça a oficina');
+ await settings.getByRole('button',{name:'Fechar configurações do post',exact:true}).click();
+ assert.deepEqual(creativeRequests,[],'criação, escolha da IA, edição e abertura de referências não iniciam geração');
  await generate.click();
  await page.getByText('Resposta sintética.',{exact:true}).waitFor();
  assert.equal(chats.length,1);
@@ -119,14 +131,14 @@ test('Gerar primeiro post usa o contexto revisado sem uma segunda mensagem',{ski
  assert.equal(await page.getByRole('textbox',{name:'Sua mensagem',exact:true}).inputValue(),'');
  await page.reload();
  await page.getByText('Resposta sintética.',{exact:true}).waitFor();
- assert.equal(chats.length,1);
+ assert.deepEqual(creativeRequests,['/api/studio/chat']);
  assert.deepEqual(errors,[]);assert.deepEqual(external,[]);
 });
 
 test('Gerar primeiro post interrompe o envio ao sair durante a gravação do pedido',{skip,timeout:90000},async t=>{
  const {page,idea,chats,errors}=await studio(t);
- const button=await prepareFirstPost(page,idea);
- await page.getByLabel('Objetivo deste post',{exact:true}).fill('Apresentar a oficina');
+ const composer=await prepareFirstPost(page,idea);
+ await composer.getByRole('textbox',{name:'O que você quer criar?',exact:true}).fill('Apresentar a oficina');
  await page.evaluate(()=>{
   const put=IDBObjectStore.prototype.put;
   IDBObjectStore.prototype.put=function(...args){
@@ -144,9 +156,9 @@ test('Gerar primeiro post interrompe o envio ao sair durante a gravação do ped
    return result;
   };
  });
- await button('Gerar primeiro post').click();
+ await composer.getByRole('button',{name:'Gerar post',exact:true}).click();
  await page.waitForFunction(()=>window.firstPostWriting===true);
- await button('Posts do projeto').click();
+ await page.getByRole('button',{name:'Posts do projeto',exact:true}).click();
  await page.evaluate(()=>{window.releaseFirstPostWrite=true;});
  await page.waitForFunction(async()=>{
   const db=await new Promise(resolve=>{const open=indexedDB.open('compor-studio-v1');open.onsuccess=()=>resolve(open.result);});
@@ -156,9 +168,9 @@ test('Gerar primeiro post interrompe o envio ao sair durante a gravação do ped
  });
  assert.equal(chats.length,0);
  await page.getByRole('button',{name:/^Post 1 · Abertura .*Abrir post e conversa$/}).click();
- const composer=await openConversation(page);
- await composer.fill('Gere a arte e a legenda.');
- await composer.press('Enter');
+ const conversation=await openConversation(page);
+ await conversation.fill('Gere a arte e a legenda.');
+ await conversation.press('Enter');
  await page.getByText('Resposta sintética.',{exact:true}).waitFor();
  assert.equal(chats.length,1,'o pedido sem envio não bloqueia o próximo gesto explícito');
  assert.deepEqual(errors,[]);
@@ -314,9 +326,15 @@ test('cards e menu cortam o título com reticências e o trilho mantém o nome c
 test('ideias de dois projetos da mesma conta sobrevivem reload e orientam chat e primeiros lotes separados',{skip,timeout:90000},async t=>{
  const firstIdea='Oficina de cerâmica',secondIdea='Aula de gravura';
  const {page,idea,projects,chats,explorations,errors}=await studio(t,{completeExplorations:true,landingIdea:'Uma ideia antiga da entrada'});
- await idea.fill(firstIdea);await idea.press('Enter');await projectHeading(page,firstIdea).waitFor();await page.getByRole('textbox',{name:'O que vamos divulgar?',exact:true}).fill(firstIdea);
+ const composer=page.getByRole('region',{name:'Crie seu primeiro post',exact:true});
+ async function describeProject(title){
+  await projectHeading(page,title).waitFor();
+  await composer.getByRole('button',{name:'Editar oferta e público',exact:true}).click();
+  await composer.getByLabel('Oferta',{exact:true}).fill(title);
+ }
+ await idea.fill(firstIdea);await idea.press('Enter');await describeProject(firstIdea);
  await page.getByRole('navigation',{name:'Projetos',exact:true}).getByRole('button',{name:'Novo projeto',exact:true}).click();
- await page.getByLabel('Nome do projeto',{exact:true}).fill(secondIdea);await page.getByRole('button',{name:'Criar projeto e continuar',exact:true}).click();await projectHeading(page,secondIdea).waitFor();await page.getByRole('textbox',{name:'O que vamos divulgar?',exact:true}).fill(secondIdea);
+ await page.getByLabel('Nome do projeto',{exact:true}).fill(secondIdea);await page.getByRole('button',{name:'Criar projeto e continuar',exact:true}).click();await describeProject(secondIdea);
  await page.goto(new URL('/',page.url()).href);await page.locator('.studio-project-card').filter({hasText:secondIdea}).click();
  let message=await connectKey(page);assert.equal(await message.inputValue(),'');
  assert.equal(explorations.length,0,'conectar a chave não inicia exploração');
@@ -671,15 +689,37 @@ test('posts isolam conversa e compositor, preservam contexto compartilhado e ret
 });
 
 
-test('recarregar retoma a pergunta e preserva inclusive uma resposta apagada',{skip,timeout:90000},async t=>{
- const {page,idea,projects,posts,chats,explorations,errors}=await studio(t);
- await idea.fill('Contexto de uma oficina');await idea.press('Enter');
+test('preparação antiga retoma a pergunta e preserva inclusive uma resposta apagada',{skip,timeout:90000},async t=>{
+ const project={id:id(79),title:'Contexto de uma oficina',revision:1};
+ const {page,posts,chats,explorations,errors}=await studio(t,{projects:[project]});
+ const legacy=createStudioState({userId,projectId:project.id,prepare:true});
+ await page.evaluate(async state=>{
+  const db=await new Promise((resolve,reject)=>{
+   const request=indexedDB.open('compor-studio-v1',4);
+   request.onupgradeneeded=()=>{
+    for(const [name,key] of [['states','scope'],['legacyStates','scope'],['stateArchives','key'],['references','key'],['draftAssets','key']]){
+     const store=request.result.createObjectStore(name,{keyPath:key});
+     if(name==='references'||name==='draftAssets')store.createIndex('scope','scope');
+    }
+   };
+   request.onerror=()=>reject(request.error);
+   request.onsuccess=()=>resolve(request.result);
+  });
+  try {
+   await new Promise((resolve,reject)=>{
+    const transaction=db.transaction('states','readwrite');
+    transaction.objectStore('states').put({scope:JSON.stringify([state.userId,state.projectId]),state});
+    transaction.oncomplete=resolve;transaction.onabort=()=>reject(transaction.error);
+   });
+  } finally {db.close();}
+ },legacy);
+ async function reopen(){await page.goto(new URL('/',page.url()).href);await page.getByRole('button',{name:project.title+' Abrir projeto',exact:true}).click();}
+ await reopen();
  const offer=page.getByRole('textbox',{name:'O que vamos divulgar?',exact:true});await offer.fill('Uma oferta em edição');
- async function reopen(){await page.goto(new URL('/',page.url()).href);await page.getByRole('button',{name:projects[0].title+' Abrir projeto',exact:true}).click();}
  await page.getByRole('button',{name:'Continuar',exact:true}).click();const audience=page.getByRole('textbox',{name:'Quem você quer alcançar?',exact:true});await audience.fill('Pessoas iniciantes');
  await page.waitForFunction(()=>new Promise(resolve=>{const q=indexedDB.open('compor-studio-v1');q.onsuccess=()=>{const db=q.result,r=db.transaction('states').objectStore('states').getAll();r.onsuccess=()=>{db.close();resolve(r.result.some(row=>row.state.workflow.contextStep===1&&row.state.brief.audience==='Pessoas iniciantes'));};};}));
  await reopen();await audience.waitFor();assert.equal(await audience.inputValue(),'Pessoas iniciantes');
  await page.getByRole('button',{name:'Voltar',exact:true}).click();assert.equal(await offer.inputValue(),'Uma oferta em edição');await offer.fill('');
  await page.waitForFunction(()=>new Promise(resolve=>{const q=indexedDB.open('compor-studio-v1');q.onsuccess=()=>{const db=q.result,r=db.transaction('states').objectStore('states').getAll();r.onsuccess=()=>{db.close();resolve(r.result.some(row=>row.state.workflow.contextStarted&&row.state.workflow.contextStep===0&&row.state.brief.offer===''));};};}));
- await reopen();await offer.waitFor();assert.equal(await offer.inputValue(),'');assert.equal(posts.length,1);assert.equal(chats.length,0);assert.equal(explorations.length,0);assert.deepEqual(errors,[]);
+ await reopen();await offer.waitFor();assert.equal(await offer.inputValue(),'');assert.equal(posts.length,0);assert.equal(chats.length,0);assert.equal(explorations.length,0);assert.deepEqual(errors,[]);
 });

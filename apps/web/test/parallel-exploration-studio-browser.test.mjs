@@ -8,6 +8,7 @@ import {createServer} from 'node:net';
 import {chromium} from 'playwright-core';
 import {waitForApp,stopApp} from './wait-for-app.mjs';
 import {openSettings} from './guided-navigation.mjs';
+import {mockPostCatalog} from './mock-post-catalog.mjs';
 import {validateExplorationPlan} from '../../../packages/agents-api/src/exploration-plan-contract.mjs';
 
 const browserPath=process.env.BROWSER_EXECUTABLE_PATH||'/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
@@ -120,29 +121,39 @@ test('um único lote abre seleção fora de inert, pausa no timer sem segunda ro
  browser=await chromium.launch({executablePath:browserPath,headless:true});
  const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC','base64');
 
- // Cenário A: Um único clique explícito -> 3 imagens carregadas -> espera sincronizada no timer -> seleção habilitada fora de inert -> pausa na mesma execução ativa -> avançar relógio > 15s sem segunda reserva
- {
+ // A mesma fixture cobre a bancada legada e a seleção durante o lote no compositor.
+ for(const composerEntry of [false,true]){
   const context=await browser.newContext({viewport:{width:1440,height:1000}});
   const page=await context.newPage();page.setDefaultTimeout(10000);
   await page.clock.install({time:new Date('2026-11-21T20:45:00Z')});
   const calls=[],batches=new Map(),errors=[];
-  let statusMode='running';
+  const revocation=Promise.withResolvers();
+  t.after(()=>revocation.resolve());
+  let confirmedSlots=0,createdProject=false;
   page.on('pageerror',error=>errors.push(error.message));
   await page.route('**/api/**',async route=>{
    const request=route.request(),path=new URL(request.url()).pathname,body=request.method()==='POST'?request.postDataJSON():null;
    calls.push({path,body,method:request.method()});
-   if(path==='/api/projects')return route.fulfill({json:{projects:[{id:projectId,title:'Teste de propostas 21-11',revision:1,created_at:'2026-11-21T20:40:00Z'}]}});
-   if(path==='/api/pieces')return route.fulfill({json:{versions:[]}});
+   if(path==='/api/projects'){
+    const project={id:projectId,title:'Teste de propostas 21-11',revision:1,created_at:'2026-11-21T20:40:00Z'};
+    if(request.method()==='POST'){createdProject=true;return route.fulfill({json:{project}});}
+    return route.fulfill({json:{projects:!composerEntry||createdProject?[project]:[]}});
+   }
+   if(path==='/api/pieces')return route.fulfill({json:{versions:[],posts:[...catalog.records.values()]}});
    if(path==='/api/studio/explorations/image')return route.fulfill({contentType:'image/png',body:png});
    if(path==='/api/studio/explorations'&&request.method()==='GET'){
-    const images=statusMode==='completed'?[...batches.values()].flatMap(batch=>batch.imageIds.map((imageId,index)=>({id:imageId,project_id:projectId,state:'completed',created_at:'2026-11-21T20:45:27Z',ordinal:index+1,batch_id:batch.batchId,batch_position:index+1}))):[];
+    const images=[...batches.values()].flatMap(batch=>batch.imageIds.slice(0,confirmedSlots).map((imageId,index)=>({id:imageId,project_id:projectId,state:'completed',created_at:'2026-11-21T20:45:27Z',ordinal:index+1,batch_id:batch.batchId,batch_position:index+1})));
     return route.fulfill({json:{images}});
    }
-   if(path.endsWith('/signals'))return route.fulfill({json:{signals:[]}});
+   if(path.endsWith('/signals'))return body?.action==='selected'?route.fulfill({status:201,json:{signal:{...body,createdAt:'2026-11-21T20:45:27Z'}}}):route.fulfill({json:{signals:[]}});
+   if(path==='/api/studio/chat')return route.fulfill({status:202,json:{status:'completed',text:'Pedido recebido pelo chat de teste.'}});
    if(path==='/api/studio/explorations/status')return route.fulfill({json:{status:'active'}});
    if(path.endsWith('/intent/epoch'))return route.fulfill({json:{epoch:0}});
    if(path.endsWith('/intent'))return route.fulfill({json:{status:'created',epoch:body.expectedEpoch+1}});
-   if(path.endsWith('/intent/revoke'))return route.fulfill({json:{status:'revoked',epoch:2,revocationEpoch:2}});
+   if(path.endsWith('/intent/revoke')){
+    if(composerEntry)await revocation.promise;
+    return route.fulfill({json:{status:'revoked',epoch:2,revocationEpoch:2}});
+   }
    if(path.endsWith('/plan')){
     const plan=validateExplorationPlan({version:1,items:[1,2,3].map(position=>({position,creativePrompt:`caminho ${position}`,composition:`composição ${position}`,contrast:`contraste ${position}`,differenceFromOthers:`diferença ${position}`}))},body.context);
     return route.fulfill({json:{status:'completed',retryAutomatically:false,requestId:body.requestId,batchId:body.batchId,plan,planBinding:'synthetic-proof'}});
@@ -151,18 +162,28 @@ test('um único lote abre seleção fora de inert, pausa no timer sem segunda ro
    if(path==='/api/studio/exploration-batches/status'){
     const batch=batches.get(body.batchId);
     if(!batch)return route.fulfill({json:{status:'absent',projectId,batchId:body.batchId}});
-    return route.fulfill({json:{projectId,batchId:body.batchId,pieceId:null,state:statusMode==='completed'?'completed':'running',completedAt:statusMode==='completed'?'2026-11-21T20:45:27Z':null,nextAt:statusMode==='completed'?'2026-11-21T20:45:42Z':null,closedAt:null,images:batch.imageIds.map((requestId,index)=>({requestId,position:index+1,ordinal:index+1,status:statusMode==='completed'?'completed':'running',revision:statusMode==='completed'?2:1,replacesImageId:null}))}});
+    const completed=confirmedSlots===3;
+    return route.fulfill({json:{projectId,batchId:body.batchId,pieceId:composerEntry?batch.conversationId:null,state:completed?'completed':'running',completedAt:completed?'2026-11-21T20:45:27Z':null,nextAt:completed?'2026-11-21T20:45:42Z':null,closedAt:null,images:batch.imageIds.map((requestId,index)=>({requestId,position:index+1,ordinal:index+1,status:index<confirmedSlots?'completed':'running',revision:index<confirmedSlots?2:1,replacesImageId:null}))}});
    }
    return route.fulfill({status:503,json:{error:'unavailable'}});
   });
+  const catalog=await mockPostCatalog(page);
 
   await page.goto(`${origin}/${basename(fixture)}`);
-  await page.getByRole('button',{name:/Teste de propostas 21-11/}).click();
-  const contextPanel=await openSettings(page,'Contexto');
-  await contextPanel.locator('summary').filter({hasText:'Oferta'}).first().click();
-  await contextPanel.getByLabel('Oferta',{exact:true}).fill('Oficina de cerâmica');
-  await openSettings(page,'Referências');
-  await page.getByRole('combobox',{name:'Fonte',exact:true}).selectOption('compor');
+  if(composerEntry){
+   await page.getByLabel('Nome do projeto',{exact:true}).fill('Teste de propostas 21-11');
+   await page.getByRole('button',{name:'Criar projeto e continuar',exact:true}).click();
+   await page.getByRole('textbox',{name:'O que você quer criar?',exact:true}).fill('Divulgar uma oficina presencial de cerâmica');
+   await page.getByRole('button',{name:'Adicionar referências ao post',exact:true}).click();
+   await page.getByRole('button',{name:'Propostas do Compor',exact:true}).click();
+  }else{
+   await page.getByRole('button',{name:/Teste de propostas 21-11/}).click();
+   const contextPanel=await openSettings(page,'Contexto');
+   await contextPanel.locator('summary').filter({hasText:'Oferta'}).first().click();
+   await contextPanel.getByLabel('Oferta',{exact:true}).fill('Oficina de cerâmica');
+   await openSettings(page,'Referências');
+   await page.getByRole('combobox',{name:'Fonte',exact:true}).selectOption('compor');
+  }
   const askButton=page.getByRole('button',{name:'Pedir 3 propostas',exact:true});
   await askButton.waitFor();
   await page.waitForFunction(()=>[...document.querySelectorAll('button')].some(button=>button.textContent==='Pedir 3 propostas'&&!button.disabled));
@@ -173,10 +194,51 @@ test('um único lote abre seleção fora de inert, pausa no timer sem segunda ro
   await askButton.click();
   await executeSeen;
   await page.getByRole('progressbar',{name:'Carregando propostas'}).waitFor();
+
+  if(composerEntry){
+   await t.test('troca a primeira proposta e só envia a substituta depois do recibo da pausa',async()=>{
+    await page.clock.resume();
+    const batch=calls.find(call=>call.path.endsWith('/execute')).body;
+    const chat=()=>calls.filter(call=>call.path==='/api/studio/chat');
+    const selected=()=>calls.filter(call=>call.path.endsWith('/signals')&&call.body?.action==='selected');
+    for(const ordinal of [1,2]){
+     confirmedSlots=ordinal;
+     const choice=page.getByRole('checkbox',{name:`Escolher imagem ${ordinal}`,exact:true});
+     await choice.click({timeout:20000});
+     await page.getByRole('checkbox',{name:`Escolher imagem ${ordinal}`,checked:true,exact:true}).waitFor();
+    }
+    assert.equal(await page.getByRole('checkbox',{name:'Escolher imagem 1',exact:true}).isChecked(),false);
+    assert.equal(await page.getByRole('checkbox',{name:'Escolher imagem 3',exact:true}).count(),0);
+    assert.deepEqual(selected(),[],'o rascunho ainda não alterou a seleção do lote');
+    const references=page.getByRole('dialog',{name:'Referências deste post',exact:true});
+    await references.getByRole('button',{name:'Voltar ao post',exact:true}).click();
+    await references.waitFor({state:'hidden'});
+    await page.getByRole('list',{name:'Materiais escolhidos',exact:true}).getByText('Proposta 2',{exact:true}).waitFor();
+    assert.equal(calls.filter(call=>call.path.endsWith('/intent/revoke')).length,0);
+    const [revocationRequested]=await Promise.all([
+     page.waitForRequest(request=>request.url().endsWith('/intent/revoke')),
+     page.getByRole('button',{name:'Pausar propostas e gerar post',exact:true}).click(),
+    ]);
+    assert.equal(revocationRequested.postDataJSON().intentId,batch.intentId);
+    assert.deepEqual(chat(),[],'o chat aguarda o recibo de revogação');
+    assert.deepEqual(selected(),[],'a escolha aguarda o recibo de revogação');
+    revocation.resolve();
+    await page.getByText('Pedido recebido pelo chat de teste.',{exact:true}).waitFor();
+    assert.deepEqual(selected().map(call=>call.body.imageId),[batch.imageIds[1]]);
+    assert.equal(chat().length,1);
+    assert.equal(chat()[0].body.context.pieceId,batch.conversationId);
+    assert.deepEqual(chat()[0].body.context.references.map(item=>item.source.imageId),[batch.imageIds[1]]);
+    assert.ok(calls.indexOf(selected()[0])<calls.indexOf(chat()[0]));
+    assert.equal(calls.filter(call=>call.path.endsWith('/execute')).length,1);
+   });
+   assert.deepEqual(errors,[]);
+   await context.close();
+   continue;
+  }
   assert.equal(await page.locator('.reference-gallery-surface').evaluate(el=>el.hasAttribute('inert')),true,'galeria permanece inert durante a geração');
 
   // Confirma as 3 imagens e avança o intervalo de observação (3s) para entrar na janela entre lotes
-  statusMode='completed';
+  confirmedSlots=3;
   await page.clock.fastForward(3000);
   const timer=page.locator('.reference-exploration-status [role="timer"]');
   await timer.waitFor();

@@ -8,6 +8,7 @@ import {chromium} from 'playwright-core';
 import {sessionCookie,sessionCookieHeaders} from './session-cookie.mjs';
 import {waitForApp,stopApp} from './wait-for-app.mjs';
 import {prepareAdjustment,settleAdjustment} from '../lib/studio-state.ts';
+import {mockPostCatalog} from './mock-post-catalog.mjs';
 
 const browserPath=process.env.BROWSER_EXECUTABLE_PATH||'/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 const userId='00000000-0000-4000-8000-000000000001',projectId='00000000-0000-4000-8000-000000000003';
@@ -22,14 +23,22 @@ test('IA do Compor exige intenção nova após disponibilidade e recarga, sem en
   browser=await chromium.launch({executablePath:browserPath,headless:true});
   const page=await browser.newPage({viewport:{width:1440,height:1000}});page.setDefaultTimeout(6000);
   await page.context().addCookies([sessionCookie(origin)]);
-  const errors=[],creative=[],statusRequests=[];let available=true;
+  const errors=[],creative=[],statusRequests=[];let available=true,project;
   page.on('pageerror',error=>errors.push(error.message));
   await page.route('**/auth/session',route=>route.fulfill({json:{state:'connected',userId}}));
   await page.route('**/api/**',async route=>{
     const request=route.request(),url=new URL(request.url());
     if(url.pathname==='/api/ai/credential-status'){statusRequests.push({headers:request.headers(),body:request.postData()});return route.fulfill({json:{defaultAvailable:available}});}
-    if(url.pathname==='/api/projects')return route.fulfill({json:{projects:[{id:projectId,title:'Projeto preservado',revision:1}]}});
-    if(url.pathname==='/api/pieces')return route.fulfill({json:{versions:[]}});
+    if(url.pathname==='/api/projects'){
+      if(request.method()==='POST'){
+        const body=request.postDataJSON();
+        assert.deepEqual(body,{title:'Projeto preservado'});
+        project={id:projectId,title:body.title,revision:1};
+        return route.fulfill({status:201,json:{project}});
+      }
+      return route.fulfill({json:{projects:project?[project]:[]}});
+    }
+    if(url.pathname==='/api/pieces')return route.fulfill({json:{versions:[],posts:[...catalog.records.values()]}});
     if(url.pathname==='/api/studio/references/history')return route.fulfill({json:{references:[]}});
     if(url.pathname.endsWith('/signals'))return route.fulfill({json:{signals:[]}});
     if(url.pathname==='/api/studio/explorations/status')return route.fulfill({json:{status:'active'}});
@@ -38,14 +47,30 @@ test('IA do Compor exige intenção nova após disponibilidade e recarga, sem en
       const body=request.postDataJSON();creative.push({path:url.pathname,body,headers:request.headers()});
       return route.fulfill({status:503,json:{status:'not_started',requestId:body.requestId,retryAutomatically:false}});
     }
-    if(url.pathname==='/api/studio/chat'){creative.push({path:url.pathname,body:request.postDataJSON(),headers:request.headers()});return route.fulfill({status:202,json:{status:'completed',text:'Resposta sintética'}});}
+    if(url.pathname==='/api/studio/chat'){
+      const body=request.postDataJSON();
+      if(!['poll','inspect_pending'].includes(body.op))creative.push({path:url.pathname,body,headers:request.headers()});
+      return route.fulfill({status:202,json:{status:'completed',text:'Resposta sintética'}});
+    }
+    if(request.method()==='POST'){
+      const imageOrAction=['/api/agent/image','/api/studio/action','/api/studio/exploration-batches/execute','/api/studio/exploration-batches/replace'];
+      const submitPlan=url.pathname==='/api/studio/exploration-batches/plan'&&request.postDataJSON().op==='submit';
+      if(imageOrAction.includes(url.pathname)||submitPlan)creative.push({path:url.pathname});
+    }
     return route.fulfill({status:503,json:{error:'unavailable'}});
   });
+  const catalog=await mockPostCatalog(page);
   async function openProject(){await page.getByRole('button',{name:'Projeto preservado Abrir projeto',exact:true}).click();await openSettings(page,'Contexto');}
-  await page.goto(origin);await openProject();
-  const context=page.getByRole('region',{name:'Contexto do projeto',exact:true});
-  await context.locator('summary').filter({hasText:'O que vamos divulgar?'}).click();
-  await context.getByLabel('Oferta',{exact:true}).fill('Uma aula de cerâmica');
+  await page.goto(origin);
+  await page.getByRole('textbox',{name:'Nome do projeto',exact:true}).fill('Projeto preservado');
+  await page.getByRole('button',{name:'Criar projeto e continuar',exact:true}).click();
+  const composer=page.getByRole('region',{name:'Crie seu primeiro post',exact:true});
+  await composer.getByRole('textbox',{name:'O que você quer criar?',exact:true}).waitFor();
+  assert.deepEqual(creative,[],'entrar com a IA disponível não inicia geração');
+  await composer.getByRole('button',{name:'Editar oferta e público',exact:true}).click();
+  await composer.getByLabel('Oferta',{exact:true}).fill('Uma aula de cerâmica');
+  await composer.getByRole('button',{name:'Adicionar referências ao post',exact:true}).click();
+  await page.getByRole('dialog',{name:'Referências deste post',exact:true}).getByRole('button',{name:'Fechar referências do post',exact:true}).click();
   await page.waitForFunction(()=>new Promise(resolve=>{
     const request=indexedDB.open('compor-studio-v1');
     request.onsuccess=()=>{const db=request.result,q=db.transaction('states').objectStore('states').getAll();q.onsuccess=()=>{const saved=q.result.some(row=>row.state?.brief?.offer==='Uma aula de cerâmica');db.close();resolve(saved);};q.onerror=()=>{db.close();resolve(false);};};request.onerror=()=>resolve(false);

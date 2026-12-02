@@ -19,6 +19,8 @@ export function createParallelDispatcher(options:Options){
   const recovery=createParallelExplorationClient({store,fetchApi,canInspect});
   const headers={'content-type':'application/json'};
   let active=true,started=false,current:ParallelPreparation|null=null;
+  let savingIntent:Promise<ParallelPreparation>|null=null;
+  let stopping:Promise<'revoked'|'unknown'>|null=null;
   const commandAbort=new AbortController();
   const stillAllowed=()=>active&&allowed();
   const ensure=()=>{if(!stillAllowed())throw Error('parallel_paused');};
@@ -59,7 +61,8 @@ export function createParallelDispatcher(options:Options){
     const preparation=parseParallelPreparation(input);
     if(!preparation.intentId||preparation.expectedEpoch===undefined||preparation.stage!=='planning'||preparation.planSubmitted||preparation.revocationRequested||(preparation.credentialSource==='byok'&&!/^sk-[^\s]{20,300}$/.test(apiKey)))throw Error('parallel_invalid');
     if(Boolean(snapshot)!==(preparation.visualInput!==undefined))throw Error('visual_snapshot_unavailable');
-    current=snapshot?await store.createBeforePlanningWithVisual(preparation,snapshot):await store.createBeforePlanning(preparation);ensure();
+    savingIntent=snapshot?store.createBeforePlanningWithVisual(preparation,snapshot):store.createBeforePlanning(preparation);
+    current=await savingIntent;savingIntent=null;ensure();
     if(snapshot&&options.createVisualAuthoritySnapshot){await options.createVisualAuthoritySnapshot(authorityScope(current),snapshot.manifest);ensure();}
     const intentAuthority=await authority(current);ensure();
     const intentEpoch=await intents.create(current,apiKey,intentAuthority,commandAbort.signal);ensure();
@@ -101,10 +104,10 @@ export function createParallelDispatcher(options:Options){
   async function resumePlanned(preparation:ParallelPreparation,newIntentId:string,apiKey:string):Promise<void>{
     if(started)throw Error('parallel_already_started');started=true;ensure();
     if(preparation.stage!=='planned'||!preparation.intentId||preparation.expectedEpoch===undefined||!preparation.planSubmitted||(preparation.credentialSource==='byok'&&!/^sk-[^\s]{20,300}$/.test(apiKey)))throw Error('parallel_invalid');
-    await visualSnapshot(preparation);ensure();
+    current=preparation;
+    await visualSnapshot(current);ensure();
     // The current revoke endpoint does not prove the epoch at which its
     // tombstone was created. Never adopt the account's later epoch here.
-    current=preparation;
     const recovered=await recovery.inspectPlan(current,apiKey);ensure();
     if(recovered.status!=='completed'||!recovered.binding)throw Error('plan_unconfirmed');
     let latest=await store.loadPreparation(current.userId);ensure();
@@ -117,17 +120,17 @@ export function createParallelDispatcher(options:Options){
     if(!latest.revocationConfirmed||latest.revocationEpoch===undefined&&revoked.revocationEpoch!=null)latest=await store.updatePreparation(latest.userId,latest.revision,{kind:'revoke_confirmed',...(revoked.revocationEpoch==null?{}:{epoch:revoked.revocationEpoch})});current=latest;ensure();
     if(latest.revocationEpoch===undefined)throw Error('revocation_epoch_unverified');
     const scope={userId:latest.userId,projectId:latest.projectId,batchId:latest.batchId};
-    current=await store.reissuePlannedIntent(scope,latest.revision,newIntentId,latest.revocationEpoch);ensure();
+    savingIntent=store.reissuePlannedIntent(scope,latest.revision,newIntentId,latest.revocationEpoch);
+    current=await savingIntent;savingIntent=null;ensure();
     const resumedAuthority=await authority(current);ensure();
     const createdEpoch=await intents.create(current,apiKey,resumedAuthority,commandAbort.signal);ensure();
     current=await store.updatePreparation(current.userId,current.revision,{kind:'intent_confirmed',epoch:createdEpoch});ensure();
     if(options.beforePlan){await options.beforePlan(current,commandAbort.signal);ensure();}
     await executePlanned(current,recovered.binding,apiKey);
   }
-  /** Locally stop first, then request server-side revocation; unknown stays blocked. */
-  async function stop():Promise<'revoked'|'unknown'>{
-    active=false;commandAbort.abort();
-    const value=current;if(!value?.intentId)return 'unknown';
+  async function revokeCurrentIntent():Promise<'revoked'|'unknown'>{
+    const value=savingIntent?await savingIntent.catch(()=>current):current;
+    if(!value?.intentId)return 'unknown';
     const revoke=intents.revoke(value).catch(()=>'unknown' as const);
     try{const latest=await store.loadPreparation(value.userId);if(latest?.intentId===value.intentId&&!latest.revocationRequested)current=await store.updatePreparation(latest.userId,latest.revision,{kind:'revoke'});}catch{/* Still request revocation; preserve the existing journal. */}
     const result=await revoke;if(result==='unknown'||result.status!=='revoked')return 'unknown';
@@ -138,6 +141,13 @@ export function createParallelDispatcher(options:Options){
       if(!latest.revocationConfirmed)current=await store.updatePreparation(latest.userId,latest.revision,{kind:'revoke_confirmed',...(result.revocationEpoch==null?{}:{epoch:result.revocationEpoch})});
       return 'revoked';
     }catch{return 'unknown';}
+  }
+  /** Locally stop first, then request server-side revocation; unknown stays blocked. */
+  function stop(){
+    if(stopping)return stopping;
+    active=false;commandAbort.abort();
+    stopping=revokeCurrentIntent();
+    return stopping;
   }
   return {start,resumePlanned,stop};
 }

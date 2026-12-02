@@ -118,7 +118,6 @@ export default function StudioEditor({
   onRemoveMark,
   onApprove,
   onViewArt,
-  guided = false,
   panels = [],
   panelRequest = null,
 }: {
@@ -146,7 +145,6 @@ export default function StudioEditor({
   onRemoveMark?: (id: string) => void;
   onApprove?: () => void;
   onViewArt?: () => void;
-  guided?: boolean;
   panels?: EditorPanel[];
   panelRequest?: { id: string; nonce: number } | null;
 }) {
@@ -197,8 +195,8 @@ export default function StudioEditor({
     requestAnimationFrame(() => document.getElementById(`${panelId}-${panelRequest.id}`)?.focus());
   }, [panelRequest, panelId]);
   useEffect(() => {
-    if (guided && region) setOpenPanels(open => open.includes("texts") ? open : [...open, "texts"]);
-  }, [guided, region]);
+    if (region) setOpenPanels(open => open.includes("texts") ? open : [...open, "texts"]);
+  }, [region]);
 
   if (!draft)
     return (
@@ -243,10 +241,9 @@ export default function StudioEditor({
     setOpenPanels(open => open.includes(id) ? open.filter(item => item !== id) : [...open, id]);
   }
   function wrapFrame(frameView: ReactNode) {
-    return guided ? <div className="studio-frame-stage">{frameView}</div> : frameView;
+    return <div className="studio-frame-stage">{frameView}</div>;
   }
   function wrapInspector(inspector: ReactNode) {
-    if (!guided) return <details className="studio-post-inspector" open><summary>Editar textos, legenda e aprovação</summary>{inspector}</details>;
     return <aside className="studio-editor-side" aria-label="Painéis do post" hidden={!allPanels.some(panel => openPanels.includes(panel.id))}>
       {allPanels.map(panel => <section key={panel.id} id={`${panelId}-${panel.id}`} className={`studio-editor-panel ${panel.className ?? ""}`} aria-label={panel.title} tabIndex={-1} hidden={!openPanels.includes(panel.id)}>
         <div className="studio-editor-panel-heading"><h3>{panel.title}</h3><button type="button" aria-label={`Fechar ${panel.title}`} onClick={() => { document.getElementById(`${panelId}-${panel.id}-toggle`)?.focus(); togglePanel(panel.id); }}>×</button></div>
@@ -255,7 +252,7 @@ export default function StudioEditor({
     </aside>;
   }
   return (
-    <div className={guided ? "studio-editor is-guided" : "studio-editor"}>
+    <div className="studio-editor is-guided">
       <div className="studio-canvas-tools">
         <button
           type="button"
@@ -302,7 +299,7 @@ export default function StudioEditor({
             Ver grade ({orderedFrames.length})
           </button>
         )}
-        {guided ? allPanels.map(panel => (
+        {allPanels.map(panel => (
           <button
             key={panel.id}
             id={`${panelId}-${panel.id}-toggle`}
@@ -315,9 +312,7 @@ export default function StudioEditor({
           >
             {panel.label}
           </button>
-        )) : <span>
-          {draft.approval?.status === "approved" ? "Aprovado" : "Rascunho"}
-        </span>}
+        ))}
       </div>
       {wrapFrame(
         <div className="studio-frame-column">

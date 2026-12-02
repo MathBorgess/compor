@@ -1,7 +1,8 @@
 "use client";
 
-import { useEffect,useRef,useState,type FormEvent,type ReactNode } from 'react';
-import { referenceHistoryResponseSchema,referenceSearchResponseSchema,type ExploredReference,type ReferenceHistoryEntry } from '../lib/reference-exploration-contract.ts';
+import { useEffect,useId,useRef,useState,type FormEvent,type ReactNode } from 'react';
+import type { ExploredReference, ReferenceHistoryEntry } from '../lib/reference-exploration-contract.ts';
+import { fetchReferencePreviewFile, listReferenceHistory, searchReferenceSuggestions } from '../lib/studio-reference-client.ts';
 import { grantReferenceAuthorityConsent,readReferenceAuthorityConsent,readReferenceAuthorityWithdrawal,withdrawReferenceAuthorityConsent,inspectReferenceAuthorityWithdrawal,subscribeReferenceAuthorityConsent } from '../lib/reference-authority-consent.ts';
 import { grantReferenceConsent,syncReferenceConsentAccount } from '../lib/reference-session-consent.ts';
 import type { PostFormat } from '../lib/studio-domain.ts';
@@ -15,11 +16,14 @@ const DISCOVERY_PRESETS:[string,string][]=[
   ['Anúncio de oferta','anuncio promocao oferta vendas conversao'],
 ];
 
-type Props={userId:string;projectId:string;idea:string;postFormat?:PostFormat;selectedOrigins:string[];onUseReference:(reference:ExploredReference,file:File)=>Promise<void>;onContinue?:()=>void;onRemoveReference?:(originUrl:string)=>Promise<void>;sourceControl?:ReactNode;authorityConsentRequired?:boolean};
+type Props={userId:string;projectId:string;idea:string;postFormat?:PostFormat;selectedOrigins:string[];onUseReference:(reference:ExploredReference,file:File)=>Promise<void>;onContinue?:()=>void;onRemoveReference?:(originUrl:string)=>Promise<void>;sourceControl?:ReactNode;authorityConsentRequired?:boolean;initialLimit?:number;active?:boolean};
 type SearchState={status:'idle'|'loading'|'empty'|'unavailable'|'ok';references:ExploredReference[]};
-export default function ReferenceExploration({userId,projectId,idea,postFormat,selectedOrigins,onUseReference,onRemoveReference,sourceControl,authorityConsentRequired=false}:Props) {
+export default function ReferenceExploration({userId,projectId,idea,postFormat,selectedOrigins,onUseReference,onRemoveReference,sourceControl,authorityConsentRequired=false,initialLimit,active=true}:Props) {
   const [query,setQuery]=useState(''),[consentOwner,setConsentOwner]=useState<string|null>(null);
   const [search,setSearch]=useState<SearchState>({status:'idle',references:[]});
+  const [showAllResults,setShowAllResults]=useState(false);
+  const resultsId=useId();
+  const limit=initialLimit!==undefined&&Number.isSafeInteger(initialLimit)&&initialLimit>0?initialLimit:undefined;
   const [history,setHistory]=useState<{scope:string;references:ReferenceHistoryEntry[]}|null>(null),[historyUnavailable,setHistoryUnavailable]=useState(false);
   const [notice,setNotice]=useState(''),[busy,setBusy]=useState(false),[authorityOwner,setAuthorityOwner]=useState<string|null>(null),[authorityBusyStamp,setAuthorityBusyStamp]=useState<number|null>(null);
   const [authorityWithdrawal,setAuthorityWithdrawal]=useState<ReturnType<typeof readReferenceAuthorityWithdrawal>>(null);
@@ -44,10 +48,8 @@ export default function ReferenceExploration({userId,projectId,idea,postFormat,s
     const cancel=new AbortController();setHistory(null);setHistoryUnavailable(false);
     void (async()=>{
       try {
-        const response=await fetch('/api/studio/references/history',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({projectId}),signal:cancel.signal});
-        if(!response.ok)throw Error('unavailable');
-        const data=referenceHistoryResponseSchema.parse(await response.json());
-        if(!cancel.signal.aborted)setHistory({scope:currentScope,references:data.references});
+        const references=await listReferenceHistory(projectId,cancel.signal);
+        if(!cancel.signal.aborted)setHistory({scope:currentScope,references});
       } catch {if(!cancel.signal.aborted)setHistoryUnavailable(true);}
     })();
     return()=>cancel.abort();
@@ -57,19 +59,17 @@ export default function ReferenceExploration({userId,projectId,idea,postFormat,s
     searchRequest.current?.abort();
     const cancel=new AbortController();searchRequest.current=cancel;
     const requestedScope=currentScope;
-    setNotice('');setSearch({status:'loading',references:[]});
+    setNotice('');setShowAllResults(false);setSearch({status:'loading',references:[]});
     try {
-      const response=await fetch('/api/studio/references/search',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({projectId,query:value.trim(),consentExternalSearch:true,discoveryOnly:true,...(postFormat?{postFormat}:{})}),signal:cancel.signal});
-      if(!response.ok)throw Error('unavailable');
-      const data=referenceSearchResponseSchema.parse(await response.json());
+      const data=await searchReferenceSuggestions({projectId,query:value,postFormat,consentExternalSearch:true},cancel.signal);
       if(!cancel.signal.aborted&&scope.current===requestedScope)setSearch(data);
     } catch {if(scope.current===requestedScope&&searchRequest.current===cancel)setSearch({status:cancel.signal.aborted?'idle':'unavailable',references:[]});}
     finally {if(searchRequest.current===cancel)searchRequest.current=null;}
   }
   useEffect(()=>{
-    if(consent&&!query.trim()&&suggestedQuery)void searchFor(suggestedQuery);
+    if(active&&consent&&!query.trim()&&suggestedQuery)void searchFor(suggestedQuery);
     return()=>{searchRequest.current?.abort();};
-  },[consent,userId,projectId,suggestedQuery,postFormat,query]);
+  },[active,consent,userId,projectId,suggestedQuery,postFormat,query]);
   async function allowExternalForGeneration(){
     if(authorityAttempt.current.pending)return;
     const requestedScope=currentScope,version=authorityAttempt.current.version;
@@ -102,12 +102,8 @@ export default function ReferenceExploration({userId,projectId,idea,postFormat,s
     selectionLock.current=true;setBusy(true);setNotice('');
     const requestedScope=currentScope;
     try {
-      const response=await fetch('/api/studio/references/preview',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({projectId,previewUrl:reference.previewUrl,consent:true})});
-      if(!response.ok)throw Error('unavailable');
-      const blob=await response.blob();
-      if(!['image/png','image/jpeg'].includes(blob.type)||blob.size>2*1024*1024)throw Error('invalid');
+      const file=await fetchReferencePreviewFile({projectId,referenceId:id,previewUrl,consent:true});
       if(scope.current!==requestedScope)return;
-      const file=new File([blob],`referencia-pinterest-${reference.id}.${blob.type==='image/png'?'png':'jpg'}`,{type:blob.type});
       await onUseReference(reference,file);
       if(scope.current===requestedScope)setNotice('Referência adicionada à conversa e à Direção neste navegador.');
     } catch {if(scope.current===requestedScope)setNotice('Não foi possível adicionar esta referência. Suas outras imagens foram preservadas.');}
@@ -122,20 +118,36 @@ export default function ReferenceExploration({userId,projectId,idea,postFormat,s
     finally {selectionLock.current=false;if(scope.current===requestedScope)setBusy(false);}
   }
   const ordered=(history?.scope===currentScope?[...history.references]:[]).sort((a,b)=>b.approvedVersions-a.approvedVersions||b.selectedAt.localeCompare(a.selectedAt));
-  const knownOrigins=new Set(ordered.map(reference=>reference.originUrl));
+  const historyByOrigin=new Map(ordered.map(reference=>[reference.originUrl,reference]));
   function cards(references:ExploredReference[]) {
     return <div className="reference-results">{references.map(item=>{
       const selected=selectedOrigins.includes(item.originUrl);
+      const approvedVersions=historyByOrigin.get(item.originUrl)?.approvedVersions??0;
       return <article key={item.originUrl} data-reference-origin={item.originUrl} data-selected={selected?'true':undefined}>
         {consent?<ReferencePreview src={item.previewUrl} title={item.title} external/>:<span className="reference-preview-placeholder">Prévia disponível após sua permissão</span>}
         <h3>{item.title}</h3>
         <div className="reference-card-actions"><label className="reference-choice"><input type="checkbox" aria-label={`Escolher referência: ${item.title}`} checked={selected} disabled={!consent||(selected&&!onRemoveReference)} aria-disabled={busy||undefined} onChange={()=>{if(selected)void removeReference(item.originUrl);else void useReference(item);}}/>{selected?'Escolhida':'Escolher'}</label><a href={item.originUrl} target="_blank" rel="noopener noreferrer">Ver origem</a></div>
         <span className="reference-source" data-origin="pinterest">Pinterest · externa</span>
+        {limit!==undefined&&approvedVersions>0&&<small>Presente em {approvedVersions} {approvedVersions===1?'versão aprovada':'versões aprovadas'}</small>}
         <small>A imagem só vai ao modelo depois da sua escolha.</small>
       </article>;
     })}</div>;
   }
-  const approved=ordered.filter(item=>item.approvedVersions>0),selected=ordered.filter(item=>item.approvedVersions===0);
+  const hasDiscovery=consent&&search.status==='ok';
+  const groups=[
+    {title:'Usadas em posts que você aprovou',references:ordered.filter(item=>item.approvedVersions>0),showWhenEmpty:false},
+    {title:'Suas referências',references:ordered.filter(item=>item.approvedVersions===0),showWhenEmpty:false},
+    {title:'Sugestões pela sua ideia',references:hasDiscovery?search.references.filter(item=>!historyByOrigin.has(item.originUrl)):[],
+      showWhenEmpty:limit===undefined&&hasDiscovery},
+  ];
+  const totalResults=groups.reduce((total,group)=>total+group.references.length,0);
+  const visibleCount=limit===undefined||showAllResults?totalResults:Math.min(limit,totalResults);
+  let remaining=visibleCount;
+  const visibleGroups=groups.map(group=>{
+    const references=group.references.slice(0,remaining);
+    remaining-=references.length;
+    return {...group,references};
+  });
   return <section className="reference-exploration" aria-label="Buscar referências visuais">
     <div className="reference-search-heading"><h2>Sugestões do Pinterest</h2>
       <p className="reference-consent-status">A busca no Pinterest e o carregamento de prévias são permitidos automaticamente nesta sessão. Só as imagens que você escolher podem orientar o post.</p>
@@ -157,11 +169,17 @@ export default function ReferenceExploration({userId,projectId,idea,postFormat,s
     {search.status==='loading'&&<p role="status">Buscando referências…</p>}
     {search.status==='empty'&&<p>Nenhuma referência encontrada. Você pode tentar outro assunto ou continuar conversando.</p>}
     {search.status==='unavailable'&&<p role="status">A busca está indisponível. Você pode continuar sem referências.</p>}
-    <div className="reference-result-groups">
-      {approved.length>0&&<section aria-label="Usadas em posts que você aprovou"><h2>Usadas em posts que você aprovou</h2>{cards(approved)}</section>}
-      {selected.length>0&&<section aria-label="Suas referências"><h2>Suas referências</h2>{cards(selected)}</section>}
-      {consent&&search.status==='ok'&&<section aria-label="Sugestões pela sua ideia">{cards(search.references.filter(item=>!knownOrigins.has(item.originUrl)))}</section>}
+    {limit!==undefined&&totalResults>0&&<p role="status">Mostrando {visibleCount} de {totalResults} {totalResults===1?'referência':'referências'}</p>}
+    <div className="reference-result-groups" id={resultsId}>
+      {visibleGroups.filter(group=>group.references.length>0||group.showWhenEmpty).map(({title,references})=>
+        <section key={title} aria-label={title}><h2>{title}</h2>{cards(references)}</section>,
+      )}
     </div>
+    {limit!==undefined&&totalResults>limit&&<button type="button" className="studio-button-secondary"
+      aria-label={showAllResults?'Ver menos referências':'Ver mais referências'} aria-controls={resultsId}
+      aria-expanded={showAllResults} onClick={()=>setShowAllResults(value=>!value)}>
+      {showAllResults?'Ver menos':'Ver mais'}
+    </button>}
     {notice&&<p role="status">{notice}</p>}
   </section>;
 }

@@ -52,13 +52,11 @@ export class ParallelJournalError extends Error {
 const failCode=(error:unknown)=>error instanceof ParallelJournalError?error:new ParallelJournalError(error instanceof Error&&error.name==='QuotaExceededError'?'parallel_storage_quota':'parallel_storage_unavailable');
 const key=(scope:ParallelScope)=>JSON.stringify([scope.userId,scope.projectId,scope.batchId]);
 const scopeFrom=(value:ParallelJournal):ParallelScope=>({userId:value.userId,projectId:value.projectId,batchId:value.batchId});
+export {key as parallelJournalKey,scopeSchema as parallelJournalScopeSchema};
 
-/**
- * Inactive local journal. `createBeforeDispatch` commits before resolving;
- * callers must never invoke the external command if it rejects. It neither
- * invokes nor retries an external effect, and cannot replace server reservation.
- */
-export function createParallelJournalStore({indexedDB=globalThis.indexedDB,name='compor-parallel-exploration-v1'}:{indexedDB?:IDBFactory;name?:string}={}) {
+type JournalOptions={indexedDB?:IDBFactory;name?:string};
+
+export function createParallelJournalConnection({indexedDB=globalThis.indexedDB,name='compor-parallel-exploration-v1'}:JournalOptions={}) {
   if(!/^compor-parallel-exploration-[a-z0-9-]{1,60}$/.test(name))throw new ParallelJournalError('parallel_storage_invalid');
   let connection:IDBDatabase|null=null,opening:Promise<IDBDatabase>|null=null;
   function open():Promise<IDBDatabase>{
@@ -88,6 +86,12 @@ export function createParallelJournalStore({indexedDB=globalThis.indexedDB,name=
       try{action(tx.objectStore(storeName),value=>{result=value;},abort);}catch(error){abort(error);}
     });
   }
+  return {open,transaction,close:()=>{connection?.close();connection=null;}};
+}
+
+/** Journal writes commit before resolving. Server reservation and external effects remain separate. */
+export function createParallelJournalStore(options?:JournalOptions) {
+  const {open,transaction,close}=createParallelJournalConnection(options);
   /** A recovered view cannot infer elapsed visible time while the page was closed. */
   async function load(scope:ParallelScope):Promise<ParallelJournal|null>{
     const address=scopeSchema.parse(scope);
@@ -97,14 +101,6 @@ export function createParallelJournalStore({indexedDB=globalThis.indexedDB,name=
     const address=scopeSchema.parse(scope);
     return transaction('readwrite',(store,done,abort)=>{
       const request=store.get(key(address));request.onsuccess=()=>{try{if(request.result===undefined){done(null);return;}const value=parseParallelJournal(request.result);if(key(scopeFrom(value))!==key(address))throw Error();const progress=restoreParallelWait(value.progress);if(progress.wait.mode===value.progress.wait.mode){done(value);return;}const restored=parseParallelJournal({...value,progress,revision:value.revision+1});store.put(restored,key(address));done(restored);}catch{abort(new ParallelJournalError('parallel_storage_corrupt'));}};
-    });
-  }
-  async function createBeforeDispatch(input:unknown):Promise<ParallelJournal>{
-    let value:ParallelJournal;try{value=parseParallelJournal(input);}catch{throw new ParallelJournalError('parallel_storage_invalid');}
-    if(value.visualInput!==undefined||value.revision!==0||value.progress.wait.mode!=='none'||value.progress.children.some(item=>item.status!=='unconfirmed'||item.revision!==0))throw new ParallelJournalError('parallel_storage_invalid');
-    return transaction('readwrite',(store,done,abort)=>{
-      const address=key(scopeFrom(value)),request=store.get(address);
-      request.onsuccess=()=>{if(request.result!==undefined){abort(new ParallelJournalError('parallel_storage_exists'));return;}try{store.add(value,address);done(value);}catch(error){abort(error);}};
     });
   }
   async function loadPreparation(userId:string):Promise<ParallelPreparation|null>{
@@ -238,10 +234,6 @@ export function createParallelJournalStore({indexedDB=globalThis.indexedDB,name=
       }catch(error){abort(error);}};
     });
   }
-  async function loadArchivedPreparation(scope:ParallelScope,intentId:string):Promise<ParallelPreparation|null>{
-    const address=scopeSchema.parse(scope),intent=id.parse(intentId);
-    return transaction('readonly',(store,done,abort)=>{const request=store.get(JSON.stringify([address.userId,address.batchId,intent]));request.onsuccess=()=>{try{if(request.result===undefined){done(null);return;}const value=parseParallelPreparation(request.result);if(value.userId!==address.userId||value.projectId!==address.projectId||value.batchId!==address.batchId||value.intentId!==intent)throw Error();done(value);}catch{abort(new ParallelJournalError('parallel_storage_corrupt'));}};},'preparationHistory');
-  }
   /** A fresh user gesture can bind an already paid plan to a new intent after confirmed revocation. */
   async function reissuePlannedIntent(scope:ParallelScope,expectedRevision:number,newIntentId:string,expectedEpoch:number):Promise<ParallelPreparation>{
     const address=scopeSchema.parse(scope),nextId=id.parse(newIntentId),nextEpoch=epoch.parse(expectedEpoch),db=await open();
@@ -369,5 +361,5 @@ export function createParallelJournalStore({indexedDB=globalThis.indexedDB,name=
       }catch(error){abort(error instanceof ParallelJournalError?error:new ParallelJournalError('parallel_storage_invalid'));}};
     });
   }
-  return {load,loadForRecovery,createBeforeDispatch,loadPreparation,createBeforePlanning,createBeforePlanningWithVisual,loadVisualSnapshot,saveRequestVisualSnapshot,loadRequestVisualSnapshot,updatePreparation,archiveTerminalPreparation,loadArchivedPreparation,reissuePlannedIntent,prepareExecution,retireCompleted,prepareReplacement,updateReplacement,abandonReplacement,update,close:()=>{connection?.close();connection=null;}};
+  return {load,loadForRecovery,loadPreparation,createBeforePlanning,createBeforePlanningWithVisual,loadVisualSnapshot,saveRequestVisualSnapshot,loadRequestVisualSnapshot,updatePreparation,archiveTerminalPreparation,reissuePlannedIntent,prepareExecution,retireCompleted,prepareReplacement,updateReplacement,abandonReplacement,update,close};
 }

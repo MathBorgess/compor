@@ -1,0 +1,115 @@
+/* The local root keeps this stylesheet lazy. Descendant class names use the composer namespace. */
+.root {
+  container-type: inline-size;
+  min-width: 0;
+  width: min(100%, 1160px);
+  margin-inline: auto;
+  padding-block: 4px 24px;
+}
+
+:where(.root) :global(.first-post-composer__workspace) {
+  display: grid;
+  align-items: start;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+}
+
+@container (min-width: 780px) {
+  :where(.root) :global(.first-post-composer__workspace) { grid-template-columns: minmax(0, 1.1fr) minmax(0, .9fr); gap: 20px; }
+}
+
+:where(.root) :global(.first-post-composer__composer), :where(.root) :global(.first-post-composer__preview), :where(.root) :global(.first-post-composer__reference-dialog) {
+  min-width: 0;
+  border: 1px solid var(--studio-line);
+  border-radius: 18px;
+  background: white;
+  color: var(--studio-ink);
+}
+
+:where(.root) :global(.first-post-composer__composer), :where(.root) :global(.first-post-composer__preview) {
+  display: grid;
+  gap: 16px;
+  padding: clamp(16px, 3vw, 28px);
+}
+
+:where(.root) :global(.first-post-composer__heading) { display: grid; gap: 6px; }
+:where(.root) :global(.first-post-composer__heading) h2 { font-size: clamp(26px, 4vw, 44px); line-height: 1.08; letter-spacing: -.04em; }
+:where(.root) :global(.first-post-composer__form) { display: grid; min-width: 0; gap: 14px; }
+:where(.root) :global(.first-post-composer__field), :where(.root) :global(.first-post-composer__context-field) { display: grid; min-width: 0; gap: 6px; font-weight: 600; }
+
+:where(.root) :global(.first-post-composer__field) textarea, :where(.root) :global(.first-post-composer__context-field) input {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  min-height: 44px;
+  border: 1px solid var(--studio-line);
+  border-radius: 10px;
+  padding: 10px 12px;
+  background: white;
+  color: var(--studio-ink);
+  font-family: inherit;
+  font-size: 16px;
+  font-weight: 400;
+  line-height: 1.45;
+}
+
+:where(.root) :global(.first-post-composer__field) textarea { min-height: 96px; resize: vertical; }
+:where(.root) :global(.first-post-composer__context) { display: grid; gap: 8px; }
+:where(.root) :global(.first-post-composer__context)[hidden] { display: none; }
+:where(.root) :global(.first-post-composer__context-field) { grid-template-columns: 60px minmax(0, 1fr); align-items: center; }
+:where(.root) :global(.first-post-composer__context-field) input { background: #faf8f2; }
+
+:where(.root) :global(.first-post-composer__materials-header), :where(.root) :global(.first-post-composer__inline-actions), :where(.root) :global(.first-post-composer__preview-header), :where(.root) :global(.first-post-composer__dialog-header), :where(.root) :global(.first-post-composer__dialog-footer) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+:where(.root) :global(.first-post-composer__inline-actions):empty { display: none; }
+:where(.root) :global(.first-post-composer__materials-header), :where(.root) :global(.first-post-composer__preview-header), :where(.root) :global(.first-post-composer__dialog-header), :where(.root) :global(.first-post-composer__dialog-footer) { justify-content: space-between; }
+:where(.root) :global(.first-post-composer__materials) { display: grid; min-width: 0; gap: 8px; padding-top: 12px; border-top: 1px solid var(--studio-line); }
+:where(.root) :global(.first-post-composer__count) { max-width: 100%; padding: 4px 9px; border-radius: 999px; background: var(--studio-blue-tint); color: var(--studio-cobalt); font-size: 12px; font-weight: 600; overflow-wrap: anywhere; }
+:where(.root) :global(.first-post-composer__material-list) { display: flex; flex-wrap: wrap; gap: 7px; min-width: 0; padding: 0; margin: 0; list-style: none; }
+:where(.root) :global(.first-post-composer__material) { display: flex; align-items: center; gap: 6px; max-width: 100%; min-height: 48px; padding: 3px 5px; border: 1px solid var(--studio-line); border-radius: 10px; background: #fdfcf9; }
+:where(.root) :global(.first-post-composer__material) img, :where(.root) :global(.first-post-composer__thumbnail-placeholder) { flex: none; width: 28px; height: 32px; border-radius: 4px; object-fit: cover; background: var(--studio-cream); }
+:where(.root) :global(.first-post-composer__material-body) { display: grid; min-width: 0; gap: 2px; font-size: 12px; }
+:where(.root) :global(.first-post-composer__material-name) { max-width: 180px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-weight: 600; }
+:where(.root) :global(.first-post-composer__material-kind) { color: var(--studio-muted); }
+:where(.root) :global(.first-post-composer__material-body) select { max-width: 100%; min-height: 44px; border: 1px solid var(--studio-line); border-radius: 8px; background: white; color: var(--studio-ink); font: inherit; }
+:where(.root) :global(.first-post-composer__remove-material), :where(.root) :global(.first-post-composer__dialog-close) { flex: none; display: grid; width: 44px; height: 44px; padding: 0; place-items: center; border: 0; border-radius: 8px; background: transparent; color: var(--studio-cobalt); font: inherit; font-size: 21px; line-height: 1; }
+:where(.root) :global(.first-post-composer__remove-material):hover, :where(.root) :global(.first-post-composer__dialog-close):hover { background: var(--studio-blue-tint); }
+
+:where(.root) :global(.first-post-composer__form) :is(button, :global(.first-post-composer__material-body) select), :where(.root) :global(.first-post-composer__dialog-footer) button { min-height: 44px; }
+:where(.root) :global(.first-post-composer__submit) { display: grid; gap: 8px; }
+:where(.root) :global(.first-post-composer__submit) > button { min-height: 48px; }
+:where(.root) :global(.first-post-composer__notice), :where(.root) :global(.first-post-composer__preview-notice) { display: grid; gap: 8px; padding: 12px; border-radius: 10px; background: var(--studio-blue-tint); }
+
+:where(.root) :global(.first-post-composer__dock) { min-width: 0; }
+:where(.root) :global(.first-post-composer__preview) { background: #fffdfa; }
+:where(.root) :global(.first-post-composer__preview-header) h2, :where(.root) :global(.first-post-composer__dialog-header) h2 { font-size: clamp(20px, 3vw, 25px); line-height: 1.15; }
+:where(.root) :global(.first-post-composer__preview-empty) { display: grid; justify-items: center; place-content: center; gap: 6px; min-height: clamp(160px, 26vw, 285px); padding: 16px; border: 1px dashed var(--studio-line); border-radius: 12px; background: #faf8f2; text-align: center; }
+:where(.root) :global(.first-post-composer__preview-empty) h3 { font-size: 17px; }
+:where(.root) :global(.first-post-composer__preview) img { max-width: 100%; }
+
+:where(.root) :global(.first-post-composer__reference-dialog) {
+  position: fixed;
+  inset: auto 0 0;
+  width: min(100%, 560px);
+  max-width: none;
+  max-height: 92dvh;
+  margin: auto auto 0;
+  padding: 0;
+  overflow: hidden;
+  border-radius: 20px 20px 0 0;
+}
+
+:where(.root) :global(.first-post-composer__reference-dialog)[open] { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; }
+:where(.root) :global(.first-post-composer__reference-dialog)::backdrop { background: #202a4359; }
+:where(.root) :global(.first-post-composer__reference-dialog)[data-layout='docked'] { position: static; inset: auto; width: 100%; max-height: 86dvh; margin: 0; border-radius: 18px; }
+:where(.root) :global(.first-post-composer__dock):has(:global(.first-post-composer__reference-dialog)[open][data-layout='docked']) > :global(.first-post-composer__preview) { display: none; }
+:where(.root) :global(.first-post-composer__dialog-header), :where(.root) :global(.first-post-composer__dialog-body), :where(.root) :global(.first-post-composer__dialog-footer) { padding: 12px clamp(12px, 3vw, 20px); }
+:where(.root) :global(.first-post-composer__dialog-header) { border-bottom: 1px solid var(--studio-line); }
+:where(.root) :global(.first-post-composer__dialog-header) h2 { flex: 1; }
+:where(.root) :global(.first-post-composer__dialog-body) { min-width: 0; min-height: 0; overflow: auto; overscroll-behavior: contain; }
+:where(.root) :global(.first-post-composer__dialog-footer) { border-top: 1px solid var(--studio-line); padding-bottom: max(12px, env(safe-area-inset-bottom)); }

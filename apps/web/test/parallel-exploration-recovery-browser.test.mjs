@@ -12,13 +12,13 @@ test('recuperação visível consulta lote somente por gesto e mostra resultados
   import Recovery from './studio/parallel-exploration-recovery.tsx';
   import {useExplorationLoop} from './studio/use-exploration-loop.ts';
   import {createStudioState} from './lib/studio-state.ts';
-  import {createParallelJournalStore} from './lib/parallel-exploration-journal.ts';
+  import {createParallelJournalFixtureStore} from './test/parallel-exploration-journal-fixture.ts';
   import {validateExplorationPlan} from '@compor/agents-api/exploration-plan-contract';
   const id=n=>'00000000-0000-4000-8000-'+String(n).padStart(12,'0');
   const context={idea:'Oficina',offer:'',audience:'',goal:'',direction:'',offerFacts:[],accepted:[],rejected:[],feedback:[]};
   const plan=validateExplorationPlan({version:1,items:[1,2,3].map(position=>({position,creativePrompt:'caminho '+position,composition:'composição '+position,contrast:'contraste '+position,differenceFromOthers:'diferença '+position}))},context);
   const base={version:1,userId:id(1),projectId:id(2),batchId:id(3),conversationId:id(4),planRequestId:id(5),credentialSource:'byok',context,plan,imageIds:[id(6),id(7),id(8)]};
-  const store=createParallelJournalStore(),unsent=location.search==='?unsent'||location.search==='?uncertain',consumed=location.search==='?consumed';
+  const store=createParallelJournalFixtureStore(),unsent=location.search==='?unsent'||location.search==='?uncertain',consumed=location.search==='?consumed';
   await store.createBeforePlanning({...base,plan:null,stage:'planning',revision:0,...(unsent||consumed?{intentId:id(9),expectedEpoch:0,planSubmitted:false,revocationRequested:false}:{})});
   if(consumed){let prep=await store.updatePreparation(id(1),0,{kind:'intent_confirmed',epoch:1});prep=await store.updatePreparation(id(1),prep.revision,{kind:'plan_submitted'});prep=await store.updatePreparation(id(1),prep.revision,{kind:'planned',plan});await store.prepareExecution({userId:id(1),projectId:id(2),batchId:id(3)},prep.revision);}
   else if(!unsent){await store.updatePreparation(id(1),0,{kind:'planned',plan});

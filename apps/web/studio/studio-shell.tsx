@@ -1,6 +1,7 @@
 "use client";
+import StudioIcon from "./studio-icon";
 
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
 import type { Project } from "./studio-ui-types";
 import AccountMenu from "./account-menu";
 import {useProjectNameDisclosure} from "./project-name-tooltip";
@@ -83,7 +84,7 @@ function ProjectRail({ projects, projectId, onOpenProject, onNewProject, onAllPr
       <div className="studio-project-rail-inner">
       {onAllProjects ? (
         <button type="button" className="studio-rail-home" aria-label="Todos os projetos" title="Todos os projetos" onClick={onAllProjects}>
-          <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z" /></svg>
+          <StudioIcon name="posts"/>
         </button>
       ) : null}
       <ul>
@@ -93,7 +94,7 @@ function ProjectRail({ projects, projectId, onOpenProject, onNewProject, onAllPr
       </ul>
       {onNewProject ? (
         <button type="button" className="studio-rail-new" aria-label="Novo projeto" title="Novo projeto" onClick={onNewProject}>
-          <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 5v14M5 12h14" /></svg>
+          <StudioIcon name="add"/>
         </button>
       ) : null}
       </div>
@@ -390,35 +391,9 @@ export default function StudioShell({
       <a className="studio-skip" href={referenceWorkspace && compactReferences && !layoutC ? "#studio-floating-chat" : "#studio-main"}>
         Ir para o conteúdo
       </a>
-      {/* Barra fixa (ADR 0056): marca e conta. No celular, o nome completo do projeto aberto fica nesta barra. */}
-      <header className="studio-topbar" ref={barRef} inert={navigationLocked}>
-        <div className="studio-topbar-start">
-          {/* A marca leva à página inicial; dentro de um projeto, pelo onNavigate, que preserva o projeto antes de sair. */}
-          <a
-            className="studio-brand"
-            href="/"
-            aria-label="Compor — página inicial"
-            title="Página inicial"
-            onClick={(event) => {
-              if (!onNavigate || event.metaKey || event.ctrlKey || event.shiftKey || event.button !== 0) return;
-              event.preventDefault();
-              onNavigate("projects");
-            }}
-          >
-            <span className="studio-logo-mark">
-              <img src={`${assets}brand-symbol.svg`} alt="" width="22" height="22" />
-            </span>
-            <img
-              className="studio-wordmark"
-              src={`${assets}brand-wordmark.svg`}
-              alt=""
-              width="84"
-              height="17"
-            />
-          </a>
-        </div>
-        <h1 className={projectId && projectTitle ? "studio-open-project" : "studio-visually-hidden"}>{projectTitle || stageTitles[stage] || "Estúdio"}</h1>
-        <div className="studio-topbar-end">
+      <StudioBar barRef={barRef} locked={navigationLocked} projectId={projectId} projectTitle={projectTitle} stage={stage}
+        accountLabel={accountLabel||userLabel||"Conta"} localAccount={localAccount} onNavigate={onNavigate}
+        onSignOut={onSignOut} onOpenProfile={onOpenProfile} statusText={statusText} actions={<>
           {fallbackActions}
           {canOpenStudio && !isStudio && onNavigate ? (
             <button className="studio-button-secondary" type="button" onClick={openStudio}>
@@ -447,16 +422,7 @@ export default function StudioShell({
               </button>
             </>
           ) : null}
-          <div className="studio-account">
-            <AccountMenu label={accountLabel || userLabel || "Conta"} local={localAccount} onSignOut={onSignOut} onOpenProfile={onOpenProfile} />
-            {statusText ? (
-              <span className="studio-save-status" role="status">
-                {statusText}
-              </span>
-            ) : null}
-          </div>
-        </div>
-      </header>
+        </>}/>
       {isStudio ? context : null}
       {referenceWorkspace && (compactReferences || layoutC) ? (
         <nav className="studio-reference-switcher" aria-label="Áreas da criação">
@@ -543,6 +509,108 @@ export default function StudioShell({
       {overlays}
     </div>
   );
+}
+
+type BarProps = Pick<StudioShellProps,'onNavigate'|'onSignOut'|'onOpenProfile'|'statusText'> & {
+  barRef: RefObject<HTMLElement|null>;
+  stage: StudioStage;
+  locked: boolean;
+  projectId: string;
+  projectTitle: string;
+  accountLabel: string;
+  localAccount: boolean;
+  actions?: ReactNode;
+};
+
+function StudioBar({barRef,stage,locked,projectId,projectTitle,accountLabel,localAccount,onNavigate,onSignOut,onOpenProfile,statusText,actions}:BarProps) {
+  return (
+      <header className="studio-topbar" ref={barRef} inert={locked}>
+        <div className="studio-topbar-start">
+          {/* A marca leva à página inicial; dentro de um projeto, pelo onNavigate, que preserva o projeto antes de sair. */}
+          <a
+            className="studio-brand"
+            href="/"
+            aria-label="Compor — página inicial"
+            title="Página inicial"
+            onClick={(event) => {
+              if (!onNavigate || event.metaKey || event.ctrlKey || event.shiftKey || event.button !== 0) return;
+              event.preventDefault();
+              onNavigate("projects");
+            }}
+          >
+            <span className="studio-logo-mark">
+              <img src={`${assets}brand-symbol.svg`} alt="" width="22" height="22" />
+            </span>
+            <img
+              className="studio-wordmark"
+              src={`${assets}brand-wordmark.svg`}
+              alt=""
+              width="84"
+              height="17"
+            />
+          </a>
+        </div>
+        <h1 className={projectId && projectTitle ? "studio-open-project" : "studio-visually-hidden"}>{projectTitle || stageTitles[stage] || "Estúdio"}</h1>
+        <div className="studio-topbar-end">
+          {actions}
+          <div className="studio-account">
+            <AccountMenu label={accountLabel} local={localAccount} onSignOut={onSignOut} onOpenProfile={onOpenProfile} />
+            {statusText ? (
+              <span className="studio-save-status" role="status">
+                {statusText}
+              </span>
+            ) : null}
+          </div>
+        </div>
+      </header>
+  );
+}
+
+type AppShellProps = Pick<StudioShellProps,
+  'stage'|'navigationLocked'|'projectId'|'projectTitle'|'projects'|'onOpenProject'|'onNavigate'|'onTabChange'|
+  'onNewProject'|'canOpenStudio'|'accountLabel'|'localAccount'|'onSignOut'|'onOpenProfile'|
+  'children'|'canvas'|'sidebar'|'footer'|'overlays'
+>;
+
+/** The guided app owns its conversation and dialogs inside the canvas. */
+export function StudioAppShell({
+  stage='projects',navigationLocked=false,projectId='',projectTitle='',projects=[],onOpenProject,onNavigate,
+  onTabChange,onNewProject,canOpenStudio,accountLabel='Conta',localAccount=false,onSignOut,onOpenProfile,
+  children,canvas,sidebar,footer,overlays,
+}:AppShellProps) {
+  const barRef=useRef<HTMLElement>(null);
+  const [barHeight,setBarHeight]=useState(64);
+  useLayoutEffect(()=>{
+    const bar=barRef.current;
+    if(!bar)return;
+    const update=()=>setBarHeight(bar.getBoundingClientRect().height);
+    update();
+    const observer=new ResizeObserver(update);
+    observer.observe(bar);
+    return ()=>observer.disconnect();
+  },[]);
+  const isStudio=stage==='studio';
+  const actions=stage==='projects'&&onNewProject
+    ? <button className="studio-button" type="button" onClick={onNewProject}>Novo projeto</button>
+    : canOpenStudio&&!isStudio&&onNavigate
+      ? <button className="studio-button-secondary" type="button" onClick={()=>{onNavigate('studio');onTabChange?.('post');}}>Estúdio</button>
+      : null;
+  return <div className="compor-studio" data-guided={projectId?'true':undefined} data-stage={stage} data-conversation-focus="false"
+    data-chat-presentation="floating" data-reference-compact="false" data-layout="b" data-art="closed" style={{'--studio-bar':`${barHeight}px`} as CSSProperties}>
+    <a className="studio-skip" href="#studio-main">Ir para o conteúdo</a>
+    <StudioBar barRef={barRef} stage={stage} locked={navigationLocked} projectId={projectId} projectTitle={projectTitle}
+      accountLabel={accountLabel||'Conta'} localAccount={localAccount} onNavigate={onNavigate} onOpenProfile={onOpenProfile} onSignOut={onSignOut} actions={actions}/>
+    <div className="studio-frame">
+      {projectId&&<ProjectRail locked={navigationLocked} projects={projects} projectId={projectId} onOpenProject={onOpenProject}
+        onNewProject={onNewProject} onAllProjects={onNavigate?()=>onNavigate('projects'):undefined}/>}
+      {sidebar}
+      <div className="studio-body" data-chat="collapsed">
+        <main id="studio-main" tabIndex={-1} className={isStudio?'studio-canvas-column':'studio-page-content'}>{isStudio?canvas??children:children}</main>
+      </div>
+    </div>
+    {footer&&<footer className="studio-footer">{footer}</footer>}
+    {overlays}
+  </div>;
 }
 
 export function StudioPanel({

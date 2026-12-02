@@ -4,7 +4,8 @@ import {existsSync} from 'node:fs';
 import {spawn} from 'node:child_process';
 import {createServer} from 'node:net';
 import {chromium} from 'playwright-core';
-import {createStudioState} from '../lib/studio-state.ts';
+import {createStudioState,updateBrief} from '../lib/studio-state.ts';
+import {updateWorkflow} from '../lib/studio-workflow.ts';
 import {sessionCookie,sessionCookieHeaders} from './session-cookie.mjs';
 import {waitForApp,stopApp} from './wait-for-app.mjs';
 const browserPath=process.env.BROWSER_EXECUTABLE_PATH||'/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
@@ -62,14 +63,14 @@ for(const entry of ['button','chat','ready-chat','project-exit-x','project-exit-
  });
  await page.goto(origin);
  [generatedPixels,referencePixels]=await page.evaluate(()=>['#123eab','#f6d550'].map(color=>{const canvas=document.createElement('canvas');canvas.width=12;canvas.height=16;canvas.getContext('2d').fillStyle=color;canvas.getContext('2d').fillRect(0,0,12,16);return canvas.toDataURL('image/png').split(',')[1];})).then(values=>values.map(value=>Buffer.from(value,'base64')));
- const initial=createStudioState({userId,projectId,projectIdea:'Convite para uma oficina de criação',prepare:true,projectTitleProvisional:true});
+ // This path remains available when reopening a project saved at the old references step.
+ const initial=updateWorkflow(updateBrief(createStudioState({userId,projectId,projectIdea:'Convite para uma oficina de criação',prepare:true,projectTitleProvisional:true}),{audience:'Profissionais de criação'}),{phase:'references',contextStarted:true});
  await page.evaluate(async state=>{
   const db=await new Promise((resolve,reject)=>{const request=indexedDB.open('compor-studio-v1',4);request.onupgradeneeded=()=>{const db=request.result;for(const [name,key] of [['states','scope'],['legacyStates','scope'],['stateArchives','key'],['references','key'],['draftAssets','key']]){const store=db.createObjectStore(name,{keyPath:key});if(['references','draftAssets'].includes(name))store.createIndex('scope','scope');}};request.onsuccess=()=>resolve(request.result);request.onerror=()=>reject(request.error);});
   await new Promise((resolve,reject)=>{const tx=db.transaction('states','readwrite');tx.objectStore('states').put({scope:JSON.stringify([state.userId,state.projectId]),state});tx.oncomplete=resolve;tx.onerror=()=>reject(tx.error);});db.close();
  },initial);
  await page.getByRole('button',{name:/Projeto v0/}).click();
- await page.getByRole('button',{name:'Continuar',exact:true}).click();await page.getByRole('textbox',{name:'Quem você quer alcançar?',exact:true}).fill('Profissionais de criação');await page.getByRole('button',{name:'Continuar para a IA',exact:true}).click();
- await page.getByRole('button',{name:/^Usar a IA do Compor/}).click();await page.getByRole('button',{name:'Continuar para referências',exact:true}).click();
+ await page.getByRole('heading',{name:'Escolha o que inspira este post',exact:true}).waitFor();
  assert.equal(generation.length,0,'entering references does not generate');
  if(entry==='ready-chat'||entry.startsWith('project-exit-')){await page.getByRole('button',{name:/^(Preparar primeiro post|Continuar sem referências)$/}).click();await page.getByRole('button',{name:'Configurações do projeto',exact:true}).click();await page.getByRole('dialog',{name:'Configurações do projeto',exact:true}).getByRole('navigation',{name:'Configurações',exact:true}).getByRole('button',{name:'Referências',exact:true}).click();}
  await page.getByRole('combobox',{name:'Fonte',exact:true}).selectOption('upload');await page.locator('.reference-step input[type="file"]').setInputFiles({name:'referencia-antes-da-geracao.png',mimeType:'image/png',buffer:referencePixels});
