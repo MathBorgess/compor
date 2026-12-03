@@ -50,6 +50,11 @@ const nextConfig = {
         loaders: [{ loader: './build/studio-schema-loader.cjs', options: { reuseStudioFacade: true } }],
         as: '*.js',
       },
+      '*.js': {
+        condition: { all: ['browser', 'production', { path: /(?:^|\/)node_modules\/next\/dist\/(?:lib|shared\/lib)\// }] },
+        loaders: ['./build/next-browser-esm-loader.cjs'],
+        as: '*.js',
+      },
       // proxy.ts inlines the entry stylesheets into the script-free entry (ADR 0034).
       '*.css': { condition: { query: '?text' }, type: 'text' },
     },
