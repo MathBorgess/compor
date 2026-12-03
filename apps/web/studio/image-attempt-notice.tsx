@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useRef, useState } from "react";
+import type { StudioAttemptOrigin } from "../lib/studio-image-hold";
 
 export const imageAttemptCopy = {
   running: "Gerando a imagem. Isso pode levar até 2 minutos.",
@@ -25,6 +26,9 @@ export type ImageAttemptScreen = {
   sameProject: boolean;
   requestId?: string;
   projectTitle?: string;
+  postTitle?: string;
+  startedAt?: string;
+  origin?: StudioAttemptOrigin;
   openHref?: string;
 };
 
@@ -59,6 +63,7 @@ export default function ImageAttemptNotice({
   onAdjustDescription,
   onClose,
   onReserve,
+  onOpenAttempt,
   undispatched,
   createId = () => crypto.randomUUID(),
 }: {
@@ -68,6 +73,7 @@ export default function ImageAttemptNotice({
   onAdjustDescription: () => void | Promise<void>;
   onClose: () => Promise<void>;
   onReserve: (requestId: string) => Promise<void>;
+  onOpenAttempt?: (origin: StudioAttemptOrigin) => void;
   undispatched?: { ready: boolean; advance: () => Promise<void> };
   createId?: () => string;
 }) {
@@ -90,10 +96,17 @@ export default function ImageAttemptNotice({
     }
   }
   if (!screen.sameProject && screen.projectTitle && screen.openHref) {
+    const { origin, postTitle, startedAt } = screen;
+    const registered = startedAt ? new Date(startedAt) : null;
     return (
       <section className="image-attempt-notice" role="status" data-reason="elsewhere">
-        <p>{elsewhereCopy(screen.projectTitle)}</p>
-        <a className="studio-button-secondary" href={screen.openHref}>{imageAttemptCopy.open}</a>
+        <p>{origin ? (screen.reason === 'running_with_lease' ? 'Há uma geração em andamento' : 'O resultado de outra geração ainda precisa de confirmação') : elsewhereCopy(screen.projectTitle)}</p>
+        {origin && <p>{screen.projectTitle}{postTitle ? ' · '+postTitle : ''}{registered && <><br/>Tentativa registrada em <time dateTime={startedAt}>{registered.toLocaleString('pt-BR')}</time>.</>}</p>}
+        <a className="studio-button-secondary" href={screen.openHref} onClick={origin&&onOpenAttempt ? event => {
+          if(event.button!==0||event.metaKey||event.ctrlKey||event.shiftKey||event.altKey)return;
+          event.preventDefault();
+          onOpenAttempt(origin);
+        } : undefined}>{origin ? origin.pieceId ? 'Abrir tentativa de origem' : 'Abrir projeto da tentativa' : imageAttemptCopy.open}</a>
       </section>
     );
   }

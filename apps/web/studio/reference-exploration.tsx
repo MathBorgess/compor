@@ -89,13 +89,24 @@ export default function ReferenceExploration({userId,projectId,idea,postFormat,s
     return <div className="reference-results">{references.map(item=>{
       const selected=selectedOrigins.includes(item.originUrl);
       const approvedVersions=historyByOrigin.get(item.originUrl)?.approvedVersions??0;
+      const choice=<label className="reference-choice"><input type="checkbox" aria-label={`Escolher referência: ${item.title}`} checked={selected} disabled={selected&&!onRemoveReference} aria-disabled={busy||undefined} onChange={()=>{if(selected)void removeReference(item.originUrl);else void useReference(item);}}/>{selected?'Escolhida':'Escolher'}</label>;
+      const origin=<a href={item.originUrl} target="_blank" rel="noopener noreferrer">Ver origem</a>;
       return <article key={item.originUrl} data-reference-origin={item.originUrl} data-selected={selected?'true':undefined}>
         <ReferencePreview src={item.previewUrl} title={item.title} external/>
-        <h3>{item.title}</h3>
-        <div className="reference-card-actions"><label className="reference-choice"><input type="checkbox" aria-label={`Escolher referência: ${item.title}`} checked={selected} disabled={selected&&!onRemoveReference} aria-disabled={busy||undefined} onChange={()=>{if(selected)void removeReference(item.originUrl);else void useReference(item);}}/>{selected?'Escolhida':'Escolher'}</label><a href={item.originUrl} target="_blank" rel="noopener noreferrer">Ver origem</a></div>
-        <span className="reference-source" data-origin="pinterest">Pinterest · externa</span>
-        {limit!==undefined&&approvedVersions>0&&<small>Presente em {approvedVersions} {approvedVersions===1?'versão aprovada':'versões aprovadas'}</small>}
-        <small>A imagem só vai ao modelo depois da sua escolha.</small>
+        {limit===undefined?<>
+          <h3>{item.title}</h3>
+          <div className="reference-card-actions">{choice}{origin}</div>
+          <span className="reference-source" data-origin="pinterest">Pinterest · externa</span>
+          <small>A imagem só vai ao modelo depois da sua escolha.</small>
+        </>:<>
+          <div className="reference-card-copy">
+            <h3>{item.title}</h3>
+            <small>{item.board.replaceAll('-', ' ')}</small>
+            {approvedVersions>0&&<small>Presente em {approvedVersions} {approvedVersions===1?'versão aprovada':'versões aprovadas'}</small>}
+            {origin}
+          </div>
+          {choice}
+        </>}
       </article>;
     })}</div>;
   }
@@ -114,14 +125,15 @@ export default function ReferenceExploration({userId,projectId,idea,postFormat,s
     remaining-=references.length;
     return {...group,references};
   });
-  return <section className="reference-exploration" aria-label="Buscar referências visuais">
-    <div className="reference-search-heading"><h2>Sugestões do Pinterest</h2></div>
+  const presets=<div className="guided-context-examples" aria-label="Exemplos por formato"><span>Explorar formato:</span>{DISCOVERY_PRESETS.map(([label,preset])=><button key={label} type="button" className="studio-button-secondary guided-chip" disabled={busy||search.status==='loading'} onClick={()=>{setQuery(preset);void searchFor(preset);}}>{label}</button>)}</div>;
+  return <section className="reference-exploration" data-compact-results={limit!==undefined||undefined} aria-label="Buscar referências visuais">
+    {limit===undefined&&<div className="reference-search-heading"><h2>Sugestões do Pinterest</h2></div>}
     <form onSubmit={searchNow}>
       {sourceControl}
       <label>O que você quer explorar?<input value={query} onChange={event=>setQuery(event.target.value)} maxLength={1000} placeholder="Ex.: tipografia acolhedora para uma aula" /></label>
-      <button type="submit" disabled={!query.trim()||busy||search.status==='loading'}>Buscar referências</button>
+      <button type="submit" className={limit===undefined?undefined:'studio-button-secondary'} aria-label="Buscar referências" disabled={!query.trim()||busy||search.status==='loading'}>{limit===undefined?'Buscar referências':'Buscar'}</button>
     </form>
-    <div className="guided-context-examples" aria-label="Exemplos por formato"><span>Explorar formato:</span>{DISCOVERY_PRESETS.map(([label,preset])=><button key={label} type="button" className="studio-button-secondary guided-chip" disabled={busy||search.status==='loading'} onClick={()=>{setQuery(preset);void searchFor(preset);}}>{label}</button>)}</div>
+    {limit===undefined?presets:<details><summary>Explorar por formato</summary>{presets}</details>}
     {historyUnavailable&&<p role="status">Seu histórico de referências não está disponível. As sugestões continuam independentes dele.</p>}
     {search.status==='loading'&&<p role="status">Buscando referências…</p>}
     {search.status==='empty'&&<p>Nenhuma referência encontrada. Você pode tentar outro assunto ou continuar conversando.</p>}

@@ -101,8 +101,20 @@ export function createImageToolReservationStore({ url, anonKey, fetch: fetchApi 
       if (!uuid.test(projectId ?? '')) throw new Error('invalid reservation');
       const result = await rpc('image_account_hold', actor, { p_project_id: projectId });
       if (!result || typeof result !== 'object' || !['none','running_with_lease','result_unknown'].includes(result.screen)) throw new Error('reservation status unknown');
-      if (result.screen !== 'none' && (!uuid.test(result.projectId ?? '') || typeof result.projectTitle !== 'string' || typeof result.sameProject !== 'boolean')) throw new Error('reservation status unknown');
-      return result;
+      if (result.screen === 'none') return { screen: 'none' };
+      if (typeof result.projectId !== 'string' || !uuid.test(result.projectId) || typeof result.projectTitle !== 'string' ||
+          result.sameProject !== (result.projectId.toLowerCase() === projectId.toLowerCase())) throw new Error('reservation status unknown');
+      const { screen, projectTitle, sameProject, pieceId, postTitle, requestId, startedAt, kind } = result;
+      const knownPiece = typeof pieceId === 'string' && uuid.test(pieceId);
+      return {
+        screen, projectId: result.projectId.toLowerCase(), projectTitle, sameProject,
+        ...(knownPiece && { pieceId: pieceId.toLowerCase() }),
+        ...(knownPiece && typeof requestId === 'string' && uuid.test(requestId) && { requestId: requestId.toLowerCase() }),
+        ...(knownPiece && typeof postTitle === 'string' && { postTitle }),
+        ...(typeof startedAt === 'string' && /^\d{4}-\d{2}-\d{2}T/.test(startedAt) &&
+          Number.isFinite(Date.parse(startedAt)) && { startedAt }),
+        ...((kind === 'post' || kind === 'references') && { kind }),
+      };
     },
     async markExecutionUnknown({ actor, executionId, executionSecret }) {
       if (!uuid.test(executionId ?? '') || (executionSecret!==undefined && !/^[a-f0-9]{64}$/.test(executionSecret))) throw new Error('invalid execution');

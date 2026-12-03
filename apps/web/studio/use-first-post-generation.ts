@@ -12,6 +12,7 @@ type ComposerScope = {
   references: StudioReference[];
   proposal: ProposalPick | null;
   productPhotoId?: string;
+  confirmedDecision?: string;
 };
 
 type GenerationOptions = {
@@ -20,6 +21,8 @@ type GenerationOptions = {
   getState: () => StudioState | null;
   isActive: () => boolean;
   isCurrentCredential: () => boolean;
+  checkHold: () => Promise<boolean>;
+  confirmDraft: () => Promise<boolean>;
   stopExploration: () => Promise<boolean>;
   commitProposal: (proposal: ProposalPick, pieceId:string) => Promise<void>;
   send: (pieceId:string,instruction:string,onSettled:(sent:boolean)=>void) => void;
@@ -56,6 +59,8 @@ export function useFirstPostGeneration(pieceId: string | undefined) {
 
     let sentToChat=false;
     try {
+      if(!sameRequest()||!await options.checkHold()||!sameRequest())return;
+      if(!await options.confirmDraft()||!sameRequest())return;
       if(!await options.stopExploration()){
         report('A pausa das propostas ainda não foi confirmada. Consulte a mesma tentativa antes de gerar.');
         return;
@@ -81,7 +86,7 @@ export function useFirstPostGeneration(pieceId: string | undefined) {
       const state=getState();
       const photoId=state&&scope.productPhotoId&&effectiveReferences(state,scope.pieceId)
         .some(reference=>reference.id===scope.productPhotoId)?scope.productPhotoId:undefined;
-      options.send(scope.pieceId,firstPostInstruction(scope.context.message,photoId),sent=>{
+      options.send(scope.pieceId,firstPostInstruction(scope.context.message,photoId,scope.confirmedDecision),sent=>{
         done();
         if(!sent)report('Abra a conversa para acompanhar o estado deste pedido.',true);
       });

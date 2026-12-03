@@ -1,4 +1,5 @@
 import {createReferenceAuthorityClient} from './reference-authority-client.ts';
+import {registerReferenceAuthorityInvalidator} from './reference-authority-invalidation.ts';
 
 type Consent={userId:string;consentId:string;capability:string};
 type Withdrawal={userId:string;consentId:string;status:'withdrawing'|'unknown'|'active'|'revoked'};
@@ -10,6 +11,7 @@ let pendingGrant:{userId:string;epoch:number;promise:Promise<Consent>}|null=null
 export function readReferenceAuthorityConsent(userId:string):Consent|null{return current?.userId===userId?{...current}:null;}
 export function readReferenceAuthorityWithdrawal(userId:string):Withdrawal|null{return withdrawal?.userId===userId?{...withdrawal}:null;}
 export function clearReferenceAuthorityConsent(){epoch++;current=null;withdrawal=null;}
+registerReferenceAuthorityInvalidator(clearReferenceAuthorityConsent);
 /** Issue one capability for a new authorized request. */
 export async function grantReferenceAuthorityConsent(userId:string,client=createReferenceAuthorityClient(),isCurrent:()=>boolean=()=>true){
  if(!uuid.test(userId)||!isCurrent())throw Error('reference_authority_invalid_user');

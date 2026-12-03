@@ -37,18 +37,31 @@ async function harness(t,width,{records,versions=[]}={}){
  const stored=()=>page.evaluate(()=>new Promise(resolve=>{const q=indexedDB.open('compor-studio-v1');q.onsuccess=()=>{const db=q.result,r=db.transaction('states').objectStore('states').getAll();r.onsuccess=()=>{db.close();resolve(r.result[0]?.state);};};}));
  return {page,catalog,errors,button,stored};
 }
+async function attachImage(page){
+ const add=page.getByRole('button',{name:'Adicionar referências ao post',exact:true});
+ await add.click();
+ const panel=page.getByRole('dialog',{name:'Referências deste post',exact:true});
+ const png=await page.evaluate(()=>document.createElement('canvas').toDataURL('image/png').split(',')[1]);
+ const [picker]=await Promise.all([page.waitForEvent('filechooser'),panel.getByRole('button',{name:'Enviar imagem',exact:true}).click()]);
+ await picker.setFiles({name:'Material.png',mimeType:'image/png',buffer:Buffer.from(png,'base64')});
+ return panel;
+}
 for(const width of [1440,390])test(`nome, confirmação e exclusão de posts em ${width}px`,{timeout:90000},async t=>{
  const {page,catalog,errors,button,stored}=await harness(t,width);
  const name=page.getByRole('textbox',{name:'Nome do post',exact:true});
- await button('Criar novo post').click();assert.ok(await button('Continuar para criação').isDisabled());await name.fill('   ');assert.ok(await button('Continuar para criação').isDisabled());
- await name.fill('Rascunho cancelado');await button('Cancelar').click();assert.equal(await page.locator('.studio-project-entry').count(),0);assert.equal(catalog.calls.length,0);
- await button('Criar novo post').click();assert.equal(await name.inputValue(),'');await name.fill('Live gratuita — Matemática no ENEM');await page.getByLabel('Objetivo deste post',{exact:true}).fill('Inscrições para live');
- await page.waitForFunction(()=>new Promise(resolve=>{const q=indexedDB.open('compor-studio-v1');q.onsuccess=()=>{const r=q.result.transaction('states').objectStore('states').getAll();r.onsuccess=()=>{q.result.close();resolve(r.result[0]?.state.workflow.pendingPost?.name==='Live gratuita — Matemática no ENEM');};};}));
- assert.equal((await stored()).drafts.length,0);assert.equal(catalog.calls.length,0);
- await page.goto(new URL('/',page.url()).href);await button('Mentoria ENEM Abrir projeto').click();await name.waitFor();assert.equal(await name.inputValue(),'Live gratuita — Matemática no ENEM');
- let release;catalog.createGate=new Promise(resolve=>{release=resolve;});const posted=page.waitForRequest(request=>new URL(request.url()).pathname==='/api/posts');
- await button('Continuar para criação').click();await posted;assert.ok(await button('Criando post…').isDisabled());assert.equal((await stored()).drafts.length,0);release();catalog.createGate=null;
- await page.getByRole('textbox',{name:'O que você quer criar?',exact:true}).waitFor();assert.equal(catalog.calls.filter(call=>call.method==='POST').length,1);
+ await button('Criar novo post').click();await name.fill('Live gratuita — Matemática no ENEM');
+ const path=await page.waitForURL(url=>url.pathname.includes('/posts/')).then(()=>new URL(page.url()).pathname);
+ assert.equal(catalog.calls.length,0);
+ await page.reload();await name.waitFor();assert.equal(await name.inputValue(),'Live gratuita — Matemática no ENEM');
+ assert.equal(new URL(page.url()).pathname,path);
+ let release;catalog.createGate=new Promise(resolve=>{release=resolve;});
+ const posted=page.waitForRequest(request=>new URL(request.url()).pathname==='/api/posts');
+ const panel=await attachImage(page);await posted;
+ assert.equal((await stored()).drafts.length,1);
+ release();catalog.createGate=null;
+ await panel.getByText('Imagem adicionada à seleção.',{exact:true}).waitFor();
+ await panel.getByRole('button',{name:'Voltar ao post',exact:true}).click();
+ assert.equal(catalog.calls.filter(call=>call.method==='POST').length,1);
  await openPostEditor(page);
  assert.equal(await page.locator('.studio-post-identity h2').textContent(),'Live gratuita — Matemática no ENEM');
  for(const [label,title] of [['Textos','Editar textos, legenda e aprovação'],['Versões','Versões e variantes deste post'],['Imagem-base','Usar uma imagem-base própria']]){
@@ -58,8 +71,9 @@ for(const width of [1440,390])test(`nome, confirmação e exclusão de posts em 
  }
  await button('Textos').click();await page.getByLabel('Título',{exact:true}).fill('Texto que vai na arte');assert.equal(await page.locator('.studio-post-identity h2').textContent(),'Live gratuita — Matemática no ENEM');
  await button('Posts do projeto').click();await page.getByRole('button',{name:/^Live gratuita — Matemática no ENEM .*Abrir post e conversa$/}).waitFor();
- await button('Criar novo post').click();await name.fill('Post descartado');await button('Cancelar').click();assert.equal(await page.locator('.studio-project-entry').count(),1);assert.equal(catalog.calls.length,1);
- await button('Criar novo post').click();await name.fill('Dica de porcentagem');await button('Continuar para criação').click();await page.getByRole('textbox',{name:'Sua mensagem',exact:true}).waitFor();
+ await button('Criar novo post').click();await name.fill('Dica de porcentagem');
+ const secondPanel=await attachImage(page);await secondPanel.getByText('Imagem adicionada à seleção.',{exact:true}).waitFor();
+ await secondPanel.getByRole('button',{name:'Voltar ao post',exact:true}).click();
  await button('Posts do projeto').click();const card=page.locator('.studio-project-entry').filter({hasText:'Live gratuita — Matemática no ENEM'});
  await card.getByRole('button',{name:'Excluir post',exact:true}).click();const dialog=page.getByRole('dialog',{name:'Excluir post?',exact:true});await dialog.getByRole('button',{name:'Cancelar',exact:true}).click();assert.equal(catalog.calls.filter(call=>call.method==='DELETE').length,0);
  await card.getByRole('button',{name:'Excluir post',exact:true}).click();await dialog.getByRole('button',{name:'Excluir post',exact:true}).click();await dialog.waitFor({state:'hidden'});assert.equal(await page.locator('.studio-project-entry').count(),1);
@@ -71,8 +85,15 @@ for(const width of [1440,390])test(`nome, confirmação e exclusão de posts em 
 });
 test('falhas não criam ou removem posts e a repetição usa a mesma identidade',{timeout:90000},async t=>{
  const {page,catalog,button,stored,errors}=await harness(t,1440);await button('Criar novo post').click();await page.getByLabel('Nome do post',{exact:true}).fill('Convite para a live');catalog.failCreate=true;
- await button('Continuar para criação').click();await page.getByText(/^Não foi possível confirmar a criação/).waitFor();assert.equal((await stored()).drafts.length,0);assert.equal(catalog.calls.length,1);
- catalog.failCreate=false;await button('Continuar para criação').click();await page.getByRole('textbox',{name:'O que você quer criar?',exact:true}).waitFor();assert.equal(catalog.calls[0].body.pieceId,catalog.calls[1].body.pieceId);
+ const failing=page.waitForResponse(response=>new URL(response.url()).pathname==='/api/posts'&&!response.ok());
+ const panel=await attachImage(page);await failing;
+ await panel.getByRole('button',{name:'Verificar salvamento',exact:true}).click();
+ assert.equal((await stored()).drafts.length,1);assert.equal(catalog.calls.length,1);
+ catalog.failCreate=false;
+ const retry=page.waitForResponse(response=>new URL(response.url()).pathname==='/api/posts'&&response.ok());
+ await panel.getByRole('button',{name:'Confirmar salvamento',exact:true}).click();await retry;
+ await panel.getByRole('button',{name:'Voltar ao post',exact:true}).click();
+ await page.getByRole('textbox',{name:'O que você quer criar?',exact:true}).waitFor();assert.equal(catalog.calls[0].body.pieceId,catalog.calls[1].body.pieceId);
  await button('Posts do projeto').click();catalog.failDelete=true;await button('Excluir post').click();const dialog=page.getByRole('dialog',{name:'Excluir post?',exact:true});await dialog.getByRole('button',{name:'Excluir post',exact:true}).click();await dialog.getByRole('alert').waitFor();assert.equal(await page.locator('.studio-project-entry').count(),1);assert.equal(catalog.calls.length,3);
  catalog.failDelete=false;
  const rejectPending=route=>route.fulfill({status:409,json:{status:'pending'}});

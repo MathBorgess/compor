@@ -16,14 +16,24 @@ export function suggestFirstPostContext(message: string, brief: Pick<Brief,'offe
   };
 }
 
-export function firstPostInstruction(message: PostContext['message'], photoId?: string) {
+export function firstPostInstruction(message: PostContext['message'], photoId?: string, confirmedDecision?:string) {
   // The full user wording is already in the protected postContext.message.
-  const instruction = 'Crie a arte e a legenda para o pedido deste post. Use a mensagem e o contexto informados.';
+  const instruction = 'Crie a arte e a legenda para o pedido deste post. Use a mensagem e o contexto informados. Prossiga com decisões criativas reversíveis. Faça uma única pergunta curta, com opções, somente se houver um conflito ou dado indispensável que mude o resultado.';
   const withPhoto = photoId
     ? `${instruction} Use o upload selecionado de ID ${photoId} na arte como foto do produto. Preserve a identidade e as características visuais do produto fotografado.`
     : instruction;
-  const withRequest = `${withPhoto}\n\nPedido: ${message.trim()}`;
-  return withRequest.length <= 4000 ? withRequest : withPhoto;
+  const context=confirmedDecision?`${withPhoto}\nDecisão confirmada pela pessoa: ${confirmedDecision}`:withPhoto;
+  const withRequest = `${context}\n\nPedido: ${message.trim()}`;
+  return withRequest.length <= 4000 ? withRequest : context;
+}
+
+/** Two separately attributed dates require a decision. Mentioning a range does not. */
+export function composerDateConflict(message:string) {
+  const weekdays='segunda-feira|terça-feira|quarta-feira|quinta-feira|sexta-feira|sábado|domingo';
+  const namedDay=(context:string)=>message.match(new RegExp('\\b(?:'+context+')\\b[^.!?\\n]*?('+weekdays+')\\b','iu'))?.[1]?.toLowerCase();
+  const event=namedDay('oficina|evento|aula|encontro');
+  const agenda=namedDay('na agenda|no calendário|na programação');
+  return event&&agenda&&event!==agenda?[event,agenda].map(day=>day[0].toUpperCase()+day.slice(1)):null;
 }
 
 export function firstPostContextFingerprint(
@@ -31,7 +41,7 @@ export function firstPostContextFingerprint(
   pieceId: string,
 ) {
   return JSON.stringify([
-    postContext(state,pieceId), postFormatOf(state,pieceId), postTargetFrameCountOf(state,pieceId),
+    state.posts[pieceId]?.name, postContext(state,pieceId), postFormatOf(state,pieceId), postTargetFrameCountOf(state,pieceId),
     state.brief, state.persona, state.offerFacts, conversationDirection(state,pieceId),
   ]);
 }

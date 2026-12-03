@@ -1,4 +1,4 @@
-import {finishPreparation,openSettings,closeSettings,openConversation} from './guided-navigation.mjs';
+import {finishPreparation,openSettings,closeSettings,openConversation,postCards} from './guided-navigation.mjs';
 import test,{before,after} from 'node:test';
 import assert from 'node:assert/strict';
 import {existsSync} from 'node:fs';
@@ -48,6 +48,7 @@ async function studio(t,{touch=false,projects=[],createDelay=0,completeExplorati
    if(creative.includes(url.pathname)||submitChat||submitPlan)creativeRequests.push(url.pathname);
   }
   if(url.pathname==='/api/ai/credential-status')return route.fulfill({json:{defaultAvailable:false}});
+  if(url.pathname==='/api/agent/image/hold')return route.fulfill({json:{screen:'none'}});
   if(url.pathname==='/api/projects'){
    if(request.method()==='GET')return route.fulfill({json:{projects}});
    const body=request.postDataJSON();
@@ -84,7 +85,6 @@ async function studio(t,{touch=false,projects=[],createDelay=0,completeExplorati
 }
 async function openChat(page){
  await finishPreparation(page);
- const first=page.getByRole('button',{name:/Abrir post e conversa$/}).first();if(await first.isVisible())await first.click();
  return openConversation(page);
 }
 async function connectKey(page){
@@ -107,11 +107,12 @@ test('primeiro post abre sem gastos e gera uma única vez com o contexto revisad
  const composer=await prepareFirstPost(page,idea);
  const generate=composer.getByRole('button',{name:'Gerar post',exact:true});
  assert.equal(await generate.isDisabled(),true,'um pedido vazio não habilita geração');
- assert.deepEqual(catalog.calls.map(call=>[call.method,call.body.name]),[['POST','Post 1 · Abertura']]);
+ assert.deepEqual(catalog.calls,[],'a entrada preserva um rascunho local');
  await composer.getByText(/Revisão automática de qualidade ativa/).click();
  await composer.getByText(/Imagens com erro grave podem ser retidas antes da entrega/).waitFor();
  const message=composer.getByRole('textbox',{name:'O que você quer criar?',exact:true});
  assert.equal(await message.inputValue(),'');
+ await composer.getByLabel('Nome do post',{exact:true}).fill('Oficina aberta');
  await message.fill('A oficina de cerâmica aceita pessoas iniciantes');
  await composer.getByRole('button',{name:'Adicionar referências ao post',exact:true}).click();
  const references=page.getByRole('dialog',{name:'Referências deste post',exact:true});
@@ -122,15 +123,18 @@ test('primeiro post abre sem gastos e gera uma única vez com o contexto revisad
  await settings.getByLabel('Chamada para ação (opcional)',{exact:true}).fill('Conheça a oficina');
  await settings.getByRole('button',{name:'Fechar configurações do post',exact:true}).click();
  assert.deepEqual(creativeRequests,[],'criação, escolha da IA, edição e abertura de referências não iniciam geração');
+ assert.deepEqual(catalog.calls,[]);
  await generate.click();
- await page.getByText('Resposta sintética.',{exact:true}).waitFor();
+ await page.getByText('Resposta sintética.',{exact:true}).waitFor({state:'attached'});
+ const conversation=await openConversation(page);
  assert.equal(chats.length,1);
+ assert.deepEqual(catalog.calls.map(call=>[call.method,call.body.name]),[['POST','Oficina aberta']]);
  assert.equal(chats[0].context.brief.audience,'Adultos iniciantes');
  assert.equal(chats[0].context.brief.offer,'Oficina de cerâmica aos sábados');
  assert.deepEqual(chats[0].context.postContext,{objective:'Apresentar a oficina',message:'A oficina de cerâmica aceita pessoas iniciantes',action:'Conheça a oficina'});
- assert.equal(await page.getByRole('textbox',{name:'Sua mensagem',exact:true}).inputValue(),'');
+ assert.equal(await conversation.inputValue(),'');
  await page.reload();
- await page.getByText('Resposta sintética.',{exact:true}).waitFor();
+ await page.getByText('Resposta sintética.',{exact:true}).waitFor({state:'attached'});
  assert.deepEqual(creativeRequests,['/api/studio/chat']);
  assert.deepEqual(errors,[]);assert.deepEqual(external,[]);
 });
@@ -167,7 +171,7 @@ test('Gerar primeiro post interrompe o envio ao sair durante a gravação do ped
   return rows.some(row=>row.state.adjustments.some(turn=>turn.status==='failed'));
  });
  assert.equal(chats.length,0);
- await page.getByRole('button',{name:/^Post 1 · Abertura .*Abrir post e conversa$/}).click();
+ await postCards(page).filter({hasText:'Post 1 · Abertura'}).click();
  const conversation=await openConversation(page);
  await conversation.fill('Gere a arte e a legenda.');
  await conversation.press('Enter');
@@ -668,7 +672,7 @@ test('posts isolam conversa e compositor, preservam contexto compartilhado e ret
  const storedDraft=()=>page.evaluate(key=>JSON.parse(sessionStorage.getItem(key)),draftKey);
  await field.fill('Rascunho privado do post dois');
  assert.equal(await storedDraft(),'Rascunho privado do post dois');
- await page.getByRole('button',{name:'Posts do projeto',exact:true}).click();await page.getByRole('button',{name:/^Post 1 · Abertura .*Abrir post e conversa$/}).click();
+ await page.getByRole('button',{name:'Posts do projeto',exact:true}).click();await postCards(page).filter({hasText:'Post 1 · Abertura'}).click();
  field=await openConversation(page);assert.equal(await field.getAttribute('id'),`studio-chat-message-${first}`);assert.equal(await field.inputValue(),'Rascunho privado do post um');
  await page.goto(new URL('/',page.url()).href);await page.getByRole('button',{name:projects[0].title+' Abrir projeto',exact:true}).click();await finishPreparation(page);
  field=await openConversation(page);assert.equal(await field.getAttribute('id'),`studio-chat-message-${first}`);assert.equal(await field.inputValue(),'Rascunho privado do post um');
@@ -682,7 +686,7 @@ test('posts isolam conversa e compositor, preservam contexto compartilhado e ret
    observer.observe(document.body,{subtree:true,childList:true,attributes:true});
   });
  },`studio-chat-message-${second}`);
- await page.getByRole('button',{name:'Posts do projeto',exact:true}).click();await page.getByRole('button',{name:/^Materiais da oficina .*Abrir post e conversa$/}).click();
+ await page.getByRole('button',{name:'Posts do projeto',exact:true}).click();await postCards(page).filter({hasText:'Materiais da oficina'}).click();
  assert.equal(await storedDraft(),'Rascunho privado do post dois');
  field=await openConversation(page);assert.equal(await field.getAttribute('id'),`studio-chat-message-${second}`);assert.equal(await page.evaluate(()=>window.firstVisibleConversationDraft),'Rascunho privado do post dois');assert.equal(await field.inputValue(),'Rascunho privado do post dois');
  assert.equal(await page.locator('.guided-conversation:not([hidden])').getByText('Primeiro post, sobre a oficina',{exact:true}).count(),0);assert.deepEqual(errors,[]);

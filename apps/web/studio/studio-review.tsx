@@ -79,6 +79,7 @@ export default function StudioReview({
   uploadingArt = false,
   hasLocalPreview = false,
   onCompose,
+  onCaptionChange,
   onSave,
   onApprove,
 }: {
@@ -96,6 +97,7 @@ export default function StudioReview({
   uploadingArt?: boolean;
   hasLocalPreview?: boolean;
   onCompose?: () => void;
+  onCaptionChange?: (value:string) => void;
   onSave?: () => void;
   onApprove?: () => void;
 }) {
@@ -104,6 +106,7 @@ export default function StudioReview({
   const [copied, setCopied] = useState(false);
   const [linkCopied, setLinkCopied] = useState(false);
   const [postedLocal, setPostedLocal] = useState(false);
+  const [editingCaption,setEditingCaption]=useState(false);
   const controlsBusy=busy||saving||composing||uploadingArt;
   const [notice, setNotice] = useState("");
   const generation = useRef(0);
@@ -363,12 +366,15 @@ export default function StudioReview({
       ) : (
         <p>A imagem deste post ainda não está disponível. Volte ao estúdio para escolher ou recuperar a arte.</p>
       )}
-      {caption && (
+      {(caption||editingCaption) && (
         <div className="studio-review-caption-block">
           <p className="studio-hint">
             {paragraphCount} {paragraphCount === 1 ? 'parágrafo' : 'parágrafos'} · {caption.length} / {IG_CAPTION_LIMIT} caracteres
           </p>
-          <p className="studio-review-caption">{caption}</p>
+          {onCaptionChange&&editingCaption
+            ? <label>Legenda<textarea rows={5} maxLength={4000} value={caption} onChange={event=>onCaptionChange(event.target.value)} /></label>
+            : <p className="studio-review-caption">{caption}</p>}
+          {onCaptionChange&&<button type="button" className="studio-button-secondary" onClick={()=>setEditingCaption(value=>!value)}>{editingCaption?'Concluir edição':'Editar legenda'}</button>}
         </div>
       )}
       <div className="studio-review-actions">
@@ -377,7 +383,7 @@ export default function StudioReview({
             {composing ? 'Compondo…' : 'Compor lâminas'}
           </button>
         )}
-        {(isCarousel || hasLocalPreview) && draft && onSave && (
+        {(isCarousel || hasLocalPreview || onCaptionChange&&draft?.dirty) && draft && onSave && (
           <button type="button" className="studio-button-secondary" disabled={controlsBusy || (governed && !completeCarousel)} onClick={onSave}>
             {saving ? "Salvando…" : "Salvar versão"}
           </button>

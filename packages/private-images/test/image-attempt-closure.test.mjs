@@ -95,11 +95,20 @@ test('prazo ativo e escopo do projeto protegem o trabalho; só a prova permite e
   const reservation = await reserve(db, 'timeout');
   const execution = await claim(db, reservation);
   const id = execution.execution_id;
+  const post = await db.query("select public.create_project_post($1,$2,'Convite da oficina') as result", [project, piece]);
+  assert.equal(post.rows[0].result.status, 'created');
   assert.equal(await close(db), 'already_closed');
   await assert.rejects(db.query('select public.mark_image_tool_execution_unknown($1)', [id]), unavailable);
   await assert.rejects(db.query('select public.mark_image_tool_execution_unknown($1,$2)', [id, 'b'.repeat(64)]), unavailable);
-  assert.equal((await db.query('select public.image_account_hold($1) as result', [otherProject])).rows[0].result.projectTitle, 'Oficina Norte');
+  const hold = (await db.query('select public.image_account_hold($1) as result', [otherProject])).rows[0].result;
+  assert.deepEqual(hold, {
+    screen: 'running_with_lease', sameProject: false, kind: 'post',
+    projectId: project, projectTitle: 'Oficina Norte', pieceId: piece,
+    postTitle: 'Convite da oficina', requestId: reservation.request, startedAt: hold.startedAt,
+  });
+  assert.ok(Number.isFinite(Date.parse(hold.startedAt)));
   await authenticate(db, bob);
+  assert.deepEqual((await db.query('select public.image_account_hold($1) as result', [otherProject])).rows[0].result, { screen: 'none' });
   await assert.rejects(db.query('select public.mark_image_tool_execution_unknown($1,$2)', [id, secret]), unavailable);
   await assert.rejects(close(db), unavailable);
   assert.equal(await confirm(db, reservation), 'unverified');
@@ -137,4 +146,15 @@ test('lease expirado vira incerto, e a passagem do prazo liquida apenas sem PNG 
   assert.equal(await close(db), 'already_closed');
   assert.equal(await confirm(db, retry), 'unverified');
   assert.equal((await db.query('select public.complete_image_tool_execution($1) as result', [stored.execution_id])).rows[0].result, true);
+
+  await db.exec('reset role');
+  await db.query("insert into public.exploration_images(id,owner_id,project_id,prompt_digest,state) values($1,$2,$3,$4,'running')",
+    [randomUUID(), alice, project, proof]);
+  await authenticate(db, alice);
+  const legacy = (await db.query('select public.image_account_hold($1) as result', [otherProject])).rows[0].result;
+  assert.deepEqual(legacy, {
+    screen: 'running_with_lease', sameProject: false, kind: 'references',
+    projectId: project, projectTitle: 'Oficina Norte', startedAt: legacy.startedAt,
+  });
+  assert.ok(Number.isFinite(Date.parse(legacy.startedAt)));
 });

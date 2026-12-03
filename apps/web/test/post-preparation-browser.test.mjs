@@ -95,10 +95,10 @@ for(const [width,withReferences] of [[1440,false],[390,false],[1440,true]])test(
   await button('Expandir menu').click();
   if(width===390){const main=page.locator('#studio-main'),bounds=await main.boundingBox();await main.click({position:{x:bounds.width-12,y:12}});assert.equal(await button('Expandir menu').getAttribute('aria-expanded'),'false');}
   else await button('Recolher menu').click();
-  await button('Posts do projeto').click();await button('Criar novo post').click();await objective.waitFor();assert.equal(await name.inputValue(),'');assert.equal(await objective.inputValue(),'');assert.equal(await message.inputValue(),'');assert.equal(await action.inputValue(),'');
-  await page.getByLabel('Nome do post',{exact:true}).fill('Convite para live');await objective.fill('Inscrições para live gratuita');await action.fill('Inscreva-se pelo link da bio');await button('Continuar para criação').click();
+  await button('Posts do projeto').click();await button('Criar novo post').click();await name.waitFor();assert.equal(await name.inputValue(),'Post 2');
+  const newMessage=page.getByRole('textbox',{name:'O que você quer criar?',exact:true});
+  assert.equal(await newMessage.inputValue(),'');await name.fill('Convite para live');await newMessage.fill('Inscrições para live gratuita');
   const chat=await openConversation(page);assert.equal(await chat.inputValue(),'');
-  await button('Começar sem IA, no editor').click();
   assert.ok(await page.getByRole('button',{name:'Salvar versão',exact:true}).isEnabled());
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'sem rolagem horizontal');
   assert.equal(calls.some(path=>path==='/api/studio/chat'||path==='/api/images/generate'),false,'configurar e navegar não gera conteúdo');

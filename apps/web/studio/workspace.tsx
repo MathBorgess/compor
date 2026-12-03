@@ -3,7 +3,7 @@
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { parseSessionState } from "../lib/session-state";
 import { useAICredentials } from "./use-ai-credentials";
-import { clearReferenceAuthorityConsent } from '../lib/reference-authority-consent.ts';
+import { clearReferenceAuthorityConsent } from '../lib/reference-authority-invalidation.ts';
 import BrandSymbol from "./brand-symbol";
 import StudioLoading from "./studio-loading";
 import { brandImages, entryCopy, entryDraftStorage } from "../lib/entry-content";

@@ -6,7 +6,7 @@ import {chromium} from 'playwright-core';
 import {waitForApp,stopApp} from './wait-for-app.mjs';
 import {sessionCookie} from './session-cookie.mjs';
 const id=n=>`00000000-0000-4000-8000-${String(n).padStart(12,'0')}`;
-const alice=id(1),bob=id(2),project=id(3);
+const alice=id(1),project=id(3);
 let origin,child,browser;const stopping=new AbortController();
 before(async()=>{
  const socket=createServer();await new Promise(resolve=>socket.listen(0,'127.0.0.1',resolve));const port=socket.address().port;await new Promise(resolve=>socket.close(resolve));origin=`http://127.0.0.1:${port}`;
@@ -27,6 +27,7 @@ for(const width of [1440,390])test(`configurações usam janela modal com abas e
  await page.route('**/api/**',route=>{const request=route.request(),path=new URL(request.url()).pathname;calls.push({path,method:request.method()});
   if(path==='/api/projects')return route.fulfill({json:{projects:[{id:project,title:'Mentoria Veloz — Campanha 1',revision:1}]}});
   if(path==='/api/ai/credential-status')return route.fulfill({json:{defaultAvailable:false}});
+  if(path==='/api/agent/image/hold'&&request.method()==='POST')return route.fulfill({json:{screen:'none'}});
   if(path==='/api/pieces')return route.fulfill({json:{versions:[]}});
   if(path==='/api/studio/references/history')return route.fulfill({json:{references:[]}});
   if(path==='/api/studio/references/search')return route.fulfill({json:{status:'empty',references:[]}});
@@ -88,6 +89,9 @@ for(const width of [1440,390])test(`configurações usam janela modal com abas e
    assert.equal(await page.getByLabel('Título',{exact:true}).inputValue(),'Uma estratégia de porcentagem');
    assert.equal(await (await openConversation(page)).inputValue(),'Rascunho não enviado do meu post');
   }
-  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));assert.equal(calls.some(call=>call.method==='POST'&&!['/api/projects','/api/studio/references/history','/api/studio/references/search'].includes(call.path)),false);assert.deepEqual(errors,[]);
+  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+  const allowedPosts=['/api/projects','/api/studio/references/history','/api/studio/references/search','/api/agent/image/hold'];
+  assert.deepEqual(calls.filter(call=>call.method==='POST'&&!allowedPosts.includes(call.path)),[]);
+  assert.deepEqual(errors,[]);
  }finally{await page.close();}
 });

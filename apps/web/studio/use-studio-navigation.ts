@@ -94,7 +94,7 @@ export function useStudioPostAddress(options: AddressOptions) {
   }, [loaded, openPieceId, routePieceId]);
 }
 
-/** Only an explicitly requested first post can advance automatically to review. */
+/** Only an explicitly requested post can advance automatically to review. */
 export function useFirstPostReview(
   pieceId: string | undefined,
   ready: boolean,

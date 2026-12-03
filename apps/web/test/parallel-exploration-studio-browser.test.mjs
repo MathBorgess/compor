@@ -140,6 +140,7 @@ test('um único lote abre seleção fora de inert, pausa no timer sem segunda ro
     return route.fulfill({json:{projects:!composerEntry||createdProject?[project]:[]}});
    }
    if(path==='/api/pieces')return route.fulfill({json:{versions:[],posts:[...catalog.records.values()]}});
+   if(path==='/api/agent/image/hold')return route.fulfill({json:{screen:'none'}});
    if(path==='/api/studio/explorations/image')return route.fulfill({contentType:'image/png',body:png});
    if(path==='/api/studio/explorations'&&request.method()==='GET'){
     const images=[...batches.values()].flatMap(batch=>batch.imageIds.slice(0,confirmedSlots).map((imageId,index)=>({id:imageId,project_id:projectId,state:'completed',created_at:'2026-11-21T20:45:27Z',ordinal:index+1,batch_id:batch.batchId,batch_position:index+1})));
@@ -223,6 +224,7 @@ test('um único lote abre seleção fora de inert, pausa no timer sem segunda ro
     assert.deepEqual(chat(),[],'o chat aguarda o recibo de revogação');
     assert.deepEqual(selected(),[],'a escolha aguarda o recibo de revogação');
     revocation.resolve();
+    await page.getByText('Ver conversa',{exact:true}).click();
     await page.getByText('Pedido recebido pelo chat de teste.',{exact:true}).waitFor();
     assert.deepEqual(selected().map(call=>call.body.imageId),[batch.imageIds[1]]);
     assert.equal(chat().length,1);

@@ -4,8 +4,8 @@ import type { ApprovePieceInput } from './web-contracts.ts';
 
 const approvedVersionSchema = z.object({ status: z.literal('approved'), version: versionSchema });
 
-export async function listStudioVersions(projectId: string) {
-  const response = await fetch(`/api/pieces?projectId=${encodeURIComponent(projectId)}`, { cache: 'no-store' });
+export async function listStudioVersions(projectId: string, fetchApi:typeof fetch = fetch) {
+  const response = await fetchApi(`/api/pieces?projectId=${encodeURIComponent(projectId)}`, { cache: 'no-store' });
   if (!response.ok) throw Error('Não foi possível carregar as versões.');
   const data = versionsSchema.parse(await response.json());
   if (data.posts.some(post => post.projectId !== projectId)) throw Error('invalid posts');

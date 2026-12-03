@@ -65,7 +65,7 @@ async function studio(t,{defaultAvailable=false,width=390,pins=[]}={}){
   }
   if(!path.startsWith('/api/'))return route.continue();
   const body=request.method()==='POST'?request.postDataJSON():null;
-  requests.push({path,op:body?.op});
+  requests.push({path,method:request.method(),op:body?.op});
   if(path==='/api/projects'){
    if(body){savedProject={id:project,title:body.title,revision:1};return route.fulfill({json:{project:savedProject}});}
    return route.fulfill({json:{projects:savedProject&&sessionUser===user?[savedProject]:[]}});
@@ -90,6 +90,13 @@ async function studio(t,{defaultAvailable=false,width=390,pins=[]}={}){
    return route.fulfill({json:{assetId:versionImages.get(key)??null}});
   }
   if(path==='/api/ai/credential-status')return route.fulfill({json:{defaultAvailable}});
+  if(path==='/api/agent/image/hold'){
+   assert.equal(request.method(),'POST');
+   assert.deepEqual(body,{projectId:project});
+   assert.equal(request.headers()['x-compor-openai-key'],undefined);
+   assert.equal(request.headers()['x-compor-reference-consent'],undefined);
+   return route.fulfill({json:{screen:'none'}});
+  }
   if(path==='/api/studio/explorations'&&request.method()==='GET')return route.fulfill({json:{images:[]}});
   if(path==='/api/studio/explorations/status')return route.fulfill({json:{status:'active'}});
   if(path==='/api/studio/references/history')return route.fulfill({json:{references:[]}});
@@ -171,7 +178,7 @@ test('referências no primeiro projeto recuperam seleção e intenção e aceita
  await page.getByLabel('Nome do projeto',{exact:true}).fill('Oficina do Bairro');
  await button('Criar projeto e continuar').click();
  await page.getByRole('textbox',{name:'O que você quer criar?',exact:true}).fill('Inscrições para uma oficina de cerâmica');
- assert.ok(fixture.savedPost?.pieceId);
+ assert.equal(fixture.savedPost,undefined,'digitar no compositor mantém o post local');
  const references=page.getByRole('dialog',{name:'Referências deste post',exact:true});
  const referenceButton=name=>references.getByRole('button',{name,exact:true});
  async function openProposals(){
@@ -188,6 +195,7 @@ test('referências no primeiro projeto recuperam seleção e intenção e aceita
  await page.getByText('Escolha uma IA para pedir propostas.',{exact:true}).waitFor();
  assert.equal(await proposals.isDisabled(),true);
  assert.equal(requests.filter(({path,op})=>path.endsWith('/reference-authority/selection')&&op==='write').length,0,'consultar não publica uma seleção');
+ assert.equal(fixture.savedPost,undefined,'abrir fontes e consultar seleção não cria o post');
 
  const image=await page.evaluate(()=>{
   const canvas=document.createElement('canvas');canvas.width=32;canvas.height=40;
@@ -208,10 +216,13 @@ test('referências no primeiro projeto recuperam seleção e intenção e aceita
  }
  const uploadCheck=await chooseDuringSessionCheck('referência sem chave.png');
  assert.equal(fixture.state.references.length,0,'o envio aguarda a confirmação da mesma conta');
+ assert.equal(fixture.savedPost,undefined,'a confirmação da conta precede a criação do post');
  uploadCheck.resolve();
  assert.equal(await page.locator('.reference-upload-feedback').filter({hasNotText:'Adicionando imagens'}).innerText(),'Imagem adicionada à seleção.');
  assert.equal(fixture.state.references.length,1);
  assert.equal(fixture.state.references[0].inputOrigin,'local-upload');
+ assert.ok(fixture.savedPost?.pieceId);
+ assert.equal(requests.filter(({path,method})=>path==='/api/posts'&&method==='POST').length,1);
  assert.equal(requests.filter(({path})=>path.endsWith('/intent')||path.endsWith('/plan')).length,0);
 
  await referenceButton('Propostas do Compor').click();
@@ -296,7 +307,7 @@ for(const unavailable of [false,true])test(unavailable
  pins.forEach(({previewUrl},index)=>pinImages.set(previewUrl,Buffer.from(pixels[index],'base64')));
  await page.getByLabel('Nome do projeto',{exact:true}).fill('Oficina da Rua');
  await page.getByRole('button',{name:'Criar projeto e continuar',exact:true}).click();
- const composer=page.getByRole('region',{name:'Crie seu primeiro post',exact:true});
+ const composer=page.locator('[data-first-post-composer]');
  await composer.getByRole('textbox',{name:'O que você quer criar?',exact:true}).fill('Divulgar inscrições para uma oficina de cerâmica.');
  await page.getByRole('button',{name:'Configurações do projeto',exact:true}).click();
  const settings=page.getByRole('dialog',{name:'Configurações do projeto',exact:true});
@@ -304,7 +315,9 @@ for(const unavailable of [false,true])test(unavailable
  await settings.getByRole('button',{name:/^Usar a IA do Compor/}).click();
  await settings.getByRole('button',{name:'Voltar ao post',exact:true}).click();
  const generate=composer.getByRole('button',{name:'Gerar post',exact:true});
- const pieceId=fixture.savedPost.pieceId;
+ await page.waitForURL(url=>url.pathname.startsWith(`/projetos/${project}/posts/`));
+ const pieceId=new URL(page.url()).pathname.split('/').at(-1);
+ assert.equal(fixture.savedPost,undefined,'a escolha da IA não confirma o rascunho');
  await composer.getByRole('button',{name:'Adicionar referências ao post',exact:true}).click();
  const references=page.getByRole('dialog',{name:'Referências deste post',exact:true});
  await references.waitFor();
@@ -323,6 +336,7 @@ for(const unavailable of [false,true])test(unavailable
  assert.equal(await permissionControls.count(),0);
  assert.deepEqual(grants,[]);
  assert.deepEqual(selectionSignals,[]);
+ assert.equal(fixture.savedPost,undefined,'sugestões visíveis ainda não exigem catálogo');
  const savedSelection=page.waitForResponse(response=>new URL(response.url()).pathname.endsWith('/reference-authority/selection')&&response.request().postDataJSON()?.op==='write');
  await selected.click();
  assert.equal((await savedSelection).ok(),true);
@@ -333,6 +347,8 @@ for(const unavailable of [false,true])test(unavailable
  assert.equal(selectionSignals.length,1);
  assert.equal(selectionSignals[0].originUrl,pins[0].originUrl);
  assert.equal(selectionSignals[0].pieceId,pieceId);
+ assert.equal(fixture.savedPost.pieceId,pieceId);
+ assert.equal(requests.filter(({path,method})=>path==='/api/posts'&&method==='POST').length,1);
  assert.deepEqual(grants,[]);
  assert.equal(snapshots.size,0);
  assert.deepEqual(submissions,[]);
@@ -342,6 +358,8 @@ for(const unavailable of [false,true])test(unavailable
 
  const gate=Promise.withResolvers();fixture.grantGate=gate.promise;
  fixture.rejectImageSnapshot=unavailable;
+ const deniedImageSnapshot=unavailable?page.waitForResponse(response=>response.status()===503&&
+  new URL(response.url()).pathname.endsWith('/reference-authority/snapshot')&&response.request().postDataJSON()?.op==='read'):null;
  const granting=page.waitForRequest(request=>request.method()==='POST'&&new URL(request.url()).pathname.endsWith('/reference-authority/consent'));
  let grant;
  try{
@@ -352,7 +370,12 @@ for(const unavailable of [false,true])test(unavailable
   assert.deepEqual(submissions,[]);
  }finally{gate.resolve();}
  if(unavailable){
-  const consult=page.getByRole('button',{name:'Consultar esta tentativa',exact:true});
+  await deniedImageSnapshot;
+  // HTTP 503 arrives before the original poll releases the chat's recovery lock.
+  const chatConsult=composer.getByRole('button',{name:'Consultar esta tentativa',exact:true,includeHidden:true});
+  await chatConsult.and(page.locator(':enabled')).waitFor({state:'attached'});
+  assert.equal(await chatConsult.isVisible(),false,'a conversa segue recolhida ao consultar pelo compositor');
+  const consult=composer.getByRole('button',{name:'Consultar tentativa',exact:true});
   await consult.and(page.locator(':enabled')).waitFor();
   assert.equal(pollIds.length,1);
   assert.deepEqual(imageRequests,[]);
@@ -360,6 +383,13 @@ for(const unavailable of [false,true])test(unavailable
   assert.equal(await page.evaluate(key=>localStorage.getItem(key),marker),null);
   fixture.rejectImageSnapshot=false;
   await consult.click();
+  await composer.getByRole('region',{name:'Resultado a confirmar',exact:true})
+   .filter({hasText:'Há uma decisão aguardando você. Veja os detalhes da conversa deste post.'}).waitFor();
+  assert.deepEqual(pollIds,Array(2).fill(submissions[0].body.requestId));
+  assert.deepEqual(imageRequests,[],'a consulta do compositor não encaminha a ação de geração');
+  assert.equal(await page.evaluate(key=>localStorage.getItem(key),marker),null);
+  await composer.locator('summary').filter({hasText:'Ver conversa'}).click();
+  await chatConsult.click();
  }
  await page.getByText('Pedido de arte recebido na simulação.',{exact:true}).waitFor({state:'attached'});
  assert.deepEqual(grants,[grant.consentId]);
@@ -379,7 +409,7 @@ for(const unavailable of [false,true])test(unavailable
  assert.equal(entry.inputOrigin,'external');
  assert.deepEqual(entry.source,{originUrl:pins[0].originUrl,board:pins[0].board});
  assert.deepEqual(body.visualImages,[{id:referenceId,mime:'image/png',data:pixels[0]}]);
- assert.deepEqual(pollIds,Array(unavailable?3:2).fill(body.requestId));
+ assert.deepEqual(pollIds,Array(unavailable?4:2).fill(body.requestId));
  assert.equal(versions.length,1);
  assert.equal(imageRequests.length,1);
  const [image]=imageRequests;
