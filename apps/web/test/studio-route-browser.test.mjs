@@ -46,7 +46,6 @@ test('a URL acompanha projeto e post, sobrevive à recarga e responde a voltar/a
   return route.fulfill({status:503,json:{error:'unexpected'}});
  });
  const button=name=>page.getByRole('button',{name,exact:true});
- const message=page.getByRole('textbox',{name:'Sua mensagem',exact:true});
  const firstPost=page.getByRole('textbox',{name:'O que você quer criar?',exact:true});
  const path=()=>new URL(page.url()).pathname;
  const projectPath=`/projetos/${project}`;
@@ -54,7 +53,8 @@ test('a URL acompanha projeto e post, sobrevive à recarga e responde a voltar/a
  await page.goto(origin);await button('Mentoria ENEM Abrir projeto').click();await button('Criar novo post').waitFor();
  assert.equal(path(),projectPath);
  await button('Criar novo post').click();await page.getByRole('textbox',{name:'Nome do post',exact:true}).fill('Live de revisão');
- await page.getByLabel('Objetivo deste post',{exact:true}).fill('Inscrições');await button('Continuar para criação').click();await firstPost.waitFor();
+ await firstPost.fill('Inscrições para a live');assert.equal(catalog.calls.length,0);
+ await page.waitForURL(url=>url.pathname.startsWith(`${projectPath}/posts/`));
  const postMatch=new RegExp(`^${projectPath}/posts/([0-9a-f-]{36})$`).exec(path());
  assert.ok(postMatch,`URL do post: ${path()}`);const postPath=postMatch[0];
 
@@ -63,10 +63,10 @@ test('a URL acompanha projeto e post, sobrevive à recarga e responde a voltar/a
  await page.goto(`${origin}/projetos/${project}/posts/${id(99)}`);
  await button('Criar novo post').waitFor({timeout:5000});
  assert.equal(path(),projectPath,'post desconhecido retorna à lista mesmo com outro post salvo aberto');
- await page.goto(origin+postPath);await message.waitFor();
+ await page.goto(origin+postPath);await firstPost.waitFor();assert.equal(await firstPost.inputValue(),'Inscrições para a live');
 
  await button('Posts do projeto').click();await button('Criar novo post').waitFor();assert.equal(path(),projectPath);
- await page.goBack();await message.waitFor();assert.equal(path(),postPath,'voltar reabre o post');
+ await page.goBack();await firstPost.waitFor();assert.equal(path(),postPath,'voltar reabre o post');
  await page.goForward();await button('Criar novo post').waitFor();assert.equal(path(),projectPath,'avançar volta à lista de posts');
 
  await page.goto(`${origin}/projetos/${project}/posts/${id(99)}`);await button('Criar novo post').waitFor();
@@ -74,7 +74,7 @@ test('a URL acompanha projeto e post, sobrevive à recarga e responde a voltar/a
  await page.goto(`${origin}/projetos/${id(98)}`);await page.getByText('Este projeto não está disponível na sua conta.',{exact:true}).waitFor();
  assert.equal(path(),'/','projeto de outra conta ou inexistente volta à lista de projetos');
 
- await page.goto(origin+postPath);await message.waitFor();
+ await page.goto(origin+postPath);await firstPost.waitFor();
  session.userId=bob;await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
  await button('Mentoria ENEM Abrir projeto').waitFor();assert.equal(path(),'/','outra conta não herda o projeto aberto');
  assert.deepEqual(errors,[]);
@@ -93,7 +93,8 @@ test('o histórico preserva o projeto e a URL quando a gravação local falha',{
  });
  const button=name=>page.getByRole('button',{name,exact:true});
  await page.goto(origin);await button('Mentoria ENEM Abrir projeto').click();await button('Criar novo post').click();
- await page.getByLabel('Nome do post',{exact:true}).fill('Trabalho preservado');await button('Continuar para criação').click();
+ await page.getByLabel('Nome do post',{exact:true}).fill('Trabalho preservado');
+ await page.waitForURL(url=>url.pathname.includes('/posts/'));
  await page.getByRole('textbox',{name:'O que você quer criar?',exact:true}).waitFor();const postPath=new URL(page.url()).pathname;
  await button('Abrir no editor').click();
  await button('Configurações do Post').click();

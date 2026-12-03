@@ -1,5 +1,6 @@
 import {mockPostCatalog} from './mock-post-catalog.mjs';
 const namedPosts=new WeakMap();
+export const postCards=page=>page.getByRole('button',{name:/(Abrir post e conversa|Continuar preparação|Continuar rascunho)$/});
 /** Navigate the production UI through the same explicit actions as a person. */
 export async function finishPreparation(page,{useDefault=false,preparePost=true}={}) {
  await mockPostCatalog(page);
@@ -24,7 +25,7 @@ export async function finishPreparation(page,{useDefault=false,preparePost=true}
 async function beginPost(page){
  const create=page.getByRole('button',{name:'Criar novo post',exact:true});
  if(await create.isVisible()){
-  const existing=page.getByRole('button',{name:/Abrir post e conversa$|Continuar preparação$/}).first();
+  const existing=postCards(page).first();
   if(await existing.isVisible())await existing.click();else await create.click();
  }
  const next=page.getByRole('button',{name:'Continuar para criação',exact:true});
@@ -32,7 +33,7 @@ async function beginPost(page){
 }
 export async function openPostEditor(page){
  await finishPreparation(page);
- const first=page.getByRole('button',{name:/Abrir post e conversa$/}).first();
+ const first=postCards(page).first();
  if(await first.isVisible())await first.click();
  else if(await page.getByRole('button',{name:'Criar novo post',exact:true}).isVisible())await page.getByRole('button',{name:'Criar novo post',exact:true}).click();
  const manual=page.getByRole('button',{name:/^(Começar sem IA, no editor|Abrir no editor)$/});
@@ -70,7 +71,14 @@ export async function openConversation(page){
  const references=page.locator('.reference-step:visible,[data-first-post-composer] dialog[open]').first();
  if(await references.isVisible()){const comment=references.getByRole('button',{name:'Comentar seleção',exact:true});if(await comment.isVisible())await comment.click();const message=references.locator('.reference-workbench-conversation').getByRole('textbox',{name:'Sua mensagem',exact:true});await message.waitFor();return message;}
  await beginPost(page);
- const fromComposer=page.locator('[data-first-post-composer]').getByRole('button',{name:/^Abrir (no editor|conversa)$/});
+ const composer=page.locator('[data-first-post-composer]');
+ const details=composer.locator('summary').filter({hasText:'Ver conversa'});
+ if(await details.isVisible()){
+  if(!await details.evaluate(summary=>summary.parentElement.open))await details.click();
+  const message=composer.getByRole('textbox',{name:'Sua mensagem',exact:true});
+  await message.waitFor();return message;
+ }
+ const fromComposer=composer.getByRole('button',{name:/^Abrir (no editor|conversa)$/});
  if(await fromComposer.isVisible())await fromComposer.click();
  const launcher=page.getByRole('button',{name:'Abrir conversa',exact:true});
  const message=page.locator('.guided-conversation:not([hidden])').getByRole('textbox',{name:'Sua mensagem',exact:true});

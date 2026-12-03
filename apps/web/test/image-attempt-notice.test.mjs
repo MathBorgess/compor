@@ -4,6 +4,7 @@ import { readFile } from 'node:fs/promises';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import ImageAttemptNotice, { closeThenReserve, imageAttemptCopy, runImageAttemptPrimary } from '../studio/image-attempt-notice.tsx';
+import { readStudioImageHold } from '../lib/studio-image-hold.ts';
 
 const banned = /custo|cobran|unknown|HTTP|provedor/i;
 const visible = html => html.replace(/<[^>]+>/g, ' ');
@@ -54,6 +55,38 @@ test('outro projeto mostra onde a imagem está e não usa o botão amarelo', () 
   assert.match(html, />Abrir</);
   assert.equal((html.match(/image-attempt-primary/g) ?? []).length, 0);
   assert.doesNotMatch(visible(html), banned);
+});
+
+test('a origem confirmada leva ao post exato e permite respostas de banco anterior', async () => {
+  const projectId = '00000000-0000-4000-8000-000000000002';
+  const currentProject = '00000000-0000-4000-8000-000000000003';
+  const pieceId = '00000000-0000-4000-8000-000000000012';
+  const legacy = { screen: 'result_unknown', sameProject: false, projectId, projectTitle: 'Oficina Norte' };
+  const source = { ...legacy, kind: 'post', pieceId, postTitle: 'Convite da oficina', startedAt: '2026-12-02T16:00:00.000Z' };
+  async function load(payload) {
+    return readStudioImageHold(currentProject, async (url, options) => {
+      assert.equal(url, '/api/agent/image/hold');
+      assert.deepEqual(JSON.parse(options.body), { projectId: currentProject });
+      return Response.json(payload);
+    });
+  }
+  assert.deepEqual(await load(legacy), legacy);
+  assert.deepEqual(await load(source), source);
+  assert.equal(await load({ ...legacy, sameProject: true }), null);
+  assert.deepEqual(await load({ ...legacy, pieceId: 'invalid', startedAt: '01', postTitle: 'Título sem origem', requestId: pieceId }), legacy);
+  const origin = { projectId, pieceId };
+  const openHref = '/projetos/' + projectId + '/posts/' + pieceId;
+  const html = render({ reason: source.screen, ...source, origin, openHref });
+  assert.match(html, new RegExp('href="' + openHref + '"'));
+  assert.match(html, /Convite da oficina/);
+  assert.match(html, /Abrir tentativa de origem/);
+  assert.match(html, /dateTime="2026-12-02T16:00:00.000Z"/);
+  assert.doesNotMatch(html, /arte está pronta/);
+  const fallbackHref = '/projetos/' + projectId;
+  const fallback = render({ reason: legacy.screen, ...legacy, origin: { projectId, pieceId: null }, openHref: fallbackHref });
+  assert.match(fallback, new RegExp('href="' + fallbackHref + '"'));
+  assert.match(fallback, /Abrir projeto da tentativa/);
+  assert.doesNotMatch(fallback, /Encerrar e tentar de novo/);
 });
 
 test('encerrar e tentar de novo fecha antes da reserva nova e não reutiliza o pedido', async () => {

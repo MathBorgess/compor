@@ -9,6 +9,10 @@ const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const invalid=()=>Error('Não foi possível preparar as imagens selecionadas.');
 const hash=async(blob:Blob)=>sha256Hex(await blob.arrayBuffer());
 
+export function hasExternalReferences(references:readonly StudioReference[]):boolean {
+  return references.some(({source})=>source!==undefined&&'originUrl' in source);
+}
+
 /** Selection is supplied by the current conversation, not reconstructed from the library. */
 export function selectedLocalUploads(references:readonly StudioReference[]):StudioReference[]{
   if(!Array.isArray(references)||references.length>20)throw invalid();

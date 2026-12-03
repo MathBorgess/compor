@@ -1,0 +1,15 @@
+# ADR 0089 — Compositor padrão e retomada no post de origem
+
+Estado: aprovada por Matheus em 02/12/2026 após validação do protótipo. Implementação local.
+
+O compositor reúne nome sugerido, formato, pedido, referências e geração. Ao criar um projeto, escolher **Criar novo post** ou pedir um novo post na conversa, o estúdio cria primeiro um rascunho neste navegador. Abrir a busca ou editar o formulário usa esse mesmo ID e dispensa a criação no catálogo. Anexar uma referência, pedir propostas ou pedir a arte confirma o rascunho no catálogo autenticado. As preparações salvas e a passagem explícita de uma proposta legada para v0 mantêm o caminho histórico. Esta decisão substitui a confirmação imediata e o formulário obrigatório de novos posts do [ADR 0087](0087-compositor-do-primeiro-post.md).
+
+**+ Referências** mantém a pessoa no post. Em espaço amplo, abre um painel lateral. Em espaço estreito, abre uma bandeja modal e devolve o foco ao botão de origem. Upload, Pinterest e propostas compartilham o painel. O Pinterest mostra até três resultados inicialmente. Abrir, buscar ou fechar o painel não gera imagens. As referências entram no pedido após seleção e confirmação do vínculo.
+
+O rascunho guarda a referência separadamente enquanto a criação no catálogo está incerta. **Verificar salvamento** lê o catálogo com o mesmo ID. Se a leitura confirmar o post, o seletor conclui o vínculo pelos contratos existentes. Uma leitura sem esse ID permite uma confirmação explícita com o mesmo nome e ID. O carregamento da página não repete a criação. Esta separação mantém as referências pendentes fora do manifesto de geração e da seleção efetiva.
+
+O agente acompanha pedidos explícitos em segundo plano. A conversa fica recolhida. Um conflito material pode ser resolvido junto ao pedido com uma pergunta e respostas curtas. A revisão mostra arte e legenda antes de salvar ajustes como uma nova versão. Permanecem as regras de vínculo entre a imagem e a versão reservada pelo servidor.
+
+A consulta da tentativa de origem é somente de acompanhamento. O aviso usa o projeto e o post retornados pela leitura autenticada `/api/agent/image/hold`. A migration `20261202000054_image_hold_origin.sql` estende o retorno da RPC com os identificadores da origem disponível, preservando as reservas, a autorização e o dono. Um recibo sem post comprovado leva à lista do projeto de origem. O estúdio preserva o rascunho atual antes de navegar. **Consultar tentativa** consulta o mesmo pedido e lê seu desfecho sem executar outras ações propostas pelo agente ou disparar geração. Quando a arte e a legenda já estão disponíveis, o post pode abrir a revisão. **Voltar ao rascunho** retorna ao ID anterior.
+
+Os testes do Chromium usam serviços simulados em 1040 e 390 px. Eles exercitam a geração sem referências, a seleção do Pinterest com resposta de salvamento perdida e a navegação entre projetos com consulta no pedido original. O cenário de conflito verifica que a solicitação espera a escolha. Os testes de banco verificam a origem da tentativa com contas isoladas e a compatibilidade de recibos legados.

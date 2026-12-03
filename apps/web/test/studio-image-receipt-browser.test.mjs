@@ -61,7 +61,7 @@ test('receipt confirma aplicação aguardada sem alterar o agente; escopo e falh
    if(next==='unknown')return route.fulfill({status:502,json:{error:'result_unknown',retryAutomatically:false}});
    return route.fulfill(next?{status:200,json:{status:next}}:{status:202,json:{status:'accepted',assetId}});
   }
-  if(url.pathname==='/api/agent/image/hold')return route.fulfill({json:{screen:'result_unknown',sameProject:true,projectId,projectTitle:'Oficina sintética'}});
+  if(url.pathname==='/api/agent/image/hold')return route.fulfill({json:{screen:'result_unknown',sameProject:true,projectId,pieceId,projectTitle:'Oficina sintética'}});
   if(url.pathname==='/api/agent/image/close')return route.fulfill({json:{status:'closed'}});
   if(url.pathname==='/api/agent/image/reconcile-closed')return route.fulfill({json:closureConfirmed?{status:'confirmed',outcome:'failed_image_attempt'}:{status:'unverified'}});
   if(url.pathname==='/api/agent/image/status'){
@@ -207,7 +207,7 @@ const chatEndpoint='/api/studio/chat';
 const initialBinding='synthetic-binding';
 const refreshedBinding='synthetic-binding-renewed';
 
-async function deniedImageFixture(t, origin, fixturePath, browser, reason) {
+async function deniedImageFixture(t, origin, fixturePath, browser, reason, holdPieceId=pieceId) {
  const page=await browser.newPage();
  t.after(()=>page.close());
  page.setDefaultTimeout(5000);
@@ -254,7 +254,7 @@ async function deniedImageFixture(t, origin, fixturePath, browser, reason) {
    return route.fulfill({json:control.closedConfirmed?{status:'confirmed',outcome:'failed_image_attempt'}:{status:'unverified'}});
   }
   if(path===imageEndpoint+'/hold'){
-   return route.fulfill({json:{screen:control.holdScreen,sameProject:true,projectId,projectTitle:'Oficina sintética'}});
+   return route.fulfill({json:{screen:control.holdScreen,sameProject:true,projectId,projectTitle:'Oficina sintética',kind:'references',...(holdPieceId?{pieceId:holdPieceId}:{})}});
   }
   if(path===closeEndpoint)return route.fulfill({json:{status:'closed'}});
   if(path===statusEndpoint)return route.fulfill({json:{status:body.actionBinding===control.actionBinding?control.readiness:'unverified'}});
@@ -273,6 +273,17 @@ test('recuperação dirigida de imagem libera descrição e retoma a reserva ori
  const {origin,fixturePath}=await serveReceiptFixture(t);
  const browser=await chromium.launch({executablePath:browserPath,headless:true});
  t.after(()=>browser.close());
+
+ await t.test('exploração sem post exato leva ao projeto sem encerrar ou gerar novamente',async t=>{
+  const {page,calls,external}=await deniedImageFixture(t,origin,fixturePath,browser,'blocked',null);
+  const originLink=page.getByRole('link',{name:'Abrir projeto da tentativa',exact:true});
+  await originLink.waitFor();
+  assert.equal(await originLink.getAttribute('href'),`/projetos/${projectId}`);
+  assert.equal(await page.getByRole('button',{name:/^Encerrar/}).count(),0);
+  assert.equal(calls.filter(call=>call.path===closeEndpoint).length,0);
+  assert.equal(calls.filter(call=>call.path===imageEndpoint).length,1);
+  assert.deepEqual(external,[]);
+ });
 
  await t.test('400: ajustar exige confirmar a falha e só envia a descrição manual',async t=>{
   const {page,calls,control,external}=await deniedImageFixture(t,origin,fixturePath,browser,'provider_rejected_400');

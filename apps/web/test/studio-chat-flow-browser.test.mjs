@@ -49,6 +49,7 @@ async function app(t,{defaultAvailable=false}={}){
   const request=route.request(),url=new URL(request.url());if(url.origin!==origin){external.push(url.origin);return route.abort();}
   if(url.pathname==='/auth/session')return route.fulfill({json:{state:'connected',userId}});
   if(url.pathname==='/api/ai/credential-status')return route.fulfill({json:{defaultAvailable}});
+  if(url.pathname==='/api/agent/image/hold')return route.fulfill({json:{screen:'none'}});
   if (url.pathname === '/api/studio/explorations/signals') return route.fulfill({json:{signals:[]}});
   if (url.pathname === '/api/studio/explorations/status') return route.fulfill({json:{status:'active'}});
   if (url.pathname === '/api/studio/references/signals') {
@@ -121,12 +122,15 @@ test('chat cria e salva versões com confirmação; imagem usa snapshot novo aut
   }
  };
  await openOriginal(page,origin);await page.locator('.guided-conversation:not([hidden])').getByRole('textbox',{name:'Sua mensagem',exact:true}).fill('Crie outro post, refine e salve antes de propor a imagem.');await page.getByRole('button',{name:'Enviar →',exact:true}).click();
- await page.getByRole('textbox',{name:'Nome do post',exact:true}).waitFor();
+ const composer=page.locator('[data-first-post-composer]');
+ await composer.getByRole('textbox',{name:'Nome do post',exact:true}).waitFor();
  await eventually(()=>stored(page),state=>state?.adjustments[0]?.status==='completed');
  assert.equal(calls.filter(call=>call.path==='/api/pieces').length,0,'a preparação do novo post não salva nem gera arte');
- await page.getByRole('textbox',{name:'Nome do post',exact:true}).fill('Post integrado');
- await page.getByRole('button',{name:'Continuar para criação',exact:true}).click();
- await page.getByRole('textbox',{name:'Nome do post',exact:true}).waitFor({state:'hidden'});
+ await composer.getByRole('textbox',{name:'Nome do post',exact:true}).fill('Post integrado');
+ const prepared=await eventually(()=>stored(page),state=>state?.selection?.pieceId===newPiece&&state.posts[newPiece]?.name==='Post integrado');
+ assert.equal(prepared.posts[newPiece].prepared,false,'o nome personalizado permanece local até um gesto que exige catálogo');
+ await composer.getByRole('button',{name:'Abrir no editor',exact:true}).click();
+ await composer.waitFor({state:'hidden'});
  await openEditor(page);await openConversation(page);
  await page.locator('.guided-conversation:not([hidden])').getByRole('textbox',{name:'Sua mensagem',exact:true}).fill('Refine e salve este post antes de propor a imagem.');await page.getByRole('button',{name:'Enviar →',exact:true}).click();
  try{await page.getByRole('dialog',{name:'Confirmar alteração no projeto?'}).waitFor();}catch(error){throw Error(`${error.message}\nUI: ${await page.locator('body').innerText()}\nAções: ${JSON.stringify(calls.map(call=>({path:call.path,binding:call.body?.actionBinding,result:call.body?.result})))}`,{cause:error});}assert.equal(calls.filter(call=>call.path==='/api/pieces').length,0,'primeiro salvamento espera confirmação explícita');

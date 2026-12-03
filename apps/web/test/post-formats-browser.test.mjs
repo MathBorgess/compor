@@ -8,7 +8,7 @@ import { chromium } from 'playwright-core';
 import { waitForApp, stopApp } from './wait-for-app.mjs';
 import {mockPostCatalog} from './mock-post-catalog.mjs';
 import { sessionCookie } from './session-cookie.mjs';
-import { openConversation, closeSettings } from './guided-navigation.mjs';
+import { closeSettings } from './guided-navigation.mjs';
 
 const id = n => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 const alice = id(1), project = id(3);
@@ -154,11 +154,9 @@ test('formatos, Voz da marca e download completo do carrossel funcionam sem gera
     await button('Posts do projeto').click();
     await button('Criar novo post').click();
     await page.getByLabel('Nome do post', { exact: true }).fill('Carrossel de luz natural');
-    await page.locator('.studio-format-option[data-format="carousel"]').click();
+    await page.getByRole('combobox', {name:'Formato', exact:true}).selectOption('carousel');
     await page.getByLabel('Quantas lâminas no carrossel?', { exact: true }).fill('4');
-    await button('Continuar para criação').click();
-    await openConversation(page);
-    await button('Começar sem IA, no editor').click();
+    await button('Abrir no editor').click();
 
     await page.locator('.studio-badge-format', { hasText: 'Carrossel · 4:5' }).waitFor();
     assert.equal(await page.locator('.studio-frame-chip').count(), 4);
@@ -288,10 +286,8 @@ test('formatos, Voz da marca e download completo do carrossel funcionam sem gera
     await button('Posts do projeto').click();
     await button('Criar novo post').click();
     await page.getByLabel('Nome do post', { exact: true }).fill('Story bastidor');
-    await page.locator('.studio-format-option[data-format="story"]').click();
-    await button('Continuar para criação').click();
-    await openConversation(page);
-    await button('Começar sem IA, no editor').click();
+    await page.getByRole('combobox', {name:'Formato', exact:true}).selectOption('story');
+    await button('Abrir no editor').click();
 
     await page.locator('.studio-badge-format', { hasText: 'Story · 9:16' }).waitFor();
     assert.equal(await page.locator('.studio-post-frame').getAttribute('data-format'), 'story');

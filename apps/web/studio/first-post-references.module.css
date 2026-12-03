@@ -6,11 +6,14 @@
 
 .embedded [hidden] { display: none !important; }
 .embedded :global(.reference-workbench-actions) { display: flex; align-items: stretch; flex-wrap: wrap; gap: 6px; }
-.embedded :global(.reference-workbench-actions) > button { flex: 1; min-width: 94px; }
+.embedded :global(.reference-workbench-actions) > button { flex: 1; min-width: 88px; padding-inline: 8px; line-height: 1.2; }
 .embedded :global(.reference-workbench-actions) > button[aria-pressed='true'] { background: var(--studio-blue-tint); }
 .embedded :is(button, select, summary) { min-height: 44px; }
 
 .embedded :global(.reference-exploration) { padding: 0; border: 0; }
+.embedded :global(.reference-exploration) form { grid-template-columns: minmax(0, 1fr) auto; align-items: end; }
+.embedded :global(.reference-exploration) form label { min-width: 0; }
+.embedded :global(.reference-exploration) form > button { white-space: nowrap; }
 .embedded :global(.reference-exploration) :is(input:not([type='checkbox']), select) { min-height: 44px; border: 1px solid var(--studio-line); border-radius: 8px; }
 .embedded :global(.reference-workbench-source) { padding: 0; border: 0; }
 .embedded :global(.reference-workbench-source) > div { display: grid; min-width: 0; gap: 10px; }
@@ -35,6 +38,7 @@
   padding: 0;
   margin: 0;
 }
+.embedded :global(.reference-results) { grid-template-columns: minmax(0, 1fr); }
 
 .embedded :global(.reference-results) > article, .embedded :global(.studio-exploration-grid) > figure {
   min-width: 0;
@@ -42,6 +46,32 @@
   margin: 0;
   padding: 6px;
 }
+.embedded :global(.reference-results) > article {
+  grid-template-columns: 54px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  padding: 7px;
+}
+.embedded :global(.reference-results) > article > :global(.reference-image-preview) {
+  min-height: 44px;
+  margin: 0;
+  padding: 0;
+  height: 54px;
+  border: 0;
+  border-radius: 7px;
+}
+.embedded :global(.reference-results) > article > :global(.reference-image-preview) img { object-fit: cover; }
+.embedded :global(.reference-card-copy) { display: grid; min-width: 0; gap: 2px; overflow-wrap: anywhere; }
+.embedded :global(.reference-card-copy) h3 { font-size: 14px; line-height: 1.3; }
+.embedded :global(.reference-card-copy) :is(a, small) { font-size: 12px; }
+.embedded :global(.reference-card-copy) small { color: var(--studio-muted); }
+.embedded :global(.reference-results) > article :global(.reference-choice) {
+  border: 1px solid var(--studio-line);
+  border-radius: 8px;
+  padding: 4px 6px;
+  font-size: 12px;
+}
+.embedded :global(.reference-results) > article[data-selected] :global(.reference-choice) { background: var(--studio-blue-tint); }
 
 .embedded :global(.reference-image-preview) { width: 100%; min-height: 0; height: 96px; overflow: hidden; }
 .embedded :global(.reference-image-preview) img { width: 100%; height: 100%; object-fit: contain; }

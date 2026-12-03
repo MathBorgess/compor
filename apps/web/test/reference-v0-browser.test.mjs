@@ -39,6 +39,7 @@ for(const entry of ['button','chat','ready-chat','project-exit-x','project-exit-
   if(url.origin!==origin)return route.abort();
   if(url.pathname==='/auth/session')return route.fulfill({json:{state:'connected',userId}});
   if(url.pathname==='/api/ai/credential-status')return route.fulfill({json:{defaultAvailable:true}});
+  if(url.pathname==='/api/agent/image/hold')return route.fulfill({json:{screen:'none'}});
   if(url.pathname==='/api/projects')return route.fulfill({json:{projects:[{id:projectId,title:'Projeto v0'}]}});
   if(url.pathname==='/api/pieces')return route.fulfill({json:{versions:[],posts}});
   if(url.pathname==='/api/posts'){const body=request.postDataJSON();if(body.name==='Post A'){heldCreation=body;await new Promise(resolve=>{releaseCreation=resolve;});}const existing=posts.find(post=>post.pieceId===body.pieceId);const post=existing??{...body,deleted:false};if(!existing)posts.push(post);return route.fulfill({json:{status:'created',post}});}
@@ -117,8 +118,9 @@ for(const entry of ['button','chat','ready-chat','project-exit-x','project-exit-
  await page.reload();await page.getByAltText('Arte integral da versão selecionada',{exact:true}).waitFor();assert.deepEqual((await stored(page)).bytes,Array.from(generatedPixels));assert.equal(generation.length,3,'transition and reload never call image generation');
  if(entry==='post-exit-x'){
   await page.getByRole('button',{name:'Posts do projeto',exact:true}).click();await page.getByRole('button',{name:'Criar novo post',exact:true}).click();
-  await page.getByRole('textbox',{name:'Nome do post',exact:true}).fill('Post sem imagem');await page.getByRole('button',{name:'Continuar para criação',exact:true}).click();
-  await page.getByRole('button',{name:'Começar sem IA, no editor',exact:true}).click();await page.getByRole('button',{name:'Escolher mais referências',exact:true}).click();
+  const composer=page.locator('[data-first-post-composer]');
+  await composer.getByRole('textbox',{name:'Nome do post',exact:true}).fill('Post sem imagem');
+  await composer.getByRole('button',{name:'Abrir no editor',exact:true}).click();await page.getByRole('button',{name:'Escolher mais referências',exact:true}).click();
   const postModal=page.getByRole('dialog',{name:'Referências deste post',exact:true});
   await postModal.getByRole('combobox',{name:'Fonte',exact:true}).selectOption('compor');await postModal.getByRole('button',{name:'Pedir 3 propostas',exact:true}).click();
   await postModal.getByRole('button',{name:'Responder',exact:true}).click();
@@ -141,13 +143,21 @@ for(const entry of ['button','chat','ready-chat','project-exit-x','project-exit-
  // An agent request prepares a post without registering or inventing its identity.
  const actionsBefore=actionResults.length,agentPieceId=id(nextAgent);
  await message.fill('Crie outro post');await page.locator('.guided-conversation:not([hidden])').getByRole('button',{name:'Enviar →',exact:true}).click();
- await page.getByRole('textbox',{name:'Nome do post',exact:true}).waitFor();
+ const composer=page.locator('[data-first-post-composer]');
+ await composer.getByRole('textbox',{name:'Nome do post',exact:true}).waitFor();
  for(let i=0;i<100&&actionResults.length===actionsBefore;i++)await page.waitForTimeout(40);
  assert.equal(actionResults.length,actionsBefore+1,'the existing turn controller delivers the declined result before disappearing');assert.equal(actionResults.at(-1).status,'declined');assert.equal(actionResults.at(-1).pieceId,undefined);
- const pendingAgent=await waitStored(page,value=>value.state?.workflow.pendingPost?.pieceId===agentPieceId&&value.state.adjustments.every(turn=>['completed','failed'].includes(turn.status)));
- assert.equal(posts.length,1);assert.equal(pendingAgent.state.selection,null);assert.equal(pendingAgent.state.drafts.some(item=>item.pieceId===agentPieceId),false);assert.ok(pendingAgent.state.drafts.some(item=>item.pieceId===draft.pieceId));
- await page.getByRole('textbox',{name:'Nome do post',exact:true}).fill('Post solicitado na conversa');await page.getByRole('button',{name:'Continuar para criação',exact:true}).click();
- await waitStored(page,value=>value.state?.selection?.pieceId===agentPieceId&&value.state.workflow.pendingPost===null);assert.equal(posts.length,2);assert.equal(generation.length,3);
+ const pendingAgent=await waitStored(page,value=>value.state?.selection?.pieceId===agentPieceId&&value.state.adjustments.every(turn=>['completed','failed'].includes(turn.status)));
+ assert.equal(posts.length,1);assert.equal(pendingAgent.state.posts[agentPieceId].prepared,false);assert.equal(pendingAgent.bytes,null);
+ assert.ok(pendingAgent.state.drafts.some(item=>item.pieceId===draft.pieceId));
+ await composer.getByRole('textbox',{name:'Nome do post',exact:true}).fill('Post solicitado na conversa');
+ await composer.getByRole('button',{name:'Adicionar referências ao post',exact:true}).click();
+ const agentReferences=composer.getByRole('dialog',{name:'Referências deste post',exact:true});
+ const [picker]=await Promise.all([page.waitForEvent('filechooser'),agentReferences.getByRole('button',{name:'Enviar imagem',exact:true}).click()]);
+ await picker.setFiles({name:'referencia-do-post-solicitado.png',mimeType:'image/png',buffer:referencePixels});
+ await waitStored(page,value=>value.state?.posts[agentPieceId]?.prepared===true);
+ await agentReferences.getByRole('button',{name:'Voltar ao post',exact:true}).click();
+ assert.equal(posts.length,2);assert.equal(posts.find(post=>post.pieceId===agentPieceId).name,'Post solicitado na conversa');assert.equal(generation.length,3);
  // An in-flight confirmation locks conflicting navigation; B later starts independently.
  await page.getByRole('button',{name:'Posts do projeto',exact:true}).click();await page.getByRole('button',{name:'Configurações do projeto',exact:true}).click();
  const settings=page.getByRole('dialog',{name:'Configurações do projeto',exact:true});await settings.getByRole('navigation',{name:'Configurações',exact:true}).getByRole('button',{name:'Referências',exact:true}).click();await page.getByRole('button',{name:'Voltar aos posts',exact:true}).click();await settings.waitFor({state:'hidden'});
@@ -159,7 +169,10 @@ for(const entry of ['button','chat','ready-chat','project-exit-x','project-exit-
  const afterA=await waitStored(page,value=>value.state?.selection?.pieceId===heldCreation.pieceId&&value.state.workflow.pendingPost===null&&value.state.workflow.referenceHandoff===null);
  assert.equal(afterA.state.drafts.find(item=>item.pieceId===heldCreation.pieceId).creationContext.explorationSource.ordinal,103);
  await page.getByRole('button',{name:'Posts do projeto',exact:true}).click();await page.getByRole('button',{name:'Criar novo post',exact:true}).click();
- const beforeB=await stored(page),pieceB=beforeB.state.workflow.pendingPost.pieceId;assert.notEqual(pieceB,heldCreation.pieceId);
- assert.equal(beforeB.state.drafts.some(item=>item.pieceId===pieceB),false);assert.equal(beforeB.state.workflow.referenceHandoff,null);assert.equal(posts.some(post=>post.pieceId===pieceB),false);
- await page.getByRole('textbox',{name:'Nome do post',exact:true}).fill('Post B');assert.equal((await stored(page)).state.workflow.pendingPost.pieceId,pieceB);assert.deepEqual(errors,[]);
+ const beforeB=await waitStored(page,value=>value.state?.workflow.view==='compose'&&value.state.selection?.pieceId!==heldCreation.pieceId);
+ const pieceB=beforeB.state.selection.pieceId;assert.notEqual(pieceB,heldCreation.pieceId);
+ assert.equal(beforeB.state.posts[pieceB].prepared,false);assert.equal(beforeB.state.workflow.referenceHandoff,null);assert.equal(posts.some(post=>post.pieceId===pieceB),false);
+ assert.equal(beforeB.state.drafts.find(item=>item.pieceId===pieceB).creationContext?.explorationSource,undefined);
+ await composer.getByRole('textbox',{name:'Nome do post',exact:true}).fill('Post B');
+ await waitStored(page,value=>value.state?.selection?.pieceId===pieceB&&value.state.posts[pieceB].name==='Post B');assert.deepEqual(errors,[]);
 });

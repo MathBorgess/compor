@@ -3,8 +3,6 @@
 import { useEffect,useId,useRef,useState,type FormEvent,type ReactNode } from 'react';
 import type { ExploredReference, ReferenceHistoryEntry } from '../lib/reference-exploration-contract.ts';
 import { fetchReferencePreviewFile, listReferenceHistory, searchReferenceSuggestions } from '../lib/studio-reference-client.ts';
-import { grantReferenceAuthorityConsent,readReferenceAuthorityConsent,readReferenceAuthorityWithdrawal,withdrawReferenceAuthorityConsent,inspectReferenceAuthorityWithdrawal,subscribeReferenceAuthorityConsent } from '../lib/reference-authority-consent.ts';
-import { grantReferenceConsent,syncReferenceConsentAccount } from '../lib/reference-session-consent.ts';
 import type { PostFormat } from '../lib/studio-domain.ts';
 import ReferencePreview from './reference-preview';
 
@@ -16,35 +14,24 @@ const DISCOVERY_PRESETS:[string,string][]=[
   ['Anúncio de oferta','anuncio promocao oferta vendas conversao'],
 ];
 
-type Props={userId:string;projectId:string;idea:string;postFormat?:PostFormat;selectedOrigins:string[];onUseReference:(reference:ExploredReference,file:File)=>Promise<void>;onContinue?:()=>void;onRemoveReference?:(originUrl:string)=>Promise<void>;sourceControl?:ReactNode;authorityConsentRequired?:boolean;initialLimit?:number;active?:boolean};
+type Props={userId:string;projectId:string;idea:string;postFormat?:PostFormat;selectedOrigins:string[];onUseReference:(reference:ExploredReference,file:File)=>Promise<void>;onContinue?:()=>void;onRemoveReference?:(originUrl:string)=>Promise<void>;sourceControl?:ReactNode;initialLimit?:number;active?:boolean};
 type SearchState={status:'idle'|'loading'|'empty'|'unavailable'|'ok';references:ExploredReference[]};
-export default function ReferenceExploration({userId,projectId,idea,postFormat,selectedOrigins,onUseReference,onRemoveReference,sourceControl,authorityConsentRequired=false,initialLimit,active=true}:Props) {
-  const [query,setQuery]=useState(''),[consentOwner,setConsentOwner]=useState<string|null>(null);
+export default function ReferenceExploration({userId,projectId,idea,postFormat,selectedOrigins,onUseReference,onRemoveReference,sourceControl,initialLimit,active=true}:Props) {
+  const [query,setQuery]=useState('');
   const [search,setSearch]=useState<SearchState>({status:'idle',references:[]});
   const [showAllResults,setShowAllResults]=useState(false);
   const resultsId=useId();
   const limit=initialLimit!==undefined&&Number.isSafeInteger(initialLimit)&&initialLimit>0?initialLimit:undefined;
   const [history,setHistory]=useState<{scope:string;references:ReferenceHistoryEntry[]}|null>(null),[historyUnavailable,setHistoryUnavailable]=useState(false);
-  const [notice,setNotice]=useState(''),[busy,setBusy]=useState(false),[authorityOwner,setAuthorityOwner]=useState<string|null>(null),[authorityBusyStamp,setAuthorityBusyStamp]=useState<number|null>(null);
-  const [authorityWithdrawal,setAuthorityWithdrawal]=useState<ReturnType<typeof readReferenceAuthorityWithdrawal>>(null);
+  const [notice,setNotice]=useState(''),[busy,setBusy]=useState(false);
   const currentScope=`${userId}:${projectId}`,scope=useRef(currentScope),selectionLock=useRef(false),searchRequest=useRef<AbortController|null>(null);
-  const authorityScope=`${currentScope}:${authorityConsentRequired?'required':'off'}`;
-  const authorityAttempt=useRef({scope:authorityScope,version:0,pending:false});
-  if(authorityAttempt.current.scope!==authorityScope)authorityAttempt.current={scope:authorityScope,version:authorityAttempt.current.version+1,pending:false};
   scope.current=currentScope;
-  const authorityBusy=authorityBusyStamp===authorityAttempt.current.version;
-  const consent=consentOwner===userId;
-  function refreshAuthority(){setAuthorityOwner(readReferenceAuthorityConsent(userId)?userId:null);setAuthorityWithdrawal(readReferenceAuthorityWithdrawal(userId));}
-  useEffect(()=>{refreshAuthority();return subscribeReferenceAuthorityConsent(refreshAuthority);},[userId,authorityConsentRequired]);
   const suggestedQuery=idea.trim().slice(0,1000);
-  useEffect(()=>()=>{scope.current='';searchRequest.current?.abort();},[]);
   useEffect(()=>{
-    try {syncReferenceConsentAccount(sessionStorage,userId);grantReferenceConsent(sessionStorage,userId);}
-    catch { /* A busca continua disponível nesta tela mesmo sem sessionStorage. */ }
-    setConsentOwner(userId);
-  },[userId]);
+    scope.current=currentScope;
+    return()=>{scope.current='';searchRequest.current?.abort();};
+  },[currentScope]);
   useEffect(()=>{
-    if(!consent){setHistory(null);return;}
     const cancel=new AbortController();setHistory(null);setHistoryUnavailable(false);
     void (async()=>{
       try {
@@ -53,9 +40,9 @@ export default function ReferenceExploration({userId,projectId,idea,postFormat,s
       } catch {if(!cancel.signal.aborted)setHistoryUnavailable(true);}
     })();
     return()=>cancel.abort();
-  },[consent,userId,projectId]);
+  },[userId,projectId]);
   async function searchFor(value:string) {
-    if(!consent||!value.trim())return;
+    if(!value.trim())return;
     searchRequest.current?.abort();
     const cancel=new AbortController();searchRequest.current=cancel;
     const requestedScope=currentScope;
@@ -67,36 +54,15 @@ export default function ReferenceExploration({userId,projectId,idea,postFormat,s
     finally {if(searchRequest.current===cancel)searchRequest.current=null;}
   }
   useEffect(()=>{
-    if(active&&consent&&!query.trim()&&suggestedQuery)void searchFor(suggestedQuery);
+    if(active&&!query.trim()&&suggestedQuery)void searchFor(suggestedQuery);
     return()=>{searchRequest.current?.abort();};
-  },[active,consent,userId,projectId,suggestedQuery,postFormat,query]);
-  async function allowExternalForGeneration(){
-    if(authorityAttempt.current.pending)return;
-    const requestedScope=currentScope,version=authorityAttempt.current.version;
-    const isCurrent=()=>scope.current===requestedScope&&authorityAttempt.current.version===version;
-    authorityAttempt.current.pending=true;setAuthorityBusyStamp(version);setNotice('');
-    try{await grantReferenceAuthorityConsent(userId,undefined,isCurrent);if(isCurrent())refreshAuthority();}
-    catch{if(isCurrent())setNotice('Não foi possível confirmar a permissão para usar referências externas na geração.');}
-    finally{if(isCurrent()){authorityAttempt.current.pending=false;setAuthorityBusyStamp(null);}}
-  }
-  async function withdrawExternalGeneration(inspect=false){
-    if(authorityAttempt.current.pending)return;
-    const requestedScope=currentScope,version=authorityAttempt.current.version;
-    const isCurrent=()=>scope.current===requestedScope&&authorityAttempt.current.version===version;
-    authorityAttempt.current.pending=true;setAuthorityBusyStamp(version);setNotice('');
-    try{
-      const result=inspect?inspectReferenceAuthorityWithdrawal(userId):withdrawReferenceAuthorityConsent(userId);
-      refreshAuthority();
-      await result;
-    }catch{if(isCurrent())setNotice('Não foi possível confirmar a retirada no servidor. O uso permanece bloqueado nesta página.');}
-    finally{if(isCurrent()){refreshAuthority();authorityAttempt.current.pending=false;setAuthorityBusyStamp(null);}}
-  }
+  },[active,userId,projectId,suggestedQuery,postFormat,query]);
   function searchNow(event:FormEvent<HTMLFormElement>) {
-    event.preventDefault();if(!query.trim()||!consent||busy)return;
+    event.preventDefault();if(!query.trim()||busy)return;
     void searchFor(query);
   }
   async function useReference(reference:ExploredReference) {
-    if(!consent||selectionLock.current||selectedOrigins.includes(reference.originUrl))return;
+    if(selectionLock.current||selectedOrigins.includes(reference.originUrl))return;
     const {id,title,board,originUrl,previewUrl}=reference;
     reference={id,title,board,originUrl,previewUrl};
     selectionLock.current=true;setBusy(true);setNotice('');
@@ -123,17 +89,28 @@ export default function ReferenceExploration({userId,projectId,idea,postFormat,s
     return <div className="reference-results">{references.map(item=>{
       const selected=selectedOrigins.includes(item.originUrl);
       const approvedVersions=historyByOrigin.get(item.originUrl)?.approvedVersions??0;
+      const choice=<label className="reference-choice"><input type="checkbox" aria-label={`Escolher referência: ${item.title}`} checked={selected} disabled={selected&&!onRemoveReference} aria-disabled={busy||undefined} onChange={()=>{if(selected)void removeReference(item.originUrl);else void useReference(item);}}/>{selected?'Escolhida':'Escolher'}</label>;
+      const origin=<a href={item.originUrl} target="_blank" rel="noopener noreferrer">Ver origem</a>;
       return <article key={item.originUrl} data-reference-origin={item.originUrl} data-selected={selected?'true':undefined}>
-        {consent?<ReferencePreview src={item.previewUrl} title={item.title} external/>:<span className="reference-preview-placeholder">Prévia disponível após sua permissão</span>}
-        <h3>{item.title}</h3>
-        <div className="reference-card-actions"><label className="reference-choice"><input type="checkbox" aria-label={`Escolher referência: ${item.title}`} checked={selected} disabled={!consent||(selected&&!onRemoveReference)} aria-disabled={busy||undefined} onChange={()=>{if(selected)void removeReference(item.originUrl);else void useReference(item);}}/>{selected?'Escolhida':'Escolher'}</label><a href={item.originUrl} target="_blank" rel="noopener noreferrer">Ver origem</a></div>
-        <span className="reference-source" data-origin="pinterest">Pinterest · externa</span>
-        {limit!==undefined&&approvedVersions>0&&<small>Presente em {approvedVersions} {approvedVersions===1?'versão aprovada':'versões aprovadas'}</small>}
-        <small>A imagem só vai ao modelo depois da sua escolha.</small>
+        <ReferencePreview src={item.previewUrl} title={item.title} external/>
+        {limit===undefined?<>
+          <h3>{item.title}</h3>
+          <div className="reference-card-actions">{choice}{origin}</div>
+          <span className="reference-source" data-origin="pinterest">Pinterest · externa</span>
+          <small>A imagem só vai ao modelo depois da sua escolha.</small>
+        </>:<>
+          <div className="reference-card-copy">
+            <h3>{item.title}</h3>
+            <small>{item.board.replaceAll('-', ' ')}</small>
+            {approvedVersions>0&&<small>Presente em {approvedVersions} {approvedVersions===1?'versão aprovada':'versões aprovadas'}</small>}
+            {origin}
+          </div>
+          {choice}
+        </>}
       </article>;
     })}</div>;
   }
-  const hasDiscovery=consent&&search.status==='ok';
+  const hasDiscovery=search.status==='ok';
   const groups=[
     {title:'Usadas em posts que você aprovou',references:ordered.filter(item=>item.approvedVersions>0),showWhenEmpty:false},
     {title:'Suas referências',references:ordered.filter(item=>item.approvedVersions===0),showWhenEmpty:false},
@@ -148,23 +125,15 @@ export default function ReferenceExploration({userId,projectId,idea,postFormat,s
     remaining-=references.length;
     return {...group,references};
   });
-  return <section className="reference-exploration" aria-label="Buscar referências visuais">
-    <div className="reference-search-heading"><h2>Sugestões do Pinterest</h2>
-      <p className="reference-consent-status">A busca no Pinterest e o carregamento de prévias são permitidos automaticamente nesta sessão. Só as imagens que você escolher podem orientar o post.</p>
-      {authorityOwner===userId&&<div className="reference-session-consent"><p className="reference-consent-status">Referências externas escolhidas podem orientar a geração nesta página.</p><button type="button" className="studio-button-secondary" disabled={authorityBusy} onClick={()=>void withdrawExternalGeneration()}>Retirar permissão de geração</button></div>}
-      {authorityWithdrawal?.userId===userId&&<div className="reference-session-consent">
-        <p role="status">{authorityWithdrawal.status==='withdrawing'?'Retirando permissão de uso na geração…':authorityWithdrawal.status==='revoked'?'Permissão de uso na geração retirada. Pedidos já enviados podem terminar.':authorityWithdrawal.status==='active'?'O uso está bloqueado nesta página, mas a permissão ainda está ativa no servidor.':'O uso está bloqueado nesta página. Ainda não confirmamos a retirada no servidor. Pedidos já enviados podem terminar.'}</p>
-        {authorityWithdrawal.status!=='revoked'&&authorityWithdrawal.status!=='withdrawing'&&<button type="button" className="studio-button-secondary" disabled={authorityBusy} onClick={()=>void withdrawExternalGeneration(true)}>Consultar retirada</button>}
-        {authorityWithdrawal.status==='active'&&<button type="button" className="studio-button-secondary" disabled={authorityBusy} onClick={()=>void withdrawExternalGeneration()}>Tentar retirar novamente</button>}
-      </div>}
-      {consent&&authorityConsentRequired&&authorityOwner!==userId&&(!authorityWithdrawal||authorityWithdrawal.userId!==userId||authorityWithdrawal.status==='revoked')&&<div className="reference-session-consent"><p>Para orientar novas imagens, as referências externas escolhidas podem ser enviadas à OpenAI. A sessão do agente mantém estado e não usa retenção zero. Confirme o uso nesta página.</p><button type="button" className="studio-button-secondary" disabled={authorityBusy} onClick={()=>void allowExternalForGeneration()}>{authorityBusy?'Confirmando…':'Permitir uso na geração'}</button></div>}
-    </div>
+  const presets=<div className="guided-context-examples" aria-label="Exemplos por formato"><span>Explorar formato:</span>{DISCOVERY_PRESETS.map(([label,preset])=><button key={label} type="button" className="studio-button-secondary guided-chip" disabled={busy||search.status==='loading'} onClick={()=>{setQuery(preset);void searchFor(preset);}}>{label}</button>)}</div>;
+  return <section className="reference-exploration" data-compact-results={limit!==undefined||undefined} aria-label="Buscar referências visuais">
+    {limit===undefined&&<div className="reference-search-heading"><h2>Sugestões do Pinterest</h2></div>}
     <form onSubmit={searchNow}>
       {sourceControl}
       <label>O que você quer explorar?<input value={query} onChange={event=>setQuery(event.target.value)} maxLength={1000} placeholder="Ex.: tipografia acolhedora para uma aula" /></label>
-      <button type="submit" disabled={!query.trim()||!consent||busy||search.status==='loading'}>Buscar referências</button>
+      <button type="submit" className={limit===undefined?undefined:'studio-button-secondary'} aria-label="Buscar referências" disabled={!query.trim()||busy||search.status==='loading'}>{limit===undefined?'Buscar referências':'Buscar'}</button>
     </form>
-    {consent&&<div className="guided-context-examples" aria-label="Exemplos por formato"><span>Explorar formato:</span>{DISCOVERY_PRESETS.map(([label,preset])=><button key={label} type="button" className="studio-button-secondary guided-chip" disabled={busy||search.status==='loading'} onClick={()=>{setQuery(preset);void searchFor(preset);}}>{label}</button>)}</div>}
+    {limit===undefined?presets:<details><summary>Explorar por formato</summary>{presets}</details>}
     {historyUnavailable&&<p role="status">Seu histórico de referências não está disponível. As sugestões continuam independentes dele.</p>}
     {search.status==='loading'&&<p role="status">Buscando referências…</p>}
     {search.status==='empty'&&<p>Nenhuma referência encontrada. Você pode tentar outro assunto ou continuar conversando.</p>}

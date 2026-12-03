@@ -14,8 +14,12 @@
   gap: 16px;
 }
 
-@container (min-width: 780px) {
-  :where(.root) :global(.first-post-composer__workspace) { grid-template-columns: minmax(0, 1.1fr) minmax(0, .9fr); gap: 20px; }
+@container (min-width: 700px) {
+  :where(.root) :global(.first-post-composer__workspace) { grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); gap: 20px; }
+  :where(.root) :global(.first-post-composer__workspace):has(:global(.first-post-composer__reference-dialog)[open][data-layout='docked']) {
+    grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+  }
+  :where(.root) :global(.first-post-composer__post-fields) { grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); }
 }
 
 :where(.root) :global(.first-post-composer__composer), :where(.root) :global(.first-post-composer__preview), :where(.root) :global(.first-post-composer__reference-dialog) {
@@ -32,12 +36,14 @@
   padding: clamp(16px, 3vw, 28px);
 }
 
-:where(.root) :global(.first-post-composer__heading) { display: grid; gap: 6px; }
-:where(.root) :global(.first-post-composer__heading) h2 { font-size: clamp(26px, 4vw, 44px); line-height: 1.08; letter-spacing: -.04em; }
+:where(.root) :global(.first-post-composer__heading) { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; }
+:where(.root) :global(.first-post-composer__heading) h2 { font-size: clamp(24px, 4cqi, 32px); line-height: 1.1; letter-spacing: -.035em; overflow-wrap: anywhere; }
 :where(.root) :global(.first-post-composer__form) { display: grid; min-width: 0; gap: 14px; }
+:where(.root) :global(.first-post-composer__post-fields) { display: grid; min-width: 0; align-items: start; gap: 10px; }
+:where(.root) :global(.first-post-composer__request) { white-space: pre-wrap; overflow-wrap: anywhere; }
 :where(.root) :global(.first-post-composer__field), :where(.root) :global(.first-post-composer__context-field) { display: grid; min-width: 0; gap: 6px; font-weight: 600; }
 
-:where(.root) :global(.first-post-composer__field) textarea, :where(.root) :global(.first-post-composer__context-field) input {
+:where(.root) :global(.first-post-composer__field) :is(input, select, textarea), :where(.root) :global(.first-post-composer__context-field) input {
   display: block;
   width: 100%;
   min-width: 0;
@@ -54,6 +60,8 @@
 }
 
 :where(.root) :global(.first-post-composer__field) textarea { min-height: 96px; resize: vertical; }
+:where(.root) :global(.first-post-composer__format) label { display: grid; min-width: 0; gap: 6px; }
+:where(.root) :global(.first-post-composer__format) label + label { margin-top: 10px; }
 :where(.root) :global(.first-post-composer__context) { display: grid; gap: 8px; }
 :where(.root) :global(.first-post-composer__context)[hidden] { display: none; }
 :where(.root) :global(.first-post-composer__context-field) { grid-template-columns: 60px minmax(0, 1fr); align-items: center; }
@@ -67,9 +75,10 @@
 }
 
 :where(.root) :global(.first-post-composer__inline-actions):empty { display: none; }
-:where(.root) :global(.first-post-composer__materials-header), :where(.root) :global(.first-post-composer__preview-header), :where(.root) :global(.first-post-composer__dialog-header), :where(.root) :global(.first-post-composer__dialog-footer) { justify-content: space-between; }
+:where(.root) :global(.first-post-composer__preview-header), :where(.root) :global(.first-post-composer__dialog-header), :where(.root) :global(.first-post-composer__dialog-footer) { justify-content: space-between; }
 :where(.root) :global(.first-post-composer__materials) { display: grid; min-width: 0; gap: 8px; padding-top: 12px; border-top: 1px solid var(--studio-line); }
 :where(.root) :global(.first-post-composer__count) { max-width: 100%; padding: 4px 9px; border-radius: 999px; background: var(--studio-blue-tint); color: var(--studio-cobalt); font-size: 12px; font-weight: 600; overflow-wrap: anywhere; }
+:where(.root) :global(.first-post-composer__count)[data-tone='attention'] { background: #fef3d9; color: #873d1d; }
 :where(.root) :global(.first-post-composer__material-list) { display: flex; flex-wrap: wrap; gap: 7px; min-width: 0; padding: 0; margin: 0; list-style: none; }
 :where(.root) :global(.first-post-composer__material) { display: flex; align-items: center; gap: 6px; max-width: 100%; min-height: 48px; padding: 3px 5px; border: 1px solid var(--studio-line); border-radius: 10px; background: #fdfcf9; }
 :where(.root) :global(.first-post-composer__material) img, :where(.root) :global(.first-post-composer__thumbnail-placeholder) { flex: none; width: 28px; height: 32px; border-radius: 4px; object-fit: cover; background: var(--studio-cream); }
@@ -81,16 +90,22 @@
 :where(.root) :global(.first-post-composer__remove-material):hover, :where(.root) :global(.first-post-composer__dialog-close):hover { background: var(--studio-blue-tint); }
 
 :where(.root) :global(.first-post-composer__form) :is(button, :global(.first-post-composer__material-body) select), :where(.root) :global(.first-post-composer__dialog-footer) button { min-height: 44px; }
-:where(.root) :global(.first-post-composer__submit) { display: grid; gap: 8px; }
+:where(.root) :global(.first-post-composer__submit) { display: grid; align-content: start; gap: 8px; }
 :where(.root) :global(.first-post-composer__submit) > button { min-height: 48px; }
 :where(.root) :global(.first-post-composer__notice), :where(.root) :global(.first-post-composer__preview-notice) { display: grid; gap: 8px; padding: 12px; border-radius: 10px; background: var(--studio-blue-tint); }
+:where(.root) :global(.first-post-composer__notice)[data-tone='attention'], :where(.root) :global(.first-post-composer__question) { background: #fef3d9; }
+:where(.root) :global(.first-post-composer__notice) :is(button, a) { justify-self: start; max-width: 100%; }
+:where(.root) :global(.first-post-composer__question) { min-inline-size: 0; border: 1px solid #ead4aa; border-radius: 10px; padding: 10px 12px; }
+:where(.root) :global(.first-post-composer__question) legend { padding-inline: 3px; font-weight: 700; }
+:where(.root) :global(.first-post-composer__chat-details) { min-width: 0; }
+:where(.root) :global(.first-post-composer__chat-details) > summary { padding-block: 10px; color: var(--studio-cobalt); cursor: pointer; }
+:where(.root) :global(.first-post-composer__chat-details) > summary:focus-visible { outline: 3px solid var(--studio-cobalt); outline-offset: 3px; }
 
 :where(.root) :global(.first-post-composer__dock) { min-width: 0; }
 :where(.root) :global(.first-post-composer__preview) { background: #fffdfa; }
 :where(.root) :global(.first-post-composer__preview-header) h2, :where(.root) :global(.first-post-composer__dialog-header) h2 { font-size: clamp(20px, 3vw, 25px); line-height: 1.15; }
 :where(.root) :global(.first-post-composer__preview-empty) { display: grid; justify-items: center; place-content: center; gap: 6px; min-height: clamp(160px, 26vw, 285px); padding: 16px; border: 1px dashed var(--studio-line); border-radius: 12px; background: #faf8f2; text-align: center; }
 :where(.root) :global(.first-post-composer__preview-empty) h3 { font-size: 17px; }
-:where(.root) :global(.first-post-composer__preview) img { max-width: 100%; }
 
 :where(.root) :global(.first-post-composer__reference-dialog) {
   position: fixed;
@@ -113,3 +128,10 @@
 :where(.root) :global(.first-post-composer__dialog-header) h2 { flex: 1; }
 :where(.root) :global(.first-post-composer__dialog-body) { min-width: 0; min-height: 0; overflow: auto; overscroll-behavior: contain; }
 :where(.root) :global(.first-post-composer__dialog-footer) { border-top: 1px solid var(--studio-line); padding-bottom: max(12px, env(safe-area-inset-bottom)); }
+:where(.root) :global(.first-post-composer__reference-dialog)[data-layout='sheet'] :global(.first-post-composer__dialog-footer):not([data-has-action]) :global(.first-post-composer__return) {
+  flex: 1;
+  min-width: 126px;
+  border-color: var(--studio-cobalt);
+  background: var(--studio-cobalt);
+  color: white;
+}

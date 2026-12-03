@@ -12,18 +12,18 @@ type ComposerScope = {
   references: StudioReference[];
   proposal: ProposalPick | null;
   productPhotoId?: string;
+  confirmedDecision?: string;
 };
 
 type GenerationOptions = {
   scope: ComposerScope;
   canGenerate: boolean;
-  includePinterest: boolean;
-  pinterestBlocked: boolean;
   getState: () => StudioState | null;
   isActive: () => boolean;
   isCurrentCredential: () => boolean;
+  checkHold: () => Promise<boolean>;
+  confirmDraft: () => Promise<boolean>;
   stopExploration: () => Promise<boolean>;
-  removeReference: (id:string, pieceId:string) => Promise<boolean>;
   commitProposal: (proposal: ProposalPick, pieceId:string) => Promise<void>;
   send: (pieceId:string,instruction:string,onSettled:(sent:boolean)=>void) => void;
 };
@@ -34,15 +34,11 @@ export function useFirstPostGeneration(pieceId: string | undefined) {
   const [notice, setNotice] = useState<ComposerNotice | null>(null);
 
   async function generate(options: GenerationOptions) {
-    const {scope,includePinterest,canGenerate,pinterestBlocked,getState,isActive,isCurrentCredential} = options;
+    const {scope,canGenerate,getState,isActive,isCurrentCredential} = options;
     if(lock.current||!scope.context.message.trim()||!canGenerate)return;
     const report=(message:string,recover=false)=>{
       if(isActive())setNotice({pieceId:scope.pieceId,message,recover});
     };
-    if(includePinterest&&pinterestBlocked){
-      report('Autorize o uso das imagens do Pinterest antes de gerar.');
-      return;
-    }
     const referenceIds=new Set(scope.references.map(reference=>reference.id));
     const fingerprint=firstPostContextFingerprint(scope.expected,scope.pieceId);
     function sameRequest() {
@@ -63,6 +59,8 @@ export function useFirstPostGeneration(pieceId: string | undefined) {
 
     let sentToChat=false;
     try {
+      if(!sameRequest()||!await options.checkHold()||!sameRequest())return;
+      if(!await options.confirmDraft()||!sameRequest())return;
       if(!await options.stopExploration()){
         report('A pausa das propostas ainda não foi confirmada. Consulte a mesma tentativa antes de gerar.');
         return;
@@ -70,13 +68,6 @@ export function useFirstPostGeneration(pieceId: string | undefined) {
       if(!sameRequest()){
         report('O pedido mudou enquanto as propostas eram pausadas. Revise o texto e gere novamente.');
         return;
-      }
-      if(!includePinterest){
-        for(const reference of scope.references){
-          if(!reference.source||!('originUrl' in reference.source))continue;
-          if(!sameRequest()||!await options.removeReference(reference.id,scope.pieceId))throw Error('reference_removal_not_confirmed');
-          referenceIds.delete(reference.id);
-        }
       }
       if(scope.proposal){
         if(!sameRequest())throw Error('reference_selection_changed');
@@ -95,7 +86,7 @@ export function useFirstPostGeneration(pieceId: string | undefined) {
       const state=getState();
       const photoId=state&&scope.productPhotoId&&effectiveReferences(state,scope.pieceId)
         .some(reference=>reference.id===scope.productPhotoId)?scope.productPhotoId:undefined;
-      options.send(scope.pieceId,firstPostInstruction(scope.context.message,photoId),sent=>{
+      options.send(scope.pieceId,firstPostInstruction(scope.context.message,photoId,scope.confirmedDecision),sent=>{
         done();
         if(!sent)report('Abra a conversa para acompanhar o estado deste pedido.',true);
       });

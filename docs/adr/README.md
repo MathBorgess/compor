@@ -100,5 +100,7 @@ Para entender o código atual, comece pelo [mapa da arquitetura](../architecture
 | [0085](0085-busca-externa-com-aviso.md) | implementação local em validação | Busca e prévias externas permitidas automaticamente com aviso; geração mantém controle separado |
 | [0086](0086-lotes-confirmados-e-rascunhos.md) | implementação local em validação | Confirmação após cada lote e perfil rápido para referências |
 | [0087](0087-compositor-do-primeiro-post.md) | implementação local em validação | Primeiro pedido com referências contextuais, prioridade de geração e módulos independentes |
+| [0088](0088-pinterest-na-geracao-sem-confirmacao-separada.md) | implementação local | Pinterest disponível no seletor e autorização automática no pedido de geração com pins escolhidos |
+| [0089](0089-compositor-padrao-e-retomada-no-post.md) | aprovada, implementação local | Compositor padrão responsivo, admissão do rascunho com ID estável e consulta no post de origem |
 
 Mudanças posteriores não apagam registros anteriores. Registre a parte substituída, sua razão, a fonte da decisão e a evidência disponível. Não promova um status por inferência a partir da existência de código. Em especial, o uso atual da Agents API está documentado no ADR 0016, enquanto o status histórico do ADR 0011 permanece inalterado.

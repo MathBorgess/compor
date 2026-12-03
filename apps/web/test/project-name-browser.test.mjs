@@ -29,6 +29,7 @@ test('nome explícito não preenche o contexto nem vira título provisório',{ti
    return route.fulfill({json:{projects}});
   }
   if(path==='/api/ai/credential-status')return route.fulfill({json:{defaultAvailable:false}});
+  if(path==='/api/agent/image/hold'&&request.method()==='POST')return route.fulfill({json:{screen:'none'}});
   if(path==='/api/pieces')return route.fulfill({json:{versions:[],posts:[...catalog.records.values()]}});
   return route.fulfill({status:503,json:{error:'unexpected'}});
  });
@@ -49,7 +50,8 @@ test('nome explícito não preenche o contexto nem vira título provisório',{ti
   }
   await composer.waitFor();await editContext.click();
   assert.deepEqual(submissions,[{title}]);assert.equal(await offer.inputValue(),'');assert.equal(await message.inputValue(),'');
-  assert.deepEqual(catalog.calls.map(item=>item.body.name),['Post 1 · Abertura']);
+  assert.equal(await composer.getByLabel('Nome do post',{exact:true}).inputValue(),'Post 1 · Abertura');
+  assert.deepEqual(catalog.calls,[],'abrir o compositor não grava o post no catálogo');
   const stored=()=>page.evaluate(()=>new Promise(resolve=>{const q=indexedDB.open('compor-studio-v1');q.onsuccess=()=>{const db=q.result,r=db.transaction('states').objectStore('states').getAll();r.onsuccess=()=>{db.close();resolve(r.result[0]?.state);};};}));
   for(let i=0;i<50&&!(await stored());i++)await page.waitForTimeout(50);
   assert.equal((await stored()).projectTitleProvisional,false);assert.equal((await stored()).projectIdea,'');
@@ -60,8 +62,8 @@ test('nome explícito não preenche o contexto nem vira título provisório',{ti
   }
   await reopenProject();await editContext.click();assert.equal(await offer.inputValue(),'');
   const explicitOffer='Mentoria de matemática para estudantes do ENEM';
-  await saveOffer(explicitOffer);await reopenProject();assert.equal(await offer.inputValue(),explicitOffer);
+  await saveOffer(explicitOffer);await reopenProject();await editContext.click();assert.equal(await offer.inputValue(),explicitOffer);
   await saveOffer('');await reopenProject();await editContext.click();assert.equal(await offer.inputValue(),'');
-  assert.deepEqual(submissions,[{title}]);assert.equal(catalog.calls.length,1);assert.deepEqual(errors,[]);
+  assert.deepEqual(submissions,[{title}]);assert.deepEqual(catalog.calls,[]);assert.deepEqual(errors,[]);
  }finally{await page.close();}
 });

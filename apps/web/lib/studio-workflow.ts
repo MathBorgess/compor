@@ -17,6 +17,19 @@ export function postIds(state:StudioState) {
 
 export const INITIAL_POST_SUGGESTED_NAME='Post 1 · Abertura';
 
+/** This identity is local until a reference is attached or the person asks to generate. */
+export function startComposerDraft(state:StudioState,pieceId:string,initial=false) {
+  if(state.drafts.some(draft=>draft.pieceId===pieceId))return state;
+  const name=initial?INITIAL_POST_SUGGESTED_NAME:`Post ${postIds(state).length+1}`;
+  const message=initial?postContextSchema.shape.message.safeParse(state.brief.offer).data??'':'';
+  return changeStudioState(createPost(state,{pieceId}),next=>{
+    next.posts[pieceId]={...emptyPostSettings(),name,message,prepared:false,composer:{}};
+    next.workflow.phase='ready';
+    next.workflow.view='compose';
+    next.workflow.pendingPost=null;
+  });
+}
+
 export function startPostPreparation(state:StudioState,pieceId:string,initial?:boolean|string) {
   if(state.drafts.some(draft=>draft.pieceId===pieceId))throw new StudioStateError('studio_draft_unavailable');
   const isInitial=typeof initial==='boolean'?initial:initial!==undefined;

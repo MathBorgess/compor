@@ -48,6 +48,7 @@ async function app(t, {withReferences = false} = {}) {
     }
     if (url.pathname === '/auth/session') return route.fulfill({json: {state: 'connected', userId}});
     if (url.pathname === '/api/ai/credential-status') return route.fulfill({json:{defaultAvailable:false}});
+    if (url.pathname === '/api/agent/image/hold' && request.method() === 'POST') return route.fulfill({json:{screen:'none'}});
     if (url.pathname === '/api/projects') return route.fulfill({json: {projects: [{id: projectId, title: 'Direção opcional'}]}});
     if (url.pathname === '/api/pieces' && request.method() === 'GET') return route.fulfill({json: {versions:[],posts:[...catalog.records.values()]}});
     if (url.pathname === '/api/studio/references/history')return route.fulfill({json:{references:[]}});

@@ -6,6 +6,7 @@ import {createParallelIntentClient} from './parallel-exploration-intent-client.t
 import {createParallelReplacementClient,type ParallelReplacementClaim} from './parallel-exploration-replacement-client.ts';
 import {parseVisualInputManifest} from '@compor/agents-api/visual-input-contract';
 import {referenceSchema} from './studio-domain.ts';
+import {ensureReferenceAuthorityConsent} from './reference-authority-consent.ts';
 import type {StoredReference} from './studio-storage.ts';
 import type {VisualInputManifest} from '@compor/agents-api/visual-input-contract';
 import type {VisualAuthorityScope} from './reference-visual-authority.ts';
@@ -78,6 +79,10 @@ export function createReplacementRun(options:Options){
         const child=observed.journal.progress.children.find(value=>value.position===position),last=observed.journal.replacements?.at(-1);
         const epoch=last?(last.revocationRequested?last.revocationConfirmed?last.revocationEpoch:undefined:last.intentEpoch):(preparation.revocationRequested?preparation.revocationConfirmed?preparation.revocationEpoch:undefined:preparation.intentEpoch);
         if(!child||!isReplaceableExplorationOutcome(child.status)||epoch===undefined)throw Error('replacement_unavailable');
+        if(visualSnapshot?.manifest.entries.some(entry=>entry.inputOrigin==='external')){
+          if(!options.createVisualAuthoritySnapshot||!options.visualAuthorityHeaders)throw Error('reference_authority_unavailable');
+          await ensureReferenceAuthorityConsent(preparation.userId,valid);ensure();
+        }
         const next={position,previousId:child.requestId,requestId:crypto.randomUUID(),intentId:crypto.randomUUID(),expectedEpoch:epoch};
         let journal=await store.prepareReplacement(scope,observed.journal.revision,next);claim=next;ensure();
         const visualScope:VisualAuthorityScope={userId:preparation.userId,projectId:preparation.projectId,conversationId:preparation.conversationId,requestId:next.requestId,batchId:preparation.batchId,purpose:'replacement'};

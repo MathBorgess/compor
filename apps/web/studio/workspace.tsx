@@ -3,8 +3,7 @@
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { parseSessionState } from "../lib/session-state";
 import { useAICredentials } from "./use-ai-credentials";
-import { clearReferenceAuthorityConsent } from '../lib/reference-authority-consent.ts';
-import { syncReferenceConsentAccount } from "../lib/reference-session-consent";
+import { clearReferenceAuthorityConsent } from '../lib/reference-authority-invalidation.ts';
 import BrandSymbol from "./brand-symbol";
 import StudioLoading from "./studio-loading";
 import { brandImages, entryCopy, entryDraftStorage } from "../lib/entry-content";
@@ -84,7 +83,6 @@ export default function Workspace({ loginAvailable, localAuth = false, developer
             data.userId
           ) {
             if(lastConnectedUser.current&&lastConnectedUser.current!==data.userId)clearReferenceAuthorityConsent();
-            try { syncReferenceConsentAccount(sessionStorage,data.userId); } catch {}
             // Another account must not inherit the open project/post from the address bar.
             if (lastConnectedUser.current && lastConnectedUser.current !== data.userId && window.location.pathname !== "/") window.history.replaceState(null, "", "/");
             lastConnectedUser.current = data.userId;
@@ -144,7 +142,6 @@ export default function Workspace({ loginAvailable, localAuth = false, developer
             setAuthState("connected");
           } else if (data.state === "signed-out") {
             clearReferenceAuthorityConsent();
-            try { syncReferenceConsentAccount(sessionStorage,null); } catch {}
             clearOpenAIKey();
             setAuthenticatedUser(null);
             setAccount(null);
@@ -233,7 +230,6 @@ export default function Workspace({ loginAvailable, localAuth = false, developer
     sessionEpoch.current++;
     activeIdentity.current=null;
     clearReferenceAuthorityConsent();
-    try { syncReferenceConsentAccount(sessionStorage,null); } catch {}
     clearOpenAIKey();
     setAuthState("checking");
     try {

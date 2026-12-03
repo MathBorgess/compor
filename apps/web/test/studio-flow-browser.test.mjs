@@ -1,4 +1,4 @@
-import {addProjectReferences,openPostEditor,openSettings,closeSettings,openConversation} from './guided-navigation.mjs';
+import {addProjectReferences,openPostEditor,openSettings,closeSettings} from './guided-navigation.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {existsSync} from 'node:fs';
@@ -50,6 +50,7 @@ async function app(t){
   const request=route.request(),url=new URL(request.url());if(url.origin!==origin){external.push(url.origin);return route.abort();}
   if(url.pathname==='/auth/session'){if(session.hold)await session.hold;return route.fulfill({status:session.state==='unavailable'?503:200,json:{state:session.state,userId:session.userId}});}
   if(url.pathname==='/api/ai/credential-status')return route.fulfill({json:{defaultAvailable:false}});
+  if(url.pathname==='/api/agent/image/hold'&&request.method()==='POST')return route.fulfill({json:{screen:'none'}});
   if (url.pathname === '/api/studio/explorations/signals') return route.fulfill({json:{signals:[]}});
   if (url.pathname === '/api/studio/explorations/status') return route.fulfill({json:{status:'active'}});
   if (url.pathname === '/api/studio/references/signals') {

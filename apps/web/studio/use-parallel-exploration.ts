@@ -14,9 +14,8 @@ import {createParallelExplorationClient,type BatchSnapshot} from '../lib/paralle
 import {PARALLEL_WAIT_MS,parallelWaitElapsed,type ParallelGates,type ParallelProgress} from '../lib/parallel-exploration-progress.ts';
 import type {StudioState} from '../lib/studio-domain.ts';
 import type {StoredReference} from '../lib/studio-storage.ts';
-import {prepareSelectedVisualCandidates} from '../lib/selected-visual-input.ts';
-import {readReferenceAuthorityConsent} from '../lib/reference-authority-consent.ts';
-import {referenceConsentGranted} from '../lib/reference-session-consent.ts';
+import {hasExternalReferences,prepareSelectedVisualCandidates,type SelectedVisualInput} from '../lib/selected-visual-input.ts';
+import {ensureReferenceAuthorityConsent} from '../lib/reference-authority-consent.ts';
 import {isReplaceableExplorationOutcome} from '../lib/exploration-image-outcome.ts';
 import type {VisualAuthorityScope} from '../lib/reference-visual-authority.ts';
 import {parseVisualInputManifest,type VisualInputManifest} from '@compor/agents-api/visual-input-contract';
@@ -115,7 +114,7 @@ export function useParallelExploration(props:Props){
     });
     return promise;
   }
-  async function start(){
+  async function start(expectedPlanRequestId?:string){
     if(props.selectedVisualsRequired&&!props.selectedVisualsAvailable){setStatus('O envio das imagens selecionadas está indisponível.');return;}
     if(pendingStart.current||run.current||postPauseRequest.current||!props.available||!props.visible||!pageVisible||!props.hasApiKey||!props.isAuthenticated()||!ready)return;
     const capturedEpoch=epoch.current;
@@ -214,6 +213,7 @@ export function useParallelExploration(props:Props){
           if(current.current.checkReferenceAuthority&&!await current.current.checkReferenceAuthority()){setStatus('Consulte a seleção de referências antes de gerar.');setPhase('blocked');return;}if(!valid())return;
           const gateState=await requireGate(allowResume);if(gateState==='blocked')return;
           const existing=await store.loadPreparation(identity.userId);
+          if(expectedPlanRequestId!==undefined&&(existing?.planRequestId!==expectedPlanRequestId||existing.stage!=='planned')){setStatus('Este plano mudou. Consulte a tentativa anterior antes de continuar.');setPhase('blocked');return;}
           if(existing){
             if(existing.projectId!==identity.projectId||existing.conversationId!==identity.conversationId){setStatus('Abra o projeto e a conversa da tentativa anterior para consultá-la.');setPhase('blocked');return;}
             if(existing.stage==='executing'){
@@ -224,14 +224,20 @@ export function useParallelExploration(props:Props){
           }
           const state=current.current.getState();if(!state||!valid())return;
           snapshotFingerprint=fingerprint(state,current.current.idea);
-          if(identity.visual&&!current.current.createVisualAuthoritySnapshot&&state.references.some(reference=>reference.source&&('originUrl' in reference.source||reference.source.kind==='generated'))){setStatus('Referências externas ou geradas ainda não estão disponíveis neste fluxo. Remova-as para continuar com seus uploads.');setPhase('blocked');return;}
+          if(identity.visual&&(!current.current.createVisualAuthoritySnapshot||!current.current.visualAuthorityHeaders)&&state.references.some(reference=>reference.source&&('originUrl' in reference.source||reference.source.kind==='generated'))){setStatus('Referências externas ou geradas ainda não estão disponíveis neste fluxo. Remova-as para continuar com seus uploads.');setPhase('blocked');return;}
           const context=await parallelExplorationContext(state,identity.projectId,identity.conversationId,current.current.idea,fetch,stopController.signal);if(!valid())return;
           if(existing&&JSON.stringify(existing.context)!==JSON.stringify(context)){setStatus('O contexto mudou desde o planejamento. Consulte a tentativa anterior antes de continuar.');setPhase('blocked');return;}
           if(existing&&identity.visual&&existing.visualInput===undefined){setStatus('O plano anterior não contém as imagens selecionadas. Consulte a tentativa antes de continuar.');setPhase('blocked');return;}
           if(identity.visual&&!current.current.loadReference)throw Error('visual_storage_unavailable');
-          let externalConsent=false;try{externalConsent=Boolean(readReferenceAuthorityConsent(identity.userId))&&referenceConsentGranted(sessionStorage,identity.userId);}catch{}
-          if(identity.visual&&!existing)setStatus('Preparando as referências selecionadas…');
-          const visualSnapshot=identity.visual&&!existing?await prepareSelectedVisualCandidates({references:state.references,projectId:identity.projectId,externalConsent,loadReference:current.current.loadReference??(async()=>null)}):undefined;if(!valid())return;
+          let visualSnapshot:SelectedVisualInput|undefined;
+          if(identity.visual&&!existing){
+            setStatus('Preparando as referências selecionadas…');
+            const externalConsent=hasExternalReferences(state.references);
+            visualSnapshot=await prepareSelectedVisualCandidates({references:state.references,projectId:identity.projectId,externalConsent,loadReference:current.current.loadReference??(async()=>null)});
+            if(!valid())return;
+            if(externalConsent)await ensureReferenceAuthorityConsent(identity.userId,valid);
+            if(!valid())return;
+          }
           const preparation=existing??{version:1,userId:identity.userId,projectId:identity.projectId,batchId:crypto.randomUUID(),conversationId:identity.conversationId,planRequestId:crypto.randomUUID(),credentialSource:identity.source,intentId:crypto.randomUUID(),expectedEpoch:nextEpoch,planSubmitted:false,revocationRequested:false,imageIds:[crypto.randomUUID(),crypto.randomUUID(),crypto.randomUUID()],context,...(visualSnapshot?{visualInput:visualSnapshot.manifest}:{}),creationContext:{postContext:identity.conversationId==='references'?{objective:'',message:'',action:''}:postContext(state,identity.conversationId),references:visualSnapshot?state.references.filter(reference=>visualSnapshot.manifest.entries.some(entry=>entry.id===reference.id.toLowerCase())):[]},plan:null,stage:'planning',revision:0};
           if(existing&&existing.credentialSource!==identity.source){setStatus('O plano anterior depende da fonte e chave originais.');setPhase('blocked');return;}
           setProgress(null);

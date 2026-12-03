@@ -104,6 +104,12 @@ export function createParallelDispatcher(options:Options){
   async function resumePlanned(preparation:ParallelPreparation,newIntentId:string,apiKey:string):Promise<void>{
     if(started)throw Error('parallel_already_started');started=true;ensure();
     if(preparation.stage!=='planned'||!preparation.intentId||preparation.expectedEpoch===undefined||!preparation.planSubmitted||(preparation.credentialSource==='byok'&&!/^sk-[^\s]{20,300}$/.test(apiKey)))throw Error('parallel_invalid');
+    const manifest=preparation.visualInput===undefined?undefined:parseVisualInputManifest(preparation.visualInput);
+    if(manifest?.entries.some(entry=>entry.inputOrigin==='external')){
+      const original=await authority(preparation);ensure();
+      if(!original)throw Error('reference_authority_unavailable');
+      assertReferenceVisualCapability(preparation.userId,manifest,original.headers);
+    }
     current=preparation;
     await visualSnapshot(current);ensure();
     // The current revoke endpoint does not prove the epoch at which its

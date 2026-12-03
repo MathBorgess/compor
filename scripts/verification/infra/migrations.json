@@ -214,6 +214,10 @@
     {
       "name": "20261123000053_carousel_shape_diagrams.sql",
       "sha256": "759ea9fe106d401fa685cc527557c722fcd26f5544bc0eaaacfc5ef89eae3dd5"
+    },
+    {
+      "name": "20261202000054_image_hold_origin.sql",
+      "sha256": "f44a7302671c5403e2ece2446442821367164768020762637fb4c47cd25bdc44"
     }
   ]
 }
