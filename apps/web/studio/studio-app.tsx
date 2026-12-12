@@ -21,7 +21,7 @@ import {postNameSchema,postNameText,type PostRecord} from '../lib/post-catalog';
 import PostSettings from './studio-post-settings';
 import {deleteStudioPost} from '../lib/studio-post-client';
 import ReferencePanel from './studio-reference-panel';
-import {addPostCriterion,decidePostCriterion,freezeCreationContext,conversationContext,effectiveReferences,postContext,postFormatOf,postTargetFrameCountOf,updatePostContext,selectScopedReference} from '../lib/studio-post-context';
+import {addPostCriterion,decidePostCriterion,freezeCreationContext,conversationContext,effectiveReferences,postContext,postFormatOf,postTargetFrameCountOf,updatePostContext,selectScopedReference,setPostProductPhoto} from '../lib/studio-post-context';
 import {postFormatOption,POST_FORMAT_OPTIONS} from '../lib/studio-post-formats';
 import ContextStrip from "./context-strip";
 import ReferenceExploration from "./reference-exploration";
@@ -491,7 +491,6 @@ function ProjectStudio({
   const [dateQuestion,setDateQuestion]=useState<{pieceId:string;message:string}|null>(null);
   const {request:initialPostRequest,stageRequest:stageFirstPostRequest}=useFirstPostRequest();
   const bootstrappedFirstPost=useRef(false);
-  const [productPhoto,setProductPhoto]=useState<{pieceId:string;referenceId:string}|null>(null);
   const [postDeleteTarget,setPostDeleteTarget]=useState<{pieceId:string;name:string}|null>(null),[postDeleteError,setPostDeleteError]=useState('');
   const [explorationRequested,setExplorationRequested]=useState(false);
   const [recoveredCompletions,setRecoveredCompletions]=useState(0);
@@ -2133,8 +2132,9 @@ function ProjectStudio({
   const originDestination=originHold||otherPostOrigin?{
     projectId:originHold?.projectId??project.id,pieceId:originHold?originHold.pieceId??null:otherPostOrigin,
   }:null;
-  const productPhotoId=productPhoto?.pieceId===draft?.pieceId&&composerMaterials.some(item=>item.id===productPhoto?.referenceId&&item.source&&'kind' in item.source&&item.source.kind==='local-upload')
-    ? productPhoto?.referenceId:undefined;
+  const storedProductPhotoId=composerRecord?.productPhotoId;
+  const productPhotoId=composerMaterials.some(item=>item.id===storedProductPhotoId&&item.source&&'kind' in item.source&&item.source.kind==='local-upload')
+    ? storedProductPhotoId:undefined;
   const manualComposer=()=>{
     exploration.pause();
     setExplorationRequested(false);
@@ -2291,7 +2291,9 @@ function ProjectStudio({
       if(proposalsLocked){setComposerPromptNotice({pieceId:draft.pieceId,message:'Pause as propostas antes de retirar referências já selecionadas.'});return;}
       void removeFile(id,draft.pieceId);
     }}
-    onMaterialRoleChange={composerBusy?undefined:(id,role)=>setProductPhoto(current=>role==='product'?{pieceId:draft.pieceId,referenceId:id}:current?.referenceId===id?null:current)}
+    onMaterialRoleChange={composerBusy?undefined:(id,role)=>{
+      if(role==='product'?composerMaterials.some(item=>item.id===id):productPhotoId===id)local.change(state=>setPostProductPhoto(state,draft.pieceId,role==='product'?id:null));
+    }}
     referencesOpen={composerPanelOpen} onOpenReferences={openComposerReferences} onCloseReferences={closeSettings} references={referenceScope===draft.pieceId?<div inert={composerGenerating}>{renderReferencePanel(true)}</div>:null}
     primaryAction={hasReadyArt&&hasReadyCaption?{label:'Revisar post',onClick:()=>nextStage('review')}:
       {label:composerGenerating?'Preparando seu pedido…':parallel.pauseState==='unconfirmed'?'Consultar pausa e gerar':proposalsRunning?'Pausar propostas e gerar post':'Gerar post',

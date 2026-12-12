@@ -80,7 +80,7 @@ const composerDraftSchema=z.strictObject({
   checkedMissing:z.optional(z.literal(true)),
   pendingReference:z.optional(referenceSchema),
 });
-export const postSettingsSchema=z.extend(postContextSchema,{name:z._default(postNameText,''),deleted:z._default(z.boolean(),false),prepared:z._default(z.boolean(),true),composer:z.optional(composerDraftSchema),format:z._default(postFormatSchema,'single'),targetFrameCount:z._default(z.number().check(z.int()).check(z.minimum(1)).check(z.maximum(10)),1),direction:z._default(directionSchema,{criteria:[],decisions:[]}),referenceIds:z.array(z.uuid()).check(z.maxLength(20)),excludedReferenceIds:z.array(z.uuid()).check(z.maxLength(20))});
+export const postSettingsSchema=z.extend(postContextSchema,{name:z._default(postNameText,''),deleted:z._default(z.boolean(),false),prepared:z._default(z.boolean(),true),composer:z.optional(composerDraftSchema),format:z._default(postFormatSchema,'single'),targetFrameCount:z._default(z.number().check(z.int()).check(z.minimum(1)).check(z.maximum(10)),1),direction:z._default(directionSchema,{criteria:[],decisions:[]}),referenceIds:z.array(z.uuid()).check(z.maxLength(20)),excludedReferenceIds:z.array(z.uuid()).check(z.maxLength(20)),productPhotoId:z.optional(z.uuid())});
 export const offerFactSchema=z.strictObject({id:z.uuid(),label:creativeFieldText(80).check(z.refine(value=>value.trim().length>0)),value:z.string().check(z.maxLength(4000)).check(z.refine(value=>!/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]|sk-[^\s]+/i.test(value))),status:z.enum(['confirmed','pending','omitted'])});
 export type OfferFact=z.infer<typeof offerFactSchema>;
 export const requestStatusSchema=z.enum(['pending','in_progress','consent_required','completed','failed','unknown']);

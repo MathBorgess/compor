@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createStudioState,parseStudioState,createPost,prepareAdjustment,settleAdjustment,updateBrief,recordSavedVersion,getCurrentDraft} from '../lib/studio-state.ts';
-import {postContext,effectiveReferences,conversationContext,selectScopedReference,unselectScopedReference,updatePostContext,freezeCreationContext} from '../lib/studio-post-context.ts';
+import {postContext,effectiveReferences,conversationContext,selectScopedReference,unselectScopedReference,updatePostContext,freezeCreationContext,setPostProductPhoto} from '../lib/studio-post-context.ts';
 const id=n=>`00000000-0000-4000-8000-${String(n).padStart(12,'0')}`;
 const reference=n=>({id:id(n),name:`Imagem ${n}`,mime:'image/png',size:100,width:100,height:100});
 function initial(){return createPost(createPost(createStudioState({userId:id(1),projectId:id(2)}),{pieceId:id(3)}),{pieceId:id(4)});}
@@ -56,4 +56,14 @@ test('turnos e versões congelam apenas o contexto e as referências usados',()=
  state=updatePostContext(state,id(4),{action:'Nova ação'});state=unselectScopedReference(state,id(10),id(4));
  assert.deepEqual(state.adjustments[0].context,snapshot);assert.deepEqual(getCurrentDraft(state).creationContext,{postContext:snapshot.postContext,references:[reference(10)]});
  assert.equal(effectiveReferences(state,id(4)).length,0);
+});
+test('foto do produto fica no post, sobrevive à releitura e sai junto com a imagem',()=>{
+ let state=selectScopedReference(selectScopedReference(initial(),reference(10),id(3)),reference(11),id(3));
+ state=setPostProductPhoto(state,id(3),id(10));
+ const reloaded=parseStudioState(JSON.parse(JSON.stringify(state)));
+ assert.equal(reloaded.posts[id(3)].productPhotoId,id(10));assert.equal(reloaded.posts[id(4)]?.productPhotoId,undefined);
+ assert.equal(setPostProductPhoto(reloaded,id(3),null).posts[id(3)].productPhotoId,undefined);
+ assert.equal(unselectScopedReference(reloaded,id(11),id(3)).posts[id(3)].productPhotoId,id(10));
+ assert.equal(unselectScopedReference(reloaded,id(10),id(3)).posts[id(3)].productPhotoId,undefined);
+ assert.throws(()=>setPostProductPhoto(reloaded,id(4),id(10)));assert.throws(()=>setPostProductPhoto(reloaded,id(8),id(10)));
 });
