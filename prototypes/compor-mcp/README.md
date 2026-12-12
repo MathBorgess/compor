@@ -2,6 +2,13 @@
 
 Protótipo para estudar o protocolo e as skills do Compor antes da integração com o produto. É independente da interface visual e **não é o backend da v0**. As ferramentas de referências podem consultar fontes externas quando autorizadas; as demais capacidades e seus limites estão descritos abaixo. O protótipo não comprova integração com o produto, implantação, autenticação ou isolamento de pessoas. É um protótipo local de uma pessoa, não um serviço autenticado para múltiplas pessoas.
 
+## PoC local: referências e dicas de agentes
+
+O experimento é opt-in: após o build, inicie com `COMPOR_MCP_AGENT_INTAKE=true npm start` neste diretório. Use apenas um cliente falso local, como o do teste `test/agent-intake.test.mjs` (transporte SDK em memória). Esta PoC não usa rede, chaves, geração real ou OAuth; links não são visitados. Cada conexão começa com uma coleção em memória e perde seu estado ao encerrar. O nome do cliente vem do handshake MCP e é declarado pelo próprio cliente, não autenticado.
+
+- `add_reference` guarda link HTTPS ou trecho de texto limitado e registra cliente e horário. `sampleHint: true` é um pedido de dica, não consentimento: o cliente de teste simula a autorização de envio e a revisão humana da resposta a `sampling/createMessage`. Sem sampling ou se recusado, a referência permanece e `add_hint` recebe a dica revisada manualmente. Toda dica é uma hipótese com proveniência; `list_references` é somente leitura.
+- `request_prototype` aceita um `requestId` estável e pede autorização e seleção por elicitation antes de chamar o provedor falso. Sem formulário, fica `pending` com `confirm_in_studio` (o estúdio não é implementado aqui). Recusa não executa. `get_prototype_status` consulta o mesmo ID; um resultado incerto não dispara outra tentativa, nem ao repetir o pedido.
+
 ## Phoenix: decisão e limites da expansão
 
 As decisões de 29/10 estão em [SCRUM-57](https://compor-mathai.atlassian.net/browse/SCRUM-57), [SCRUM-58](https://compor-mathai.atlassian.net/browse/SCRUM-58) e no [ADR 0010](../../docs/adr/0010-motor-recomendacao-phoenix-e-mcp-dual.md). A arquitetura e o diagrama são uma proposta; o registro de testes de uma revisão anterior não demonstra sua implantação ou qualidade criativa. A conexão à busca curada deve preservar autorização para a busca externa, origem, atributos escolhidos, distinção entre dados reais e sintéticos e a opção de seguir sem referências.

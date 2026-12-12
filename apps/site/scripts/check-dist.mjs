@@ -25,29 +25,19 @@ const text = files
   .join("\n");
 
 const required = [
-  "O post de divulgação do seu curso, pronto. Sem inventar nada sobre a sua oferta.",
-  "Você conta o que está vendendo. O Compor entrega o post pronto, com o texto na arte, e a legenda para colar.",
-  "Criar meu post",
-  "Conte o que você está vendendo",
-  "Seu post, com os seus dados",
-  "Confira antes de baixar",
-  "Baixar o post",
+  "O que você salvou pode virar trabalho.",
+  "Entrar na lista",
+  "Junte referências",
+  "Gere protótipos",
+  "Refine",
   "Copiar a legenda",
-  "Gerador genérico cria do zero. O Compor usa só o que você contou, e você edita tudo o que aparece no post.",
-  "Para o infoprodutor que lança sozinho e não quer reescrever o preço e a data a cada lançamento.",
-  "Preciso de chave de IA?",
-  "Na fase de teste, não.",
-  "Quanto custa?",
-  "Por enquanto, o acesso é por convite durante o teste.",
-  "O Compor inventa informação?",
-  "Não. Ele só usa o que você escreveu.",
-  "Entre na lista e seja dos primeiros a testar.",
+  "O texto visual faz parte da imagem. A legenda do post é separada.",
   "Exemplo ilustrativo",
   "application/ld+json",
   "SoftwareApplication",
   "Organization",
   "og:image",
-  "mailto:we@mathai.com.br",
+  'id="waitlist-form"',
 ];
 
 for (const snippet of required) {
@@ -94,6 +84,9 @@ if (!/aspect-ratio:\s*1080\s*\/\s*1350/.test(css)) {
 if (!files.some((file) => file.endsWith("404.html"))) fail("404.html missing");
 if (!files.some((file) => file.endsWith("og.png"))) fail("og.png missing");
 if (!files.some((file) => file.endsWith("sitemap-index.xml"))) fail("sitemap-index.xml missing");
+if (!files.some((file) => file.endsWith("connector/index.html"))) fail("Connector page missing");
+else if (!readFileSync("dist/connector/index.html", "utf8").includes("Em preparo")) fail("Connector status missing");
+if ((html.match(/data-waitlist-cta/g) ?? []).length !== 3) fail("Expected three waitlist CTA placements");
 
 const robots = readFileSync("dist/robots.txt", "utf8");
 if (!robots.includes("https://compor.mathai.com.br/sitemap-index.xml")) {
@@ -118,12 +111,6 @@ if (token) {
 } else if (html.includes("cloudflareinsights.com") || headers.includes("cloudflareinsights.com")) {
   fail("Web Analytics beacon rendered without CF_WEB_ANALYTICS_TOKEN");
 }
-
-const site = readFileSync("src/data/site.ts", "utf8");
-if (!site.includes("TODO(owner)") || !site.includes("TODO(waitlist)")) {
-  fail("CTA or waitlist TODO missing from site.ts");
-}
-if (!site.includes('CTA_DESTINATION = "waitlist"')) fail("CTA destination constant missing");
 
 if (failures.length) {
   console.error(failures.join("\n"));

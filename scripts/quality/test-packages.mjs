@@ -6,7 +6,7 @@ const root = resolve(import.meta.dirname, '../..');
 const packages = readdirSync(resolve(root, 'packages'), { withFileTypes: true })
   .filter(entry => entry.isDirectory())
   .map(entry => `packages/${entry.name}`);
-packages.push('prototypes/compor-mcp', 'prototypes/behance-references');
+packages.push('prototypes/compor-mcp', 'prototypes/muse-references', 'prototypes/behance-references');
 
 for (const directory of packages) {
   console.log(`Testing ${directory}`);
