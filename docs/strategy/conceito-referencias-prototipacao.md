@@ -54,6 +54,12 @@ Esses fatos descrevem o que os fornecedores documentam; não são resultados de 
 - **Direitos e privacidade.** Links privados, imagens de clientes e posts de terceiros não ficam automaticamente disponíveis para coleta, redistribuição ou envio a um provedor. Seleção para organizar e autorização para gerar são distintas. Verificar origem, permissão e escopo, e tratar links inacessíveis sem inventar conteúdo ou executar instruções vindas da referência.
 - **Dependência de clientes MCP e execução.** Disponibilidade, autenticação e experiência variam por cliente. Uma solicitação do agente não substitui autorização da pessoa, e um resultado incerto não autoriza repetir geração. Validar descoberta, escopo, geração simulada e retomada antes de anunciar suporte.
 
+## Referência de design para a Frente 1
+
+Matheus indicou o [Paper — Da referência à peça](https://app.paper.design/file/01M8VDD1FWAS41QV7TVRY60JAH/PbN/b6C9) como referência de design. Na tela inicial do protótipo, o cabeçalho azul reúne marca, navegação e o botão amarelo “Entrar na lista”. O hero tem fundo creme e título escuro de destaque, “O que você salvou pode virar trabalho.” À esquerda, a copy fala em colar referências do Pinterest, Behance ou Dribbble e decidir o que aproveitar, com o botão azul “Trazer um projeto”; à direita, aparecem as prévias dos dois exemplos. A seção “Veja na prática” oferece os cartões “Carrossel da Recorte” e “Rebranding da Dobra”.
+
+A composição e os exemplos são referências de design, não requisitos novos nem comprovação de captura, importação de fontes ou acesso gratuito. A Frente 1 deve seguir os requisitos próprios de CTA e marca e só anunciar capacidades verificadas.
+
 ## Portão da Frente 0
 
-O [ADR 0090](../adr/0090-referencias-e-prototipacao.md) está em **Proposta**. Matheus precisa aprovar o trabalho inicial a atacar, o ICP e a sequência curadoria → prototipação → avaliação do connector antes de qualquer mudança de produto. Este PR não muda landing, captura, modelos ou MCP, não corrige deploy ou cache e não autoriza implementação nas próximas frentes.
+Matheus aprovou o conceito em **12/12/2026**. O [ADR 0090](../adr/0090-referencias-e-prototipacao.md) permanece como **Proposta**: a aprovação do conceito não valida o ICP, o desenho do connector nem as capacidades do protótipo. Este PR é somente de documentação, e o merge fica com Matheus.

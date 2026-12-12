@@ -29,6 +29,8 @@ A proposta reaproveita o fluxo de criação e permite avaliar a curadoria sem es
 
 ## Verificação e portão
 
-Depois de aprovado o conceito, usar um briefing real e materiais autorizados para observar primeiro se a pessoa consegue colar ou anexar uma referência, explicar a escolha, sair e retomá-la no contexto do trabalho habitual. Avaliar separadamente se o protótipo ajuda a aplicar a direção. Antes de anunciar integração, verificar descoberta e chamadas MCP com dados sintéticos e provedor fake, incluindo coleção vazia, acesso negado e tentativa de resultado incerto. Sem essas evidências, benefício e compatibilidade permanecem hipóteses.
+Matheus aprovou o conceito em **12/12/2026** e indicou o [Paper — Da referência à peça](https://app.paper.design/file/01M8VDD1FWAS41QV7TVRY60JAH/PbN/b6C9) como referência de design. A tela inicial comunica curadoria antes da execução e apresenta dois exemplos ilustrativos, Recorte e Dobra. O desenho orienta a Frente 1, sem provar capacidades nem alterar a ADR 0012.
 
-**Frente 0: somente documentação.** Não há decisão vigente substituída nem autorização de implementação, deploy, publicação, migração ou chamada paga. As próximas frentes aguardam aprovação explícita de Matheus.
+Para validar o benefício, usar um briefing real e materiais autorizados para observar primeiro se a pessoa consegue colar ou anexar uma referência, explicar a escolha, sair e retomá-la no contexto do trabalho habitual. Avaliar separadamente se o protótipo ajuda a aplicar a direção. Antes de anunciar integração, verificar descoberta e chamadas MCP com dados sintéticos e provedor fake, incluindo coleção vazia, acesso negado e tentativa de resultado incerto. Sem essas evidências, benefício e compatibilidade permanecem hipóteses.
+
+**Frente 0: somente documentação.** A aprovação do conceito não ratifica o desenho técnico em proposta. Este PR não substitui decisão vigente nem autoriza deploy, publicação, migração ou chamada paga. O merge fica com Matheus.
