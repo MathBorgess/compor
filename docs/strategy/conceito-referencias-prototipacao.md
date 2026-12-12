@@ -1,0 +1,55 @@
+# Compor: referências e prototipação rápida
+
+## Conceito atual — cinco linhas
+
+1. A tese original é explorar referências e alternativas no navegador, escolher uma direção e produzir um piloto com arte e legenda, preservando autoria e fatos (`README.md@d8d602e`).
+2. A landing no repositório fala com quem lança sozinho um curso, mentoria ou ebook: entrega um post com texto na arte e legenda separada, para revisar antes de baixar (`apps/site/src/data/site.ts@5da8df9`).
+3. O PR #80 abre o compositor no primeiro post e reúne pedido, contexto, referências opcionais e geração no mesmo fluxo (`apps/web/studio/first-post-composer.tsx@e770217`).
+4. O PR #81 torna o compositor a entrada padrão para novos posts: começa com um rascunho local, vincula as referências ao post e permite consultar uma tentativa no post de origem (`docs/adr/0089-compositor-padrao-e-retomada-no-post.md@c999b22`).
+5. O PR #82 otimiza o runtime do navegador; não altera a jornada do compositor nem a copy da landing (`apps/web/next.config.mjs@d8d602e`).
+
+**Fato observado em 12/12/2026:** a [landing pública](https://compor.mathai.com.br/) ainda servia “texto editável”, “Camada de texto” e “sem gerar de novo” no HTML; essas expressões não estão no código de `apps/site` na base consultada. Isso verifica a divergência, não sua causa: deploy e cache não foram investigados. A página informa “Nada é gravado nesta página”; por padrão, a lista usa `mailto:`, não cadastro persistido pelo site. Eventos e waitlist reais ficam fora desta frente (SCRUM-63, conforme o pedido).
+
+**Limite das fontes:** as páginas **1376258** (arquitetura) e **7536652** (mapa competitivo) do Confluence **não foram lidas por falta de integração**. O Jira também não foi consultado. O diagnóstico do produto usa o repositório e o HTML público; o comparativo usa documentação pública dos fornecedores.
+
+## Conceito proposto
+
+**Reúna referências, gere protótipos e refine a direção antes de finalizar a peça.** A pessoa junta imagens, links, posts e materiais de marca em uma coleção e indica o que quer aproveitar de cada referência. No compositor, usa a seleção para pedir um rascunho visual, comparar alternativas e refinar o pedido ou a imagem sem começar do zero. O protótipo é material de revisão, não uma peça automaticamente aprovada ou publicada.
+
+O Compor teria duas entradas para o mesmo fluxo: uma ferramenta para trabalhar diretamente no estúdio e um **connector MCP** para agentes externos, como Claude e ChatGPT, adicionarem ou listarem referências e solicitarem protótipos em nome da pessoa. A coleção e as versões continuam no Compor, para retomar o trabalho no estúdio sem reconstruir o contexto do chat. **Fato no código:** já existe transporte remoto autenticado (`apps/web/handlers/api/mcp/route.ts@d8d602e`); isso não comprova as operações propostas nem compatibilidade com esses clientes. Ambas ainda precisam de validação.
+
+## Para quem
+
+**ICP inicial — hipótese:** designers independentes e pessoas criativas de equipes pequenas que fazem peças para redes sociais com frequência, já recebem referências dispersas (pins, posts salvos, imagens e materiais de marca) e precisam mostrar uma direção antes de investir no acabamento. O primeiro trabalho a testar é: “Tenho um briefing e referências espalhadas; quero chegar a um rascunho que eu possa mostrar e discutir.”
+
+Quem divulga a própria oferta continua atendido pelo fluxo de post. O que muda é o ponto de partida do posicionamento: em vez de começar pelo tipo de oferta (curso, mentoria ou ebook), começa-se pelo trabalho criativo de juntar referências e testar uma direção. O recorte de designers e criativos não é evidência de demanda, disposição a pagar ou ganho de tempo.
+
+## O que muda e o que se mantém
+
+| Muda na proposta | Mantém-se |
+| --- | --- |
+| A coleção de referências vira o ponto de partida; o primeiro resultado procurado é um protótipo para revisão, não um post pronto para publicação. | O compositor é o caminho para gerar e revisar, sem criar um segundo editor. Post segue como primeiro recorte para testar a jornada. |
+| Imagens, links, posts e marca são entradas previstas da coleção; só referências selecionadas e autorizadas orientam o pedido. Isso não implica importar qualquer link ou plataforma. | A pessoa decide quais referências entram, faz o pedido explícito, preserva os fatos do briefing e tem a palavra final sobre o resultado. |
+| O connector é uma nova entrada de distribuição, sujeita à validação cliente a cliente. | Autorização por operação, isolamento por conta e projeto, versões e consulta de tentativas no pedido de origem. Abrir ou listar a coleção não autoriza gerar. |
+| “Refinar” passa a significar ajustar o pedido, a direção ou a própria imagem e criar uma nova versão. | O texto da arte integral continua embutido na imagem; a legenda continua separada. Não há promessa de edição por camada. |
+
+## Comparação com ferramentas no chat
+
+| Produto | Fato documentado pelo fornecedor | Inferência para o Compor |
+| --- | --- | --- |
+| [Canva MCP](https://www.canva.com/ai-connector/) | O Canva anuncia criação e edição de designs no chat, inclusive em ChatGPT e Claude. A [página do MCP](https://www.canva.com/canva-mcp/) descreve arquivos editáveis, vários formatos e uso do Brand Kit. | Ter MCP, aceitar referências ou usar marca não basta como diferencial. A aposta é facilitar a passagem de referências dispersas para uma direção visual comparável, antes do acabamento, sem competir pela amplitude de formatos ou pela edição dos elementos. |
+| [Adobe Express no chat](https://helpx.adobe.com/express/web/add-ons-and-integrations/prompts-for-express-connector.html) | A Adobe documenta descoberta de templates e ajustes de texto, imagens e layout em ChatGPT, Claude, Copilot e Gemini, com possibilidade de continuar no Express. | A aposta do Compor é começar pela coleção e pelo que a pessoa quer extrair dela, não pela escolha de um template. É uma diferença de ponto de partida proposto, não uma afirmação de que o Express não use referências. |
+
+Esses fatos descrevem o que os fornecedores documentam; não são resultados de testes comparativos. A diferenciação só se sustenta se, diante do mesmo briefing, as pessoas conseguirem explicar como as referências orientaram o rascunho e preferirem usar esse fluxo em um trabalho real.
+
+## Riscos e validação
+
+- **Conflito com a ADR 0012.** “Texto editável”, “camada de texto” e corrigir preço ou data sem mudar a arte prometem algo diferente da arte integral. Pela [ADR 0012](../adr/0012-arte-integral-e-deliberacao-adaptativa.md), texto faz parte da arte, a legenda sai separada e a correção visual exige nova geração ou edição da imagem, preservando a versão anterior. Isso pode custar outra tentativa; conferir fatos, grafia e legibilidade antes de aprovar é indispensável. O plano tipado do carrossel ([ADRs 0083](../adr/0083-composicao-e-versoes-de-carrossel.md) e [0084](../adr/0084-arte-raster-por-lamina.md)) tem contrato próprio e não autoriza prometer camadas editáveis na arte integral.
+- **Distribuição e praticidade.** O pedido relata distribuição como gargalo e interface pouco intuitiva como queixa recorrente; não há validação independente desses relatos nesta frente. Mais um lugar para organizar materiais pode acrescentar fricção. Vale observar se a pessoa entende por onde começar, o que foi selecionado e como voltar para revisar um rascunho, sem orientação.
+- **Qualidade e autoria.** Usar referências não garante fidelidade à marca, originalidade ou ausência de “cara de IA”. Comparar rascunhos do mesmo briefing e pedir que designers apontem o que aproveitariam, o que parece genérico e o que exigiria refação. Tratar impressão, preferência e qualidade percebida separadamente de correção factual.
+- **Direitos e privacidade.** Links privados, imagens de clientes e posts de terceiros não ficam automaticamente disponíveis para coleta, redistribuição ou envio a um provedor. Seleção para organizar e autorização para gerar são distintas. Verificar origem, permissão e escopo, e tratar links inacessíveis sem inventar conteúdo ou executar instruções vindas da referência.
+- **Dependência de clientes MCP e execução.** Disponibilidade, autenticação e experiência variam por cliente. Uma solicitação do agente não substitui autorização da pessoa, e um resultado incerto não autoriza repetir geração. Validar descoberta, escopo, geração simulada e retomada antes de anunciar suporte.
+
+## Portão da Frente 0
+
+O [ADR 0090](../adr/0090-referencias-e-prototipacao.md) está em **Proposta**. Matheus precisa aprovar o trabalho inicial a atacar, o ICP e a direção ferramenta + connector antes de qualquer mudança de produto. Este PR não muda landing, captura, modelos ou MCP, não corrige deploy ou cache e não autoriza implementação nas próximas frentes.
