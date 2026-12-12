@@ -221,6 +221,31 @@ test('Workspace preserva conversa, marcações e referências e exporta a arte i
  await page.getByRole('button',{name:'Todos os projetos',exact:true}).click();await page.waitForFunction(()=>window.liveObjectUrls.size===0);
 });
 
+test('Revisão mostra o link para cópia manual quando o navegador bloqueia a área de transferência', {skip:!existsSync(browserPath),timeout:60000},async t=>{
+ const {page,origin,errors,external}=await app(t);
+ const postUrl=`${origin}/projetos/${projectId}/posts/${existingPiece}`;
+ await page.context().grantPermissions(['clipboard-read'],{origin});
+ await page.goto(postUrl);
+ await openEditor(page);
+ await page.getByRole('button',{name:'Revisar post',exact:true}).click();
+ await page.getByText('Vai postar pelo celular? Abra este post no telefone',{exact:true}).click();
+ const link=page.getByRole('textbox',{name:'Link deste post',exact:true});
+ assert.equal(await link.count(),0);
+ assert.equal(await page.evaluate(async()=>(await navigator.permissions.query({name:'clipboard-write'})).state),'denied');
+ await page.getByRole('button',{name:'Copiar link deste post',exact:true}).click();
+ await page.getByText('Selecione e copie o link do post manualmente.',{exact:true}).waitFor();
+ assert.equal(await link.inputValue(),postUrl);
+ assert.equal(await link.getAttribute('readonly'),'');
+ await link.selectText();
+ assert.equal(await link.evaluate(input=>input.value.slice(input.selectionStart,input.selectionEnd)),postUrl);
+ await page.context().grantPermissions(['clipboard-read','clipboard-write'],{origin});
+ await page.getByRole('button',{name:'Copiar link deste post',exact:true}).click();
+ await page.getByRole('button',{name:'Link copiado ✓',exact:true}).waitFor();
+ assert.equal(await link.count(),0);
+ assert.equal(await page.evaluate(()=>navigator.clipboard.readText()),postUrl);
+ assert.deepEqual(external,[]);assert.deepEqual(errors,[]);
+});
+
 test('revalidação de identidade oculta a conta anterior e troca de conta limpa a chave', {skip:!existsSync(browserPath),timeout:60000},async t=>{
  const {page,origin,session,errors}=await app(t);await page.goto(origin);await page.getByRole('button',{name:'Projeto sintético Abrir projeto',exact:true}).click();
  await openEditor(page);await page.getByLabel('Título',{exact:true}).fill('Somente de Alice');await connectOwnOpenAiKey(page,key);

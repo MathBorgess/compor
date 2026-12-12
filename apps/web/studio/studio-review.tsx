@@ -104,7 +104,7 @@ export default function StudioReview({
   const [busy, setBusy] = useState(false);
   const [downloaded, setDownloaded] = useState(false);
   const [copied, setCopied] = useState(false);
-  const [linkCopied, setLinkCopied] = useState(false);
+  const [linkCopyStatus, setLinkCopyStatus] = useState<'copied' | 'manual' | null>(null);
   const [postedLocal, setPostedLocal] = useState(false);
   const [editingCaption,setEditingCaption]=useState(false);
   const controlsBusy=busy||saving||composing||uploadingArt;
@@ -142,10 +142,10 @@ export default function StudioReview({
     setBusy(false);
     setDownloaded(false);
     setCopied(false);
-    setLinkCopied(false);
+    setLinkCopyStatus(null);
     setNotice("");
     return () => { generation.current++; };
-  }, [base, draft?.pieceId, draft?.baseVersion, filenameTitle, format, frames, frameBlobs, caption]);
+  }, [base, draft?.pieceId, draft?.baseVersion, filenameTitle, format, frames, frameBlobs, caption, postUrl]);
 
   function triggerDownload(file: Blob, filename: string, current: number) {
     if (current !== generation.current) return false;
@@ -259,6 +259,23 @@ export default function StudioReview({
       }
     } catch {
       if (current === generation.current) setNotice("Selecione e copie a legenda manualmente.");
+    }
+  }
+
+  async function copyPostLink() {
+    if (!postUrl) return;
+    const current = generation.current;
+    try {
+      await navigator.clipboard.writeText(postUrl);
+      if (current === generation.current) {
+        setLinkCopyStatus('copied');
+        setNotice("Link do post copiado.");
+      }
+    } catch {
+      if (current === generation.current) {
+        setLinkCopyStatus('manual');
+        setNotice("Selecione e copie o link do post manualmente.");
+      }
     }
   }
 
@@ -458,15 +475,13 @@ export default function StudioReview({
             <button
               type="button"
               className="studio-button-secondary"
-              onClick={() => {
-                void navigator.clipboard.writeText(postUrl).then(() => {
-                  setLinkCopied(true);
-                  setNotice("Link do post copiado.");
-                });
-              }}
+              onClick={copyPostLink}
             >
-              {linkCopied ? 'Link copiado ✓' : 'Copiar link deste post'}
+              {linkCopyStatus === 'copied' ? 'Link copiado ✓' : 'Copiar link deste post'}
             </button>
+            {linkCopyStatus === 'manual' && (
+              <input className="studio-review-caption" type="text" aria-label="Link deste post" value={postUrl} readOnly />
+            )}
           </div>
         </details>
       )}
