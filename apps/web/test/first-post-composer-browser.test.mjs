@@ -224,6 +224,19 @@ for (const variant of [
 
   const message = composer.getByLabel('O que você quer criar?', { exact: true });
   await message.fill(requestText);
+  const projectContext = composer.getByRole('group', { name: 'Contexto do projeto', exact: true });
+  const scopeHint = 'Oferta e público valem para todos os posts deste projeto.';
+  const editContext = composer.getByRole('button', { name: 'Editar oferta e público', exact: true });
+  assert.equal(await composer.getByRole('heading', { name: 'Contexto do projeto', exact: true }).isVisible(), true);
+  assert.equal(await composer.getByText(scopeHint, { exact: true }).isVisible(), true);
+  assert.equal(await editContext.getAttribute('aria-expanded'), 'false');
+  assert.equal(await projectContext.isVisible(), false);
+  await editContext.click();
+  assert.equal(await projectContext.getByRole('textbox', { name: 'Oferta', exact: true }).isVisible(), true);
+  assert.equal(await projectContext.getByRole('textbox', { name: 'Público', exact: true }).isVisible(), true);
+  assert.ok(await projectContext.getAttribute('aria-describedby'));
+  await composer.getByRole('button', { name: 'Fechar oferta e público', exact: true }).click();
+  assert.equal(await editContext.getAttribute('aria-expanded'), 'false');
   await composer.getByRole('button', { name: 'Sugerir contexto', exact: true }).click();
   assert.equal(await composer.getByRole('textbox', { name: 'Oferta', exact: true }).inputValue(), 'meu curso de encadernação');
   const audience = composer.getByRole('textbox', { name: 'Público', exact: true });

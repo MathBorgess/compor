@@ -2,6 +2,7 @@
 
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import styles from './first-post-composer.module.css';
+import StudioIcon from './studio-icon';
 
 export type FirstPostUploadRole = 'reference' | 'product';
 
@@ -98,6 +99,7 @@ export default function FirstPostComposer({
   notice, previewStatus,
 }: FirstPostComposerProps) {
   const headingId = useId(), messageId = useId(), nameId = useId(), contextId = useId(), dialogId = useId(), previewId = useId();
+  const contextHeadingId = useId(), contextDescriptionId = useId();
   const rootRef = useRef<HTMLDivElement>(null);
   const addRef = useRef<HTMLButtonElement>(null);
   const dialogRef = useRef<HTMLDialogElement>(null);
@@ -185,21 +187,29 @@ export default function FirstPostComposer({
                 maxLength={4000} rows={3} placeholder="Ex.: Divulgar meu curso de encadernação para iniciantes." />
             </div>}
 
-            {!locked && <div className="first-post-composer__inline-actions">
-              {onSuggestContext && <button type="button" className="studio-button-secondary" onClick={() => {
-                setEditingContext(true);
-                onSuggestContext();
-              }}>Sugerir contexto</button>}
-              <button type="button" className="studio-button-secondary studio-button-quiet"
-                aria-controls={contextId} aria-expanded={showContext} onClick={() => setEditingContext(value => !value)}>
-                {showContext ? 'Fechar oferta e público' : 'Editar oferta e público'}
-              </button>
+            {!locked && <div className="first-post-composer__project-context">
+              <div className="first-post-composer__project-context-header">
+                <div className="first-post-composer__project-context-copy">
+                  <h3 id={contextHeadingId}><StudioIcon name="project" size={18} /> Contexto do projeto</h3>
+                  <p id={contextDescriptionId}>Oferta e público valem para todos os posts deste projeto.</p>
+                </div>
+                <div className="first-post-composer__inline-actions">
+                  {onSuggestContext && <button type="button" className="studio-button-secondary" onClick={() => {
+                    setEditingContext(true);
+                    onSuggestContext();
+                  }}>Sugerir contexto</button>}
+                  <button type="button" className="studio-button-secondary studio-button-quiet"
+                    aria-controls={contextId} aria-expanded={showContext} onClick={() => setEditingContext(value => !value)}>
+                    {showContext ? 'Fechar oferta e público' : 'Editar oferta e público'}
+                  </button>
+                </div>
+              </div>
+              <div id={contextId} className="first-post-composer__context" role="group"
+                aria-labelledby={contextHeadingId} aria-describedby={contextDescriptionId} hidden={!showContext}>
+                <label className="first-post-composer__context-field">Oferta <input value={offer} onChange={event => onOfferChange(event.target.value)} placeholder="O que você oferece" /></label>
+                <label className="first-post-composer__context-field">Público <input value={audience} onChange={event => onAudienceChange(event.target.value)} placeholder="Quem você quer alcançar" /></label>
+              </div>
             </div>}
-
-            <div id={contextId} className="first-post-composer__context" hidden={!showContext}>
-              <label className="first-post-composer__context-field">Oferta <input value={offer} onChange={event => onOfferChange(event.target.value)} placeholder="O que você oferece" /></label>
-              <label className="first-post-composer__context-field">Público <input value={audience} onChange={event => onAudienceChange(event.target.value)} placeholder="Quem você quer alcançar" /></label>
-            </div>
             {details}
 
             {(!locked || materials.length > 0) && <div className="first-post-composer__materials">

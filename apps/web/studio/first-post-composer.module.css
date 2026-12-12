@@ -62,10 +62,26 @@
 :where(.root) :global(.first-post-composer__field) textarea { min-height: 96px; resize: vertical; }
 :where(.root) :global(.first-post-composer__format) label { display: grid; min-width: 0; gap: 6px; }
 :where(.root) :global(.first-post-composer__format) label + label { margin-top: 10px; }
-:where(.root) :global(.first-post-composer__context) { display: grid; gap: 8px; }
+:where(.root) :global(.first-post-composer__project-context) {
+  display: grid;
+  min-width: 0;
+  gap: 12px;
+  padding: 12px;
+  border-radius: 12px;
+  background: var(--studio-blue-tint);
+}
+:where(.root) :global(.first-post-composer__project-context-header) { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; }
+:where(.root) :global(.first-post-composer__project-context-copy) { display: grid; gap: 3px; }
+:where(.root) :global(.first-post-composer__project-context-copy) h3 { display: flex; align-items: center; gap: 6px; color: var(--studio-cobalt); font-size: 16px; }
+:where(.root) :global(.first-post-composer__project-context-copy) svg { flex: none; }
+:where(.root) :global(.first-post-composer__project-context-copy) p { color: var(--studio-muted); font-size: 13px; }
+:where(.root) :global(.first-post-composer__project-context-header) :global(.studio-button-quiet) { padding-inline: 8px; }
+:where(.root) :global(.first-post-composer__context) { display: grid; gap: 8px; padding-top: 12px; border-top: 1px solid var(--studio-line); }
 :where(.root) :global(.first-post-composer__context)[hidden] { display: none; }
 :where(.root) :global(.first-post-composer__context-field) { grid-template-columns: 60px minmax(0, 1fr); align-items: center; }
-:where(.root) :global(.first-post-composer__context-field) input { background: #faf8f2; }
+@container (max-width: 480px) {
+  :where(.root) :global(.first-post-composer__context-field) { grid-template-columns: minmax(0, 1fr); }
+}
 
 :where(.root) :global(.first-post-composer__materials-header), :where(.root) :global(.first-post-composer__inline-actions), :where(.root) :global(.first-post-composer__preview-header), :where(.root) :global(.first-post-composer__dialog-header), :where(.root) :global(.first-post-composer__dialog-footer) {
   display: flex;
