@@ -6,6 +6,7 @@
     "node": ">=22.13.1"
   },
   "scripts": {
+    "poc:check": "eslint prototypes/compor-mcp/src/references_stdio.ts prototypes/compor-mcp/src/tools/agent_intake.ts prototypes/compor-mcp/src/tools/reference_sources.ts \"prototypes/compor-mcp/src/providers/{behance_import,muse_import,pinterest_import}.ts\" \"prototypes/compor-mcp/test/{agent-intake,behance-import,muse-import,pinterest-import,references-stdio}.test.mjs\" --max-warnings=0 && npm --prefix prototypes/compor-mcp test",
     "quality:lint": "eslint apps/web/studio apps/web/handlers apps/web/pages apps/web/lib apps/web/proxy.ts \"packages/*/src/**/*.{js,mjs,ts}\" scripts/quality scripts/verification --max-warnings=0",
     "quality:maintenance": "node scripts/quality/maintainability.mjs",
     "quality:unit": "node scripts/quality/test-packages.mjs",
