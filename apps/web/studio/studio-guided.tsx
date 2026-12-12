@@ -37,21 +37,34 @@ export function ProjectAI({preference,source,available,canUseAI,keyInput,continu
   const ready=preference==='default'?source==='default'&&available:preference==='byok'&&source==='byok'&&canUseAI;
   return <section className="studio-panel guided-question"><p className="studio-eyebrow">COMO VOCÊ QUER CRIAR</p><h2>Escolha sua IA</h2><p>Use o que o Compor oferece ou conecte sua própria chave OpenAI.</p><ReviewDisclosureBadge /><div className="guided-options"><button type="button" className="studio-project-card" aria-pressed={preference==='default'} disabled={!available} onClick={onDefault}><strong>Usar a IA do Compor</strong><span>{available?'Disponível para este projeto':'Indisponível no momento'}</span></button><button type="button" className="studio-project-card" aria-pressed={preference==='byok'} onClick={onOwn}><strong>Usar minha chave</strong><span>Conectar uma chave OpenAI</span></button></div>{preference==='byok'&&<div className="guided-key">{keyInput}{source==='byok'&&<button type="button" className="studio-button-secondary" onClick={onRemove}>Remover chave</button>}</div>}<p className="studio-hint">Escolher a IA não gera imagens. A criação começa quando você fizer um pedido.</p><div className="guided-actions"><button type="button" className="studio-button-secondary" onClick={onBack}>Voltar</button><button type="button" className="studio-button" disabled={!ready} onClick={onContinue}>{continueLabel}</button><button type="button" className="studio-button-secondary" onClick={onSkip}>Escolher depois</button></div></section>;
 }
-function PostCardThumb({pieceId,version,loadThumbnail}:{pieceId:string;version:number;loadThumbnail?:(pieceId:string,version:number)=>Promise<Blob|null>}) {
-  const [blob,setBlob]=useState<Blob|null>(null);
+type LoadThumbnail=(pieceId:string,version:number,signal:AbortSignal)=>Promise<Blob|null>;
+
+function PostCardThumb({pieceId,version,loadThumbnail}:{pieceId:string;version:number;loadThumbnail:LoadThumbnail}) {
+  const slot=useRef<HTMLSpanElement>(null);
+  const [visible,setVisible]=useState(false);
+  const [blob,setBlob]=useState<Blob|null|undefined>(undefined);
   const loader=useRef(loadThumbnail);loader.current=loadThumbnail;
   useEffect(()=>{
-    if(!loader.current){setBlob(null);return;}
-    let live=true;
-    loader.current(pieceId,version).then(file=>{if(live)setBlob(file);}).catch(()=>{if(live)setBlob(null);});
-    return()=>{live=false;};
-  },[pieceId,version]);
-  const url=useObjectUrl(blob);
-  if(!url)return null;
-  return <span className="guided-post-card-thumb" aria-hidden="true"><img src={url} alt="" /></span>;
+    if(!slot.current)return;
+    if(typeof IntersectionObserver==='undefined'){setVisible(true);return;}
+    const observer=new IntersectionObserver(entries=>{
+      if(entries.some(entry=>entry.isIntersecting)){observer.disconnect();setVisible(true);}
+    });
+    observer.observe(slot.current);
+    return()=>observer.disconnect();
+  },[]);
+  useEffect(()=>{
+    if(!visible)return;
+    const request=new AbortController();
+    loader.current(pieceId,version,request.signal).then(file=>{if(!request.signal.aborted)setBlob(file);}).catch(()=>{if(!request.signal.aborted)setBlob(null);});
+    return()=>request.abort();
+  },[pieceId,version,visible]);
+  const url=useObjectUrl(blob??null);
+  if(blob===null)return null;
+  return <span ref={slot} className="guided-post-card-thumb" aria-hidden="true">{url&&<img src={url} alt="" decoding="async" onError={()=>setBlob(null)}/>}</span>;
 }
 
-export function ProjectPosts({state,versions,posts,loadThumbnail,onOpen,onNew,onDelete}:{state:StudioState;versions:PieceVersion[];posts:PostRecord[];loadThumbnail?:(pieceId:string,version:number)=>Promise<Blob|null>;onOpen:(id:string)=>void;onNew:()=>void;onDelete:(id:string,name:string)=>void}) {
+export function ProjectPosts({state,versions,posts,loadThumbnail,onOpen,onNew,onDelete}:{state:StudioState;versions:PieceVersion[];posts:PostRecord[];loadThumbnail?:LoadThumbnail;onOpen:(id:string)=>void;onNew:()=>void;onDelete:(id:string,name:string)=>void}) {
   const [feedView,setFeedView]=useState(false);
   const ids=[...new Set([...postIds(state),...versions.map(item=>item.piece_id),...posts.map(item=>item.pieceId)])].filter(id=>!state.posts[id]?.deleted&&!posts.some(post=>post.pieceId===id&&post.deleted));
   const items=ids.map((id,index)=>{
@@ -66,7 +79,7 @@ export function ProjectPosts({state,versions,posts,loadThumbnail,onOpen,onNew,on
   const readyCount=items.filter(item=>item.approved).length;
   const inProgressCount=items.length-readyCount;
   return <section className="guided-posts"><div className="guided-heading"><div><h2>Posts do projeto</h2><p>Cada post tem seu nome, sua conversa e suas versões.</p>{items.length>0&&<p className="guided-posts-summary" role="status">{readyCount} {readyCount===1?'pronto para postar':'prontos para postar'} · {inProgressCount} em criação</p>}</div><div className="guided-actions">{items.length>1&&<div className="guided-view-toggle" role="group" aria-label="Visualização dos posts"><button type="button" className="studio-button-secondary guided-chip" aria-pressed={!feedView} onClick={()=>setFeedView(false)}>Cartões</button><button type="button" className="studio-button-secondary guided-chip" aria-pressed={feedView} onClick={()=>setFeedView(true)}>Grade do feed (3×)</button></div>}<button type="button" className="studio-button" onClick={onNew}>Criar novo post</button></div></div>{ids.length===0&&<p>Seu projeto está preparado e ainda não tem posts. Clique em Criar novo post para preparar a primeira peça.</p>}<div className="studio-project-grid" data-view={feedView?'feed':'cards'}>{items.map(item=>(
-    <div className="studio-project-entry" key={item.id}><button className="studio-project-card" onClick={()=>onOpen(item.id)} aria-current={state.selection?.pieceId===item.id?'true':undefined}><PostCardThumb pieceId={item.id} version={item.thumbVersion} loadThumbnail={loadThumbnail}/><strong id={`piece-title-${item.id}`} className="studio-truncate" title={item.name}>{item.name}</strong><span data-status={item.approved?'approved':item.cleanSaved?'saved':'draft'}>{item.statusLabel}</span><span>{!item.prepared?'Continuar preparação':'Abrir post e conversa'}</span></button><button type="button" className="studio-project-delete" aria-label="Excluir post" aria-describedby={`piece-title-${item.id}`} title={item.pending?'Conclua ou verifique o pedido pendente antes de excluir':'Excluir post'} disabled={item.pending} onClick={()=>onDelete(item.id,item.name)}><StudioIcon name="delete" size={20}/></button></div>
+    <div className="studio-project-entry" key={item.id}><button className="studio-project-card" onClick={()=>onOpen(item.id)} aria-current={state.selection?.pieceId===item.id?'true':undefined}>{loadThumbnail&&<PostCardThumb key={item.thumbVersion} pieceId={item.id} version={item.thumbVersion} loadThumbnail={loadThumbnail}/>}<strong id={`piece-title-${item.id}`} className="studio-truncate" title={item.name}>{item.name}</strong><span data-status={item.approved?'approved':item.cleanSaved?'saved':'draft'}>{item.statusLabel}</span><span>{!item.prepared?'Continuar preparação':'Abrir post e conversa'}</span></button><button type="button" className="studio-project-delete" aria-label="Excluir post" aria-describedby={`piece-title-${item.id}`} title={item.pending?'Conclua ou verifique o pedido pendente antes de excluir':'Excluir post'} disabled={item.pending} onClick={()=>onDelete(item.id,item.name)}><StudioIcon name="delete" size={20}/></button></div>
   ))}</div></section>;
 }
 export function GuidedWorkspace({chat,artwork,intro,onManual,chatMinimized,onChatMinimizedChange}:{chat:ReactNode;artwork:ReactNode;intro:boolean;onManual:()=>void;chatMinimized:boolean;onChatMinimizedChange:(value:boolean)=>void}) {

@@ -35,6 +35,7 @@ import {sha256Hex} from '../lib/browser-bytes.ts';
 import {samePieceContent,setDraftCarouselArt,setDraftCarouselRender} from '../lib/studio-state.ts';
 import {bindVersionImage, lookupVersionImage, publishVersionPng, readVersionImage} from '../lib/piece-version-image.ts';
 import {fetchPrivateImage} from '../lib/private-image-fetch.ts';
+import {readPostThumbnail} from '../lib/post-thumbnail.ts';
 import {composeStudioPng} from '../lib/studio-compose.ts';
 import {studioImageDimensions} from '../lib/studio-image.ts';
 import {createReferenceSelectionCoordinator,type ReferenceAdoptionReview} from '../lib/reference-selection-coordinator.ts';
@@ -937,6 +938,7 @@ function ProjectStudio({
   const visibleFrameBlobs=!draft?.content.carouselPlan || (receiptKey&&loadedCarousel===receiptKey) ? frameBlobs : {};
   const draftFrameIds = (draft?.content.frames ?? []).map(frame => frame.id).join(',');
   const draftFrameAssets = (draft?.content.frames ?? []).map(frame => frame.assetId ?? '').join(',');
+  const inPostCatalog = s?.workflow.view==='posts';
   useEffect(() => {
     const frames = draft?.content.frames ?? [];
     if (!frames.length) {
@@ -947,6 +949,7 @@ function ProjectStudio({
     setActiveFrameId(current => current && frames.some(frame => frame.id === current) ? current : frames[0].id);
   }, [draft?.pieceId, draft?.baseVersion, draftFrameIds]);
   useEffect(() => {
+    if (inPostCatalog) return;
     setBase(null);
     setFrameBlobs({});
     const loadGeneration=++baseLoadGeneration.current;
@@ -988,7 +991,7 @@ function ProjectStudio({
     return () => {
       live = false;
     };
-  }, [draft?.pieceId, draft?.baseVersion, draftFrameIds, draftFrameAssets, draft?.content.carouselPlan!==undefined, receiptKey]);
+  }, [draft?.pieceId, draft?.baseVersion, draftFrameIds, draftFrameAssets, draft?.content.carouselPlan!==undefined, receiptKey, inPostCatalog]);
   async function useBase({ blob, pieceId, version, frameId, assetId, creationContext }:ImageSelection) {
     baseLoadGeneration.current++;
     try {
@@ -2332,7 +2335,7 @@ function ProjectStudio({
       {onReturnToDraft&&!composer&&stage==='studio'&&<button type="button" className="studio-button-secondary" onClick={()=>{void returnToDraft();}}>Voltar ao rascunho</button>}
       {pendingTurn&&!preparing&&!composer&&!viewingPendingConversation&&<p className="studio-hint" role="status">Há um pedido ainda não confirmado. <button type="button" onClick={()=>{if(!pendingTurn.context.conversationId){setSettings('history');}else if(pendingTurn.context.conversationId==='references'){setReferenceScope('references');setSettings('references');}else{setChatMinimized(false);openPost(pendingTurn.context.pieceId);}}}>Abrir a conversa desse pedido</button></p>}
       {preparing&&s.workflow.phase!=='references'&&<><PreparationSteps phase={s.workflow.phase}/>{s.workflow.phase==='context'?<ProjectQuestions state={s} defaultAvailable={defaultAvailable} canSkipToPost={defaultAvailable||canUseAI} aiBadgeLabel={credentialSource==='byok'&&canUseAI?'✦ Sua chave OpenAI conectada':defaultAvailable?'✦ IA do Compor incluída':undefined} onChange={patch=>local.change(value=>updateWorkflow(updateBrief(value,patch),{contextStarted:true}))} onStep={contextStep=>local.change(value=>updateWorkflow(value,{contextStep}))} onContinue={()=>local.change(value=>updateWorkflow(value,{phase:'ai'}))} onSkipToPost={()=>prepareInitialComposer(credentialSource)}/>:aiPanel}</>}
-      {!preparing&&s.workflow.view==='posts'&&<ProjectPosts state={s} versions={versions} posts={postRecords} loadThumbnail={async(pieceId,version)=>await workingImage(pieceId,version)??(version>=1?await canonicalImage(pieceId,version).catch(()=>null):null)} onOpen={openPost} onNew={()=>newPost()} onDelete={(pieceId,name)=>{setPostDeleteError('');setPostDeleteTarget({pieceId,name});}}/>}
+      {!preparing&&inPostCatalog&&<ProjectPosts state={s} versions={versions} posts={postRecords} loadThumbnail={async(pieceId,version,signal)=>await workingImage(pieceId,version)??readPostThumbnail(project.id,pieceId,version,signal)} onOpen={openPost} onNew={()=>newPost()} onDelete={(pieceId,name)=>{setPostDeleteError('');setPostDeleteTarget({pieceId,name});}}/>}
       <div className="guided-post-host" hidden={preparing||s.workflow.view==='posts'} style={{height:'100%',minHeight:0,overflowY:preparingPost?'auto':undefined}}>{postPreparation}{composer}<div className="studio-workspace-view" data-active={!preparing&&!referencesOpen&&s.workflow.view!=='posts'&&!preparingPost&&!composer} hidden={preparingPost||Boolean(composer)} style={{height:'100%',minHeight:0}}><GuidedWorkspace chat={chats} artwork={artwork} intro={intro} chatMinimized={chatMinimized} onChatMinimizedChange={setChatMinimized} onManual={()=>local.change(value=>updateWorkflow(value,{view:'studio'}))}/></div></div>
     </div>
   </>;
