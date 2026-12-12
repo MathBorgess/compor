@@ -5,6 +5,7 @@ import type { PieceFrame, PostFormat, StudioDraft } from "../lib/studio-domain";
 import { createStudioZip } from '../lib/studio-zip';
 import { composeStudioPng } from "../lib/studio-compose";
 import { postFormatOption } from "../lib/studio-post-formats";
+import ReviewArtPreview from "./review-art-preview";
 import { errorMessage } from "./studio-ui-types";
 import { useObjectUrl } from './use-object-url.ts';
 
@@ -39,10 +40,11 @@ function FrameReviewCard({
         <strong>{frame.position}. {frame.role || `Lâmina ${frame.position}`}</strong>
       </header>
       {url ? (
-        <img
+        <ReviewArtPreview
+          key={url}
           src={url}
-          className="studio-export-preview"
           alt={alt ?? `Prévia da lâmina ${frame.position}`}
+          frame={frame.position}
         />
       ) : (
         <p className="studio-hint">Imagem desta lâmina ainda não disponível.</p>
@@ -373,10 +375,10 @@ export default function StudioReview({
           ))}
         </div>
       ) : url ? (
-        <img
+        <ReviewArtPreview
+          key={url}
           src={url}
-          className="studio-export-preview"
-          data-format={format}
+          format={format}
           alt="Prévia da arte integral, sem textos adicionados pelo aplicativo"
         />
       ) : (

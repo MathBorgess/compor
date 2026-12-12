@@ -198,6 +198,14 @@ test('formatos, Voz da marca e download completo do carrossel funcionam sem gera
     assert.equal(await archiveButton.isDisabled(), true);
     await page.getByText('Carrossel incompleto. 1 de 5 lâminas disponíveis. Faltam 2, 3, 4, 5.', {exact:true}).waitFor();
     assert.equal(await button('Baixar lâmina 2').isDisabled(), true);
+    assert.equal(await button('Ampliar lâmina 2').count(), 0);
+    await button('Ampliar lâmina 1').click();
+    const viewer = page.getByRole('dialog', { name: 'Visualizar arte', exact: true });
+    assert.equal(
+      await viewer.getByRole('img', { name: 'Prévia da lâmina 1', exact: true }).getAttribute('src'),
+      await page.locator('.studio-review-frame-card img').first().getAttribute('src'),
+    );
+    await viewer.getByRole('button', { name: 'Fechar visualização', exact: true }).click();
     await page.getByText('Prévia da capa no perfil', {exact:true}).click();
     const cover = page.getByRole('img', {name:'Capa do carrossel com recorte central de perfil em 3:4'});
     assert.equal(await cover.evaluate(image => getComputedStyle(image).aspectRatio), '3 / 4');
