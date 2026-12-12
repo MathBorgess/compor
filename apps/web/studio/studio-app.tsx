@@ -4,6 +4,7 @@ import { useCallback, useEffect, useEffectEvent, useRef, useState, type ReactNod
 import {StudioAppShell, StudioPanel } from "./studio-shell";
 import { useFirstPostReview, useStudioNavigation, useStudioPostAddress } from "./use-studio-navigation";
 import {useProjectNameDisclosure} from "./project-name-tooltip";
+import {recordEvent} from "../lib/product-events";
 import PersonaStep from "./persona-step";
 import StudioDirection from "./studio-direction";
 import StudioEditor from "./studio-editor";
@@ -164,6 +165,9 @@ export default function StudioApp({
   const deleteLock=useRef(false);
   const seq = useRef(0);
   const focusCreate = useRef(false);
+  const collectionRequested = useRef(false);
+  const [collectionProject, setCollectionProject] = useState<string|null>(null);
+  useEffect(() => { recordEvent("page_view"); }, []);
   const [route, navigate] = useStudioRoute();
   const selectedRoute = useRef<StudioRoute>(rootRoute);
   const leaveGuard = useRef<{projectId:string;guard:()=>Promise<boolean>}|null>(null);
@@ -298,6 +302,8 @@ export default function StudioApp({
     try {
       const project = await createStudioProject(projectName.trim());
       setProjects((items) => [...items, project]);
+      setCollectionProject(collectionRequested.current ? project.id : null);
+      collectionRequested.current = false;
       openProject(project, true);
       setProjectName("");
       setState("ready");
@@ -363,6 +369,7 @@ export default function StudioApp({
         onRemoveKey={onRemoveKey}
         initialObjective=""
         initialPrepare={createdProjectId===selected.id}
+        openCollection={createdProjectId===selected.id&&collectionProject===selected.id}
       />
     );
   if (!route || (route.projectId && state !== "error"))
@@ -401,6 +408,11 @@ export default function StudioApp({
       <section className="studio-starter" aria-labelledby="starter-title">
         <h2 id="starter-title">{hasProjects?'Novo projeto':'Comece um projeto'}</h2>
         <p>Você prepara o projeto uma vez e cada post nasce dele. Nenhuma imagem é gerada até você pedir.</p>
+        <button type="button" className="studio-button-secondary" onClick={() => {
+          collectionRequested.current = true;
+          document.getElementById("studio-project-name")?.focus();
+        }}>Nova coleção de referências</button>
+        <p className="studio-hint">Dê um nome ao projeto para reunir imagens e links no compositor.</p>
         <ol className="studio-home-steps" aria-label="Etapas de um projeto">
           {homeSteps.map(([label,detail],index)=><li key={label} aria-current={index===0?'step':undefined}><span aria-hidden="true">{index+1}</span><strong>{label}</strong><small>{detail}</small></li>)}
         </ol>
@@ -420,6 +432,7 @@ export default function StudioApp({
 }
 
 function ProjectStudio({
+  openCollection,
   userId,
   project,
   projects,
@@ -459,7 +472,7 @@ function ProjectStudio({
   onOpenProfile,
   onRequestDelete,
   accountOverlays,
-}: ProjectStudioProps) {
+}: ProjectStudioProps & {openCollection:boolean}) {
   const session = useStudioState({ userId, projectId: project.id, prepare:initialPrepare,projectIdea:initialObjective }), s=session.state;
   const local = {...session,get:():StudioState=>{const value=session.get();if(!value)throw Error("O estúdio ainda está carregando.");return value;}};
   const [projectIntent, setProjectIntent] = useState(false);
@@ -572,11 +585,12 @@ function ProjectStudio({
   }
   async function visualAuthorityHeaders(scope:VisualAuthorityScope,manifest:VisualInputManifest){if(!await checkReferenceAuthority())throw Error('reference_authority_unavailable');const headers=await visualAuthority(scope).headers(scope,manifest);if(!await checkReferenceAuthority())throw Error('reference_authority_unavailable');assertReferenceVisualCapability(userId,manifest,headers);return headers;}
   async function coordinateSelection(selection:{kind:'select';reference:StudioReference;target:string}|{kind:'unselect';id:string;target:string}){
-    if(!referenceAuthorityEnabled){const result=selection.kind==='select'?journey.selectReference(selection.reference,selection.target):journey.unselectReference(selection.id,selection.target);if(!result)throw Error('studio_unavailable');await session.flush();return;}
+    const added=selection.kind==='select'&&!effectiveReferences(local.get(),selection.target).some(item=>item.id===selection.reference.id);
+    if(!referenceAuthorityEnabled){const result=selection.kind==='select'?journey.selectReference(selection.reference,selection.target):journey.unselectReference(selection.id,selection.target);if(!result)throw Error('studio_unavailable');await session.flush();if(added)recordEvent('reference_added');return;}
     if(authorityLock.current||authorityCurrent.current!=='ready'||!isAuthenticated())throw Error('reference_authority_unavailable');
     authorityLock.current=true;reportAuthority('pending');
     let completed=false;
-    try{const result=await session.coordinateReference(selection,()=>active.current&&isAuthenticated());completed=true;reportAuthority(result.status);if(result.status!=='ready')throw Error('reference_authority_unconfirmed');}
+    try{const result=await session.coordinateReference(selection,()=>active.current&&isAuthenticated());completed=true;reportAuthority(result.status);if(result.status!=='ready')throw Error('reference_authority_unconfirmed');if(added)recordEvent('reference_added');}
     catch(error){if(!completed)reportAuthority('unavailable');throw error;}
     finally{authorityLock.current=false;}
   }
@@ -1043,6 +1057,7 @@ function ProjectStudio({
       }
       else if (active.current)
         setNotice("A imagem está preservada no rascunho da versão de origem.");
+      if (creationContext && assetId && shown === blob) recordEvent('prototype_generated');
       return true;
     } catch {
       if (active.current)
@@ -1060,6 +1075,15 @@ function ProjectStudio({
     prepareInitialComposer(credentialSource);
   });
   useEffect(()=>{if(!session.loading)bootstrapFirstPost();},[session.loading,s?.workflow.phase,initialPrepare]);
+
+  const collectionOpened=useRef(false);
+  const showNewCollection=useEffectEvent(()=>{
+    if(!openCollection||collectionOpened.current||!inFirstComposer||!stageRestored||!draft)return;
+    collectionOpened.current=true;
+    setReferenceScope(draft.pieceId);
+    setSettings('references','composer');
+  });
+  useEffect(()=>{showNewCollection();},[openCollection,inFirstComposer,stageRestored,draft?.pieceId]);
 
   function prepareInitialComposer(preference:StudioState['workflow']['aiPreference']){
     local.change(value=>updateWorkflow(value,{aiPreference:preference,phase:'ready'}));
@@ -2057,6 +2081,7 @@ function ProjectStudio({
       </>
     : <ReviewDisclosureBadge compact />;
   const renderReferencePanel=(embedded=false)=><ReferencePanel embedded={embedded} entry={preparing?'preparation':draft&&referenceScope!=='references'?'post':'project'} projectTitle={projectDetails.title} selectionCount={scopedReferences.length+(embedded&&composerReferences.picked?1:0)} selectionWaiting={Boolean(referenceWaits[referenceScope])} needsResponse={exploration.awaitingAnswer||exploration.awaitingFeedback} projectWide={referenceScope==='references'} continueDisabled={referenceTransition||referenceUploading}
+    onAddLink={embedded?addComposerLink:undefined}
     onUpload={files=>{void addFiles(files);}} uploadDisabled={referenceTransition||referenceUploading||selectionBlocked} uploadStatus={referenceUploading?'Adicionando imagens à seleção…':referenceUploadFeedback?.scope===referenceScope?referenceUploadFeedback.message:undefined} selectionStatus={authorityPanel} recovery={parallelRecovery}
     onRequestProposals={requestProposals} proposalsDisabled={referenceTransition||referenceUploading||selectionBlocked||Boolean(proposalBlock)||proposalsRunning} proposalBlock={proposalBlock} proposalDisclosure={proposalDisclosure} proposalsRunning={proposalsRunning} proposalsLocked={proposalsLocked} onPauseProposals={()=>{proposalRequest.current.sequence++;proposalRequest.current.pending=false;setProposalCheck(null);setParallelGesture(null);exploration.pause();}} proposalPhase={exploration.phase} proposalProgress={exploration.progress} proposalStatus={referenceTransition?'Preservando a proposta para o post…':serialInspection?.scope===referenceScope&&proposalBlock?serialInspection.message:checkingProposal||parallelGesture!==null?'Verificando as condições para gerar propostas…':proposalsLocked&&usingParallel&&confirmedProposals>0?`${confirmedProposals} de 3 imagens confirmadas.`:explorationRequested?exploration.status:undefined} onScope={!embedded&&!preparing&&draft?wide=>{if(referenceUploadLock.current)return;exploration.pause();setExplorationRequested(false);setReferenceScope(wide?'references':draft.pieceId);}:undefined}
     selection={<>{referenceAuthorityEnabled&&!selectionBlocked&&<p>Seleção de referências confirmada.</p>}<ReferenceSelectionTray items={scopedReferences.map(reference=>({...reference,url:references.find(item=>item.id===reference.id)?.url,scopeLabel:s.projectReferenceIds.includes(reference.id)?'Do projeto':'Deste post',removeLabel:referenceScope==='references'?'Remover do projeto':s.projectReferenceIds.includes(reference.id)?'Deixar de usar neste post':'Remover deste post',...(referenceScope!=='references'&&!s.projectReferenceIds.includes(reference.id)?{onShare:()=>{void selectExistingReference(reference,'references').catch(()=>setNotice('Não foi possível confirmar o compartilhamento.'));}}:{})}))} availableShared={referenceScope==='references'?[]:s.references.filter(reference=>s.projectReferenceIds.includes(reference.id)&&!scopedReferences.some(item=>item.id===reference.id)).map(reference=>({...reference,url:references.find(item=>item.id===reference.id)?.url}))} onUseShared={referenceScope==='references'?undefined:useSharedReference} limit={STUDIO_LIMITS.references} onRemove={async id=>{await removeFile(id);}}/></>}
@@ -2130,6 +2155,19 @@ function ProjectStudio({
     }
     setComposerPromptNotice(null);
     local.change(state=>updatePostContext(state,draft.pieceId,{message}));
+  }
+  function addComposerLink(raw:string) {
+    if(!draft||!isStudioActive()||currentReferenceScope.current!==draft.pieceId)return false;
+    const url=URL.parse(raw.trim());
+    if(!url||!['https:','http:'].includes(url.protocol)||url.username||url.password||url.href.length>2048)return false;
+    const current=postContext(local.get(),draft.pieceId).message;
+    const line=`Referência: ${url.href}`;
+    if(current.split('\n').includes(line))return true;
+    const message=[current,line].filter(Boolean).join('\n');
+    if(!postRequestTextIsValid(message))return false;
+    local.change(state=>updatePostContext(state,draft.pieceId,{message}));
+    recordEvent('reference_added');
+    return true;
   }
   function suggestComposerContext() {
     if(!s||!draft||!composerContext)return;

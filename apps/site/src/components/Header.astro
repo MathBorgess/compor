@@ -1,12 +1,9 @@
 ---
-import { CTA_LABEL, ctaHref } from "../data/site";
-
 interface Props {
   home?: boolean;
 }
 
 const { home = false } = Astro.props;
-const href = ctaHref();
 ---
 
 <header class="header">
@@ -21,9 +18,7 @@ const href = ctaHref();
     </a>
     <nav class="nav" aria-label="Principal">
       <a href="/#como-funciona">Como funciona</a>
-      <a href="/#para-quem">Para quem é</a>
-      <a href="/#perguntas">Perguntas</a>
-      <a class="button" href={href}>{CTA_LABEL}</a>
+      <a href="/connector/">Connector</a>
     </nav>
   </div>
 </header>

@@ -41,7 +41,7 @@ import { CAPTION_STEP, EXAMPLE, exampleCaption } from "../data/site";
     <p class="legend-label">Legenda</p>
     <p id="caption-text" class="caption" set:text={exampleCaption(EXAMPLE.date, EXAMPLE.price)} />
     <p id="caption-note" class="note">{EXAMPLE.note}</p>
-    <button type="button" class="button" id="copy-caption">{CAPTION_STEP.title}</button>
+    <button type="button" class="ghost" id="copy-caption">{CAPTION_STEP.title}</button>
     <p id="copy-status" class="status" role="status"></p>
     <button type="button" class="ghost" id="pause-animation" hidden aria-pressed="false">
       Pausar animação

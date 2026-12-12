@@ -8,6 +8,7 @@ type Props={
   entry?:'preparation'|'project'|'post';projectTitle?:string;selectionCount?:number;selectionWaiting?:boolean;needsResponse?:boolean;
   selection:ReactNode;search:ReactNode|((sourceControl:ReactNode)=>ReactNode);proposals:ReactNode;conversation:ReactNode;
   onUpload:(files:File[])=>void;uploadDisabled?:boolean;uploadStatus?:string;
+  onAddLink?:(url:string)=>boolean;
   onBack?:()=>void;onContinue?:()=>void;continueLabel?:string;continueDisabled?:boolean;
   onRequestProposals?:()=>void;proposalsDisabled?:boolean;proposalsRunning?:boolean;proposalsLocked?:boolean;
   selectionStatus?:ReactNode;recovery?:ReactNode;proposalDisclosure?:ReactNode;proposalBlock?:{message:string;action?:{label:string;run:()=>void}};
@@ -26,13 +27,15 @@ function ProposalProgress({progress}:{progress:ExplorationProgress}) {
     <p role="timer" aria-live="off" aria-label="Tempo de espera da imagem">Tempo de espera: {duration}</p>
   </div>;
 }
-export default function ReferencePanel({projectWide,onScope,embedded=false,entry='post',projectTitle,selectionCount=0,selectionWaiting=false,needsResponse=false,selection,search,proposals,conversation,onUpload,uploadDisabled=false,uploadStatus,onBack,onContinue,continueLabel,continueDisabled=false,onRequestProposals,proposalsDisabled=false,proposalsRunning=false,proposalsLocked=false,selectionStatus,recovery,proposalDisclosure,proposalBlock,onPauseProposals,proposalStatus,proposalPhase='idle',proposalProgress}:Props) {
+export default function ReferencePanel({projectWide,onScope,embedded=false,entry='post',projectTitle,selectionCount=0,selectionWaiting=false,needsResponse=false,selection,search,proposals,conversation,onUpload,uploadDisabled=false,uploadStatus,onAddLink,onBack,onContinue,continueLabel,continueDisabled=false,onRequestProposals,proposalsDisabled=false,proposalsRunning=false,proposalsLocked=false,selectionStatus,recovery,proposalDisclosure,proposalBlock,onPauseProposals,proposalStatus,proposalPhase='idle',proposalProgress}:Props) {
   const [source,setSource]=useState<Source|'menu'>(()=>embedded?'menu':'search'),[surface,setSurface]=useState<'gallery'|'conversation'>('gallery'),[selectionOpen,setSelectionOpen]=useState(false);
   const [searchOpened,setSearchOpened]=useState(!embedded);
   const [proposalsOpened,setProposalsOpened]=useState(!embedded);
   const sourceId=useId(),conversationId=useId(),headingId=useId(),uploadHelpId=useId(),proposalHelpId=useId();
   const heading=useRef<HTMLHeadingElement>(null),conversationSection=useRef<HTMLElement>(null),conversationTrigger=useRef<HTMLButtonElement>(null),gallery=useRef<HTMLDivElement>(null);
   const filePicker=useRef<HTMLInputElement>(null);
+  const [pastedLink,setPastedLink]=useState('');
+  const [pasteStatus,setPasteStatus]=useState('');
   const galleryScroll=useRef(0),switching=useRef(false);
   const scrollContainer=()=>gallery.current?.closest<HTMLElement>('[data-first-post-reference-scroll]');
   useEffect(()=>{if(!embedded)heading.current?.focus();},[embedded]);
@@ -82,6 +85,27 @@ export default function ReferencePanel({projectWide,onScope,embedded=false,entry
           }}/>
         </div>
         {(!embedded||source==='upload')&&<p id={uploadHelpId} className="reference-upload-help">PNG ou JPEG, até 8 MB por arquivo e 20 imagens por projeto.</p>}
+        {onAddLink&&<div className="reference-workbench-actions">
+          <label>Colar link ou imagem
+            <input type="text" value={pastedLink} disabled={cannotUpload} maxLength={2048}
+              placeholder="https://… ou cole uma imagem PNG/JPEG"
+              onChange={event=>{setPastedLink(event.target.value);setPasteStatus('');}}
+              onPaste={event=>{
+                const files=Array.from(event.clipboardData.files);
+                if(!files.length)return;
+                event.preventDefault();
+                if(cannotUpload)return;
+                setPasteStatus('');
+                openSource('upload');
+                onUpload(files);
+              }}/>
+          </label>
+          <button type="button" className="studio-button-secondary" disabled={cannotUpload||!pastedLink.trim()} onClick={()=>{
+            if(onAddLink(pastedLink)){setPastedLink('');setPasteStatus('Link guardado no pedido. Sem prévia automática.');}
+            else setPasteStatus('Use um link público com HTTP ou HTTPS e confira o espaço disponível no pedido.');
+          }}>Adicionar link</button>
+          {pasteStatus&&<p role="status">{pasteStatus}</p>}
+        </div>}
         {embedded?<div inert={selectionLocked}>{selectionStatus}</div>:selectionStatus}
         {showProposalHelp&&proposalBlock&&<div className="reference-workbench-block"><p id={proposalHelpId} role="status">{proposalBlock.message}</p>{proposalBlock.action&&<button type="button" className="studio-button-secondary" onClick={proposalBlock.action.run}>{proposalBlock.action.label}</button>}</div>}
         {showProposalHelp&&!proposalBlock&&proposalDisclosure&&<div id={proposalHelpId} className="reference-upload-help">{proposalDisclosure}</div>}

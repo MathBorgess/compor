@@ -1,0 +1,29 @@
+---
+import Footer from "../components/Footer.astro";
+import Header from "../components/Header.astro";
+import BaseLayout from "../layouts/BaseLayout.astro";
+---
+
+<BaseLayout title="Connector — Compor" description="Como está sendo pensado o uso do Compor com agentes via MCP.">
+  <Header />
+  <main id="conteudo" class="section landing-section">
+    <div class="wrap">
+      <p class="eyebrow">Em preparo</p>
+      <h1>Connector do Compor</h1>
+      <p class="lede">A proposta é usar referências do seu projeto em agentes como Claude e ChatGPT, com sua autorização.</p>
+      <h2>Como será a conexão</h2>
+      <ol class="steps">
+        <li><h3>Adicione a conexão</h3><p>Em um cliente com suporte a MCP remoto, abra as configurações de conexões personalizadas. Use apenas o endereço oficial do Connector quando ele for divulgado.</p></li>
+        <li><h3>Autorize sua conta</h3><p>Entre no Compor e confira o projeto e as permissões solicitadas. Não cole senhas ou chaves de API na conversa.</p></li>
+        <li><h3>Trabalhe com suas referências</h3><p>Peça ao agente para listar ou adicionar uma referência. Indique quais referências usar e solicite explicitamente um protótipo antes de revisar no estúdio.</p></li>
+      </ol>
+      <p>Essas instruções descrevem o fluxo proposto. Não há endereço de instalação anunciado aqui, e a compatibilidade precisa ser verificada em cada cliente.</p>
+      <p><a href="/">Voltar à apresentação do Compor</a></p>
+    </div>
+  </main>
+  <Footer />
+  <script>
+    import { start } from "../scripts/main";
+    start();
+  </script>
+</BaseLayout>
