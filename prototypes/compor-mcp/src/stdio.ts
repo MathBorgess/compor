@@ -22,5 +22,5 @@ const imageRoot = threadId && /^[A-Za-z0-9_-]{1,100}$/.test(threadId)
 const creativeStore = new LocalCreativeStore(profileDirectory, actor, { allowedImageRoots: imageRoot ? [imageRoot] : [] });
 const server = createComporServer({ guidance, phoenixActorId: actor, phoenixProfileSession: {
   ledger, persistenceDirectory: profileDirectory, directory: Promise.resolve(profileDirectory),
-}, creativeStore });
+}, creativeStore, ...(process.env.COMPOR_MCP_AGENT_INTAKE === 'true' ? { agentIntake: {} } : {}) });
 await server.connect(new StdioServerTransport());
