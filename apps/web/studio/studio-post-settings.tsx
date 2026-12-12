@@ -2,6 +2,7 @@
 import {useId,type ChangeEvent} from 'react';
 import type {PostContext,PostFormat} from '../lib/studio-domain';
 import {POST_FORMAT_OPTIONS,clampFrameCount,postFormatOption} from '../lib/studio-post-formats';
+import FrameCountField from './frame-count-field';
 
 export type PostSettingsPatch = Partial<PostContext & {format:PostFormat;targetFrameCount:number}>;
 
@@ -47,20 +48,7 @@ export default function PostSettings({
         </div>
         {activeOption.multiFrame && (
           <div className="studio-format-count">
-            <label htmlFor={`${id}-frames`}>
-              {format === 'carousel' ? 'Quantas lâminas no carrossel?' : 'Quantas fotos na coleção?'}
-              <input
-                id={`${id}-frames`}
-                type="number"
-                min={activeOption.minFrames}
-                max={activeOption.maxFrames}
-                value={frameCount}
-                onChange={event => {
-                  const parsed = Number(event.target.value);
-                  if (Number.isFinite(parsed)) onChange({ format, targetFrameCount: clampFrameCount(format, Math.trunc(parsed)) });
-                }}
-              />
-            </label>
+            <FrameCountField format={format} value={frameCount} onChange={count => onChange({ format, targetFrameCount: count })} />
             <span className="studio-hint">Entre {activeOption.minFrames} e {activeOption.maxFrames}. Você pode ajustar depois no estúdio ou na conversa.</span>
           </div>
         )}

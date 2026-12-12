@@ -28,6 +28,19 @@ export function clampFrameCount(format: PostFormat, count?: number): number {
   return Math.max(option.minFrames, Math.min(option.maxFrames, count));
 }
 
+export function frameCountInRange(format: PostFormat, count: number): boolean {
+  const option = postFormatOption(format);
+  return Number.isSafeInteger(count) && count >= option.minFrames && count <= option.maxFrames;
+}
+
+/** Resolves a typed frame count once the person confirms it: blank or non-numeric text keeps `current`; numbers are truncated and clamped. */
+export function confirmFrameCount(format: PostFormat, typed: string, current: number): number {
+  const option = postFormatOption(format);
+  const parsed = typed.trim() === '' ? Number.NaN : Number(typed);
+  if (!Number.isFinite(parsed)) return clampFrameCount(format, current);
+  return Math.max(option.minFrames, Math.min(option.maxFrames, Math.trunc(parsed)));
+}
+
 export function defaultFrameRole(format: PostFormat, position: number, total: number): string {
   if (format === 'collection') {
     if (position === 1) return 'abertura';
