@@ -4,6 +4,8 @@ Protótipo para estudar o protocolo e as skills do Compor antes da integração 
 
 ## PoC local: referências e dicas de agentes
 
+Para conectar um agente à PoC v0 consolidada de Pinterest, Behance, Muse e captura manual, siga o [guia da PoC v0](../../docs/poc-v0.md). O catálogo restrito da PoC v0 tem um entry point stdio próprio; o opt-in abaixo continua disponível para o experimento original.
+
 O experimento é opt-in: após o build, inicie com `COMPOR_MCP_AGENT_INTAKE=true npm start` neste diretório. Use apenas um cliente falso local, como o do teste `test/agent-intake.test.mjs` (transporte SDK em memória). Esta PoC não usa rede, chaves, geração real ou OAuth; links não são visitados. Cada conexão começa com uma coleção em memória e perde seu estado ao encerrar. O nome do cliente vem do handshake MCP e é declarado pelo próprio cliente, não autenticado.
 
 - `add_reference` guarda link HTTPS ou trecho de texto limitado e registra cliente e horário. `sampleHint: true` é um pedido de dica, não consentimento: o cliente de teste simula a autorização de envio e a revisão humana da resposta a `sampling/createMessage`. Sem sampling ou se recusado, a referência permanece e `add_hint` recebe a dica revisada manualmente. Toda dica é uma hipótese com proveniência; `list_references` é somente leitura.

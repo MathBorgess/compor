@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
-import { connectAllume, importMuseBoard, loadApprovedImage } from '../import-board.ts';
+import { connectAllume, importMuseBoard, loadApprovedImage } from '../dist/providers/muse_import.js';
 
-const fake = fileURLToPath(new URL('fixtures/fake-allume.mjs', import.meta.url));
+const fake = fileURLToPath(new URL('fixtures/muse/fake-allume.mjs', import.meta.url));
 const boardId = 'board_moodboard';
 const consent = { source: 'muse', scope: 'read_only', boardId, grantedAt: '2026-12-12T18:00:00.000Z' };
 const now = () => new Date('2026-12-12T18:30:00.000Z');

@@ -185,6 +185,8 @@ O MCP remoto também oferece geração e leitura de imagens exploratórias. A ch
 
 ## Instalação e verificação
 
+A [PoC v0 de referências](poc-v0.md) oferece um catálogo stdio separado para consultar Pinterest, Behance e Muse, guardar links e notas em memória e anotar escolhas. Não usa o MCP remoto, o estúdio nem o Supabase ([ADR 0092](adr/0092-poc-v0-referencias-locais.md)).
+
 A [validação da preparação do Vault em 10/11](quality/default-openai-vault-2026-11-10.md) registra autenticação, separação de credenciais, SQL restrito, estados de interface, 357 testes web e o scan dos módulos privados nos bundles. O segredo informado é `COMPOR_CIN_OPENAI`; configuração remota e ativação continuam etapas distintas.
 
 O [fechamento do feedback do Estúdio em 10/11](quality/feedback-estudio-final-2026-11-10.md) reúne os gates das issues #22–#27 e #33, as capturas aprovadas, o pacote de release e a liberação em produção ainda pendente.

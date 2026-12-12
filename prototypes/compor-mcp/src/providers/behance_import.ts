@@ -50,9 +50,9 @@ export function parseBehanceUrl(input: unknown): SourcePage | null {
       !(url.hostname === 'behance.net' || url.hostname.endsWith('.behance.net'))) return null;
   const project = /^\/(gallery|moodboard)\/([1-9]\d{0,19})(?:\/[A-Za-z0-9_%.-]+)?\/?$/.exec(url.pathname);
   const profile = /^\/([A-Za-z0-9_-]{1,80})(?:\/moodboards)?\/?$/.exec(url.pathname);
-  const handle = profile?.[1].toLowerCase();
+  const handle = profile?.[1]?.toLowerCase();
   const sourceUrl = `https://${PAGE_HOST}${url.pathname.replace(/\/$/, '')}`;
-  if (project) return { kind: project[1] === 'gallery' ? 'project' : 'moodboard', id: project[2], url: sourceUrl };
+  if (project?.[2]) return { kind: project[1] === 'gallery' ? 'project' : 'moodboard', id: project[2], url: sourceUrl };
   if (handle && !RESERVED_HANDLES.has(handle)) return { kind: 'profile', id: handle, url: sourceUrl };
   return null;
 }
@@ -67,7 +67,7 @@ function previewUrl(input: unknown): string | null {
 const ENTITIES: Record<string, string> = { amp: '&', apos: "'", gt: '>', lt: '<', nbsp: ' ', quot: '"' };
 function decodeHtml(input: string): string {
   return input.replace(/&(#(?:x[\da-f]+|\d+)|[a-z]+);/gi, (entity, code: string) => {
-    if (!code.startsWith('#')) return Object.hasOwn(ENTITIES, code) ? ENTITIES[code] : entity;
+    if (!code.startsWith('#')) return Object.hasOwn(ENTITIES, code) ? (ENTITIES[code] ?? entity) : entity;
     const hex = code[1]?.toLowerCase() === 'x';
     const value = Number.parseInt(code.slice(hex ? 2 : 1), hex ? 16 : 10);
     return value > 0 && value <= 0x10ffff && !(value >= 0xd800 && value <= 0xdfff)
@@ -78,7 +78,8 @@ function decodeHtml(input: string): string {
 function attributes(tag: string): Map<string, string> {
   const result = new Map<string, string>();
   for (const match of tag.matchAll(/([^\s=/"'<>]+)\s*(?:=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g)) {
-    const key = match[1].toLowerCase();
+    const key = match[1]?.toLowerCase();
+    if (!key) continue;
     if (!result.has(key)) result.set(key, decodeHtml(match[2] ?? match[3] ?? match[4] ?? ''));
   }
   return result;
@@ -98,12 +99,12 @@ function readMetadata(html: string) {
   const tags = /<!--[\s\S]*?(?:-->|$)|<(script|style|textarea|title)(?=[\s/>])((?:"[^"]*"|'[^']*'|[^"'<>])*)>([\s\S]*?)(?:<\/\1\s*>|$)|<(meta|link)(?=[\s/>])((?:"[^"]*"|'[^']*'|[^"'<>])*)>|<\/?[a-z][\w:-]*(?:"[^"]*"|'[^']*'|[^"'<>])*>/gi;
   for (const match of html.matchAll(tags)) {
     const [, rawTextTag, rawTextAttrs, body, metadataTag, metadataAttrs] = match;
-    if (rawTextTag?.toLowerCase() === 'script') {
+    if (rawTextTag?.toLowerCase() === 'script' && rawTextAttrs !== undefined && body !== undefined) {
       const type = attributes(rawTextAttrs).get('type')?.toLowerCase();
-      const assignment = !type && /^\s*window\.(?:__INITIAL_STATE__|__PRELOADED_STATE__)\s*=\s*(\{[\s\S]*\})\s*;?\s*$/.exec(body);
+      const assignment = type ? null : /^\s*window\.(?:__INITIAL_STATE__|__PRELOADED_STATE__)\s*=\s*(\{[\s\S]*\})\s*;?\s*$/.exec(body);
       if (type !== 'application/ld+json' && type !== 'application/json' && !assignment) continue;
-      try { json.push(JSON.parse(assignment ? assignment[1] : body) as unknown); } catch {}
-    } else if (metadataTag) {
+      try { json.push(JSON.parse(assignment?.[1] ?? body) as unknown); } catch {}
+    } else if (metadataTag && metadataAttrs !== undefined) {
       const attr = attributes(metadataAttrs);
       const canonical = metadataTag.toLowerCase() === 'link' && attr.get('rel')?.toLowerCase() === 'canonical';
       const key = canonical ? 'canonical' : (attr.get('property') ?? attr.get('name'))?.toLowerCase();
@@ -128,7 +129,9 @@ function pageEntities(json: unknown[], page: SourcePage): RecordValue[] {
   const entities: RecordValue[] = [];
   const queue = json.map(value => ({ value, depth: 0, named: false }));
   for (let i = 0; i < queue.length && i < 512; i++) {
-    const { value, depth, named } = queue[i];
+    const entry = queue[i];
+    if (!entry) break;
+    const { value, depth, named } = entry;
     if (Array.isArray(value)) {
       for (const item of value.slice(0, 64)) queue.push({ value: item, depth: depth + 1, named });
       continue;

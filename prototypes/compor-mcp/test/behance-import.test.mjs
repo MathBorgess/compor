@@ -1,14 +1,14 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
-import { importBehanceReference, parseBehanceUrl } from '../import-reference.ts';
+import { importBehanceReference, parseBehanceUrl } from '../dist/providers/behance_import.js';
 
 const projectUrl = 'https://www.behance.net/gallery/123456';
 const cdn = 'https://mir-s3-cdn-cf.behance.net';
 const retrievedAt = '2026-12-12T12:00:00.000Z';
 const now = () => new Date(retrievedAt);
 const html = (body, init) => new Response(body, { ...init, headers: { 'content-type': 'text/html', ...init?.headers } });
-const fixture = (name) => readFile(new URL(`fixtures/${name}.html`, import.meta.url), 'utf8');
+const fixture = (name) => readFile(new URL(`fixtures/behance/${name}.html`, import.meta.url), 'utf8');
 const error = (code) => ({ ok: false, error: code });
 
 test('parses supported public page shapes and strips URL tracking', () => {

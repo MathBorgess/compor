@@ -17,6 +17,8 @@ O mesmo job verifica o dataset congelado da triagem visual, as métricas pareada
 
 Os testes de sanitização do protótipo exigem `cwebp` e `dwebp` no `PATH`; o job instala e verifica ambos antes da suíte. O [pacote `webp` do Ubuntu 24.04](https://packages.ubuntu.com/noble/amd64/webp/filelist) fornece esses executáveis. Ausência dos codecs continua sendo falha, sem ignorar testes de pixels, transparência ou remoção de metadados.
 
+O job de contratos executa também `npm run poc:check`: ESLint no conector de referências, compilação TypeScript e testes do protótipo, com fixtures para Pinterest, Behance e Muse. Veja o [guia da PoC v0](../poc-v0.md) para executar o mesmo gate localmente.
+
 O job de contratos também instala as dependências fixadas da aplicação web. A bancada do carrossel lê os JPEGs, aplica o recorte 3:4 e monta as folhas do juiz com a mesma instalação de Sharp que o estúdio usa.
 
 Nos preparos de migração, `READ_COMMIT` identifica os bytes em um commit publicado; `SOURCE_COMMIT` e `SOURCES` preservam os IDs históricos registrados na auditoria. Os hashes e as guardas continuam obrigatórios. Uma regressão executa os preparos em um checkout sem os commits locais antigos e exige os mesmos oito arquivos SQL/proof, byte a byte. Os [hashes preservados e a falha que motivou a separação](migration-pins-2026-11-05.md) estão registrados.
