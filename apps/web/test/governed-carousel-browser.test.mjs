@@ -387,14 +387,36 @@ test('carrossel composto invalida prévia editada, salva os JPEGs exatos e reabr
 
   const fresh = await browser.newPage({viewport: {width: 390, height: 844}});
   await installRoutes(fresh);
+  const coverAsset = saved.content.frames.find(frame => frame.position === 1).assetId;
+  const coverReleased = Promise.withResolvers();
+  await fresh.route(url => url.pathname === '/api/images' && url.searchParams.get('assetId') === coverAsset, async route => {
+    await coverReleased.promise;
+    await route.fallback();
+  });
   const writesBeforeReopen = uploads.length, readsBeforeReopen = reads.length;
   await fresh.goto(`${origin}/projetos/${project}/posts/${pieceId}`);
-  const open = fresh.getByRole('button', {name: 'Revisar post', exact: true});
+  const open = fresh.getByRole('toolbar', {name: 'Ações deste post'}).getByRole('button', {name: 'Revisar post', exact: true});
   await open.waitFor();
   const minimize = fresh.getByRole('button', {name: 'Minimizar conversa', exact: true});
   if (await minimize.isVisible()) await minimize.click();
   await open.click();
   const download = fresh.getByRole('button', {name: 'Baixar carrossel em ZIP', exact: true});
+  const review = fresh.getByRole('heading', {name: 'Revise seu post', exact: true});
+  const slides = fresh.getByRole('article', {name: /^Lâmina [123]$/});
+  try {
+    await review.waitFor();
+    for (const position of [2, 3]) {
+      const slideImage = fresh.getByRole('article', {name: `Lâmina ${position}`, exact: true}).getByRole('img');
+      await slideImage.waitFor();
+      await slideImage.evaluate(image => image.decode());
+    }
+    const cover = fresh.getByRole('article', {name: 'Lâmina 1', exact: true});
+    assert.equal(await cover.getByRole('img').count(), 0, 'a capa ainda está em verificação');
+    assert.deepEqual(await slides.evaluateAll(cards => cards.map(card => card.getAttribute('aria-label'))), ['Lâmina 1', 'Lâmina 2', 'Lâmina 3']);
+    assert.equal(await download.isDisabled(), true, 'o ZIP aguarda a última verificação');
+  } finally {
+    coverReleased.resolve();
+  }
   await download.and(fresh.locator(':enabled')).waitFor();
   const [savedName, savedZip] = await readDownload(fresh, download);
   assert.equal(savedName, title + '-v1.zip');
@@ -481,6 +503,28 @@ test('carrossel composto invalida prévia editada, salva os JPEGs exatos e reabr
       delayRender=undefined;
       renderReleased.resolve();
       signOutReleased.resolve();
+    }
+  });
+
+  await t.test('uma lâmina com bytes incorretos não impede a revisão das demais nem libera o ZIP', async () => {
+    const damaged = await browser.newPage();
+    const damagedCoverReleased = Promise.withResolvers();
+    try {
+      await installRoutes(damaged);
+      await damaged.route(url => url.pathname === '/api/images' && url.searchParams.get('assetId') === coverAsset, async route => {
+        await damagedCoverReleased.promise;
+        await route.fulfill({contentType: 'image/jpeg', body: render.slides[1].data});
+      });
+      await damaged.goto(`${origin}/projetos/${project}/posts/${pieceId}`);
+      await damaged.getByRole('toolbar', {name: 'Ações deste post'}).getByRole('button', {name: 'Revisar post', exact: true}).click();
+      await damaged.getByRole('article', {name: 'Lâmina 2', exact: true}).getByRole('img').waitFor();
+      damagedCoverReleased.resolve();
+      await damaged.getByText('Não foi possível verificar todas as lâminas desta versão.', {exact: true}).waitFor();
+      assert.equal(await damaged.getByRole('article', {name: 'Lâmina 1', exact: true}).getByRole('img').count(), 0);
+      assert.equal(await damaged.getByRole('button', {name: 'Baixar carrossel em ZIP', exact: true}).isDisabled(), true);
+    } finally {
+      damagedCoverReleased.resolve();
+      await damaged.close();
     }
   });
 
