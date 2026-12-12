@@ -2,42 +2,34 @@ export const SITE_URL = "https://compor.mathai.com.br";
 export const SITE_NAME = "Compor";
 
 export const HERO_TITLE =
-  "O post de divulgação do seu curso, pronto. Sem inventar nada sobre a sua oferta.";
+  "O que você salvou pode virar trabalho.";
 
 export const HERO_SUBTITLE =
-  "Você conta o que está vendendo. O Compor entrega o post pronto, com o texto na arte, e a legenda para colar.";
+  "Junte imagens, links, posts e materiais de marca. Escolha o que aproveitar e teste uma direção antes de finalizar a peça.";
 
-export const PAGE_TITLE = "Compor — O post de divulgação do seu curso, pronto.";
+export const PAGE_TITLE = "Compor — Referências e prototipação criativa";
 
-export const CTA_LABEL = "Criar meu post";
+export const CTA_LABEL = "Entrar na lista";
 
-export const FINAL_CTA = "Entre na lista e seja dos primeiros a testar.";
-
-export const GENERIC_GENERATOR =
-  "Gerador genérico cria do zero. O Compor usa só o que você contou, e você edita tudo o que aparece no post.";
+export const FINAL_CTA = "Quer experimentar o Compor?";
 
 export const AUDIENCE =
-  "Para o infoprodutor que lança sozinho e não quer reescrever o preço e a data a cada lançamento.";
+  "Para designers e pessoas criativas que já têm referências e precisam mostrar uma direção antes do acabamento.";
 
 export const STEPS = [
   {
-    title: "Conte o que você está vendendo",
-    body: "Curso, mentoria ou ebook, com o preço e a data.",
+    title: "Junte referências",
+    body: "Reúna seus materiais e registre de onde vieram e o que chamou sua atenção.",
   },
   {
-    title: "Seu post, com os seus dados",
-    body: "Receba a arte com o texto aplicado e a legenda separada.",
+    title: "Gere protótipos",
+    body: "Selecione o que quer usar e peça um rascunho visual para testar a direção.",
   },
   {
-    title: "Confira antes de baixar",
-    body: "Se o preço, a data ou o texto não estiverem certos, corrija e gere de novo.",
+    title: "Refine",
+    body: "Revise a arte e a legenda. Ajuste o pedido ou a imagem, preservando a versão anterior.",
   },
 ] as const;
-
-export const DOWNLOAD_STEP = {
-  title: "Baixar o post",
-  body: "O arquivo do post fica com você.",
-} as const;
 
 export const CAPTION_STEP = {
   title: "Copiar a legenda",
@@ -46,16 +38,16 @@ export const CAPTION_STEP = {
 
 export const FAQ = [
   {
-    question: "Preciso de chave de IA?",
-    answer: "Na fase de teste, não.",
+    question: "Preciso gerar uma imagem para usar minhas referências?",
+    answer: "Não. Você pode reunir o material e continuar no seu editor habitual.",
   },
   {
-    question: "Quanto custa?",
-    answer: "Por enquanto, o acesso é por convite durante o teste.",
+    question: "O protótipo é uma peça final?",
+    answer: "Não. Use-o para discutir a direção e confira o conteúdo antes de aprovar.",
   },
   {
-    question: "O Compor inventa informação?",
-    answer: "Não. Ele só usa o que você escreveu.",
+    question: "Como o texto sai da geração?",
+    answer: "O texto visual faz parte da imagem. A legenda do post é separada.",
   },
 ] as const;
 
@@ -71,25 +63,12 @@ export const EXAMPLE = {
   note: "Exemplo ilustrativo. Não é uma oferta real.",
 } as const;
 
-/**
- * TODO(owner): o destino do CTA ainda não foi decidido.
- * "waitlist" — os botões "Criar meu post" descem até a lista.
- * "contact" — os mesmos botões abrem WAITLIST_SUBMIT_TARGET.
- */
-export const CTA_DESTINATION = "waitlist" as "waitlist" | "contact";
-
-/**
- * TODO(waitlist): sem backend. Nada é gravado no site.
- * Defina PUBLIC_WAITLIST_SUBMIT_TARGET com um mailto confirmado
- * ou, no futuro, a URL do endpoint. Veja .env.example.
- */
-export const WAITLIST_SUBMIT_TARGET =
-  import.meta.env.PUBLIC_WAITLIST_SUBMIT_TARGET || "mailto:we@mathai.com.br";
-
 export function ctaHref(): string {
-  if (CTA_DESTINATION === "contact") return WAITLIST_SUBMIT_TARGET;
   return "/#lista";
 }
+
+export const WAITLIST_SUBMIT_TARGET =
+  import.meta.env.PUBLIC_WAITLIST_SUBMIT_TARGET || "mailto:we@mathai.com.br";
 
 export function exampleCaption(date: string, price: string): string {
   return [

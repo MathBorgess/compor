@@ -189,7 +189,7 @@ async function fixture(t, viewport, { withPin = false, artwork = false } = {}) {
     catalog.records.set(`${body.projectId}:${body.pieceId}`, { ...body, deleted: false });
     return route.fulfill({ status: 502, json: { error: 'result_unknown' } });
   });
-  await page.goto(origin);
+  await page.goto(`${origin}/?utm_source=fixture&utm_campaign=colecao`);
   if (artwork || withPin) pixels = Buffer.from(await page.evaluate(() => {
     const canvas = document.createElement('canvas');
     canvas.width = 32; canvas.height = 40;
@@ -418,6 +418,9 @@ for (const [label, viewport] of [
     assert.equal(versionWrites[0].pieceId, created.pieceId);
     assert.equal(imageRequests[0].version, versionWrites[0].expectedVersion + 1);
     assert.equal(versionImages.get(`${created.pieceId}:1`), imageAssetId);
+    assert.deepEqual(await productEvents(page, 'prototype_generated'), [
+      { name: 'prototype_generated', utms: { utm_source: 'fixture', utm_campaign: 'colecao' } },
+    ]);
     await page.reload();
     await page.getByRole('heading', { name: 'Revise seu post', exact: true }).waitFor();
     assert.equal(chats.length, 1);
@@ -524,6 +527,47 @@ for (const [label, viewport] of [
     assert.equal(versionWrites.length, 1);
   });
 }
+
+function productEvents(page, name) {
+  return page.evaluate(name => JSON.parse(sessionStorage.getItem('compor:events') ?? '[]').filter(event => event.name === name), name);
+}
+
+test('nova coleção usa o compositor para link e imagem colada sem iniciar geração', { skip, timeout: 90000 }, async t => {
+  const { page, chats, imageRequests } = await fixture(t, { width: 390, height: 844 });
+  await button(page, 'Nova coleção de referências').click();
+  const name = page.getByLabel('Nome do projeto', { exact: true });
+  assert.equal(await name.evaluate(input => input === document.activeElement), true);
+  await name.fill('Coleção do ateliê');
+  await button(page, 'Criar projeto e continuar').click();
+  const dialog = page.getByRole('dialog', { name: 'Referências deste post', exact: true });
+  const paste = dialog.getByRole('textbox', { name: 'Colar link ou imagem' });
+  const add = button(dialog, 'Adicionar link');
+  await paste.waitFor();
+  assert.equal(await add.isDisabled(), true);
+  await paste.fill('file:///etc/example');
+  await add.click();
+  await dialog.getByText(/Use um link público/).waitFor();
+  assert.deepEqual(await productEvents(page, 'reference_added'), []);
+  await paste.fill('https://example.org/referencias');
+  await add.click();
+  await dialog.getByText('Link guardado no pedido. Sem prévia automática.').waitFor();
+  await paste.evaluate(input => {
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = 32;
+    const bytes = Uint8Array.from(atob(canvas.toDataURL('image/png').split(',')[1]), value => value.charCodeAt(0));
+    const clipboardData = new DataTransfer();
+    clipboardData.items.add(new File([bytes], 'Colagem.png', { type: 'image/png' }));
+    input.dispatchEvent(new ClipboardEvent('paste', { clipboardData, bubbles: true, cancelable: true }));
+  });
+  await dialog.getByText('Colagem.png', { exact: true }).waitFor();
+  await button(dialog, 'Voltar ao post').click();
+  assert.equal(await input(page).inputValue(), 'Referência: https://example.org/referencias');
+  assert.deepEqual(await productEvents(page, 'reference_added'), Array.from({length: 2}, () => ({
+    name: 'reference_added', utms: { utm_source: 'fixture', utm_campaign: 'colecao' },
+  })));
+  assert.deepEqual(chats, []);
+  assert.deepEqual(imageRequests, []);
+});
 
 test('mobile: datas conflitantes exigem uma única decisão antes de enviar', { skip, timeout: 90000 }, async t => {
   const { page, catalog, chats, imageRequests } = await fixture(t, { width: 390, height: 844 });
