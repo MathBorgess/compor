@@ -123,7 +123,7 @@ As rotas Next são adaptadores HTTP. Validação de origem, sessão e propriedad
 
 Projetos, versões salvas, ativos privados e metadados técnicos de tentativas ficam no Supabase. Briefing, persona, referências e conversa do estúdio permanecem locais no primeiro marco. A OpenAI também pode reter a sessão e o conteúdo enviado para execução. Metadados de tentativa não são uma cópia completa do estado criativo local.
 
-O catálogo carrega imagens locais ou miniaturas privadas quando os cartões entram na área visível. A miniatura WebP usa a mesma leitura autorizada da versão, sem substituir nem gravar a arte integral. Ver [ADR 0092](adr/0092-miniaturas-privadas-do-catalogo.md).
+O catálogo carrega imagens locais ou miniaturas privadas quando os cartões entram na área visível. A miniatura WebP usa a mesma leitura autorizada da versão, sem substituir nem gravar a arte integral. Ver [ADR 0093](adr/0093-miniaturas-privadas-do-catalogo.md).
 
 Reservas, vínculos assinados, versão esperada e recibos correlacionam operação, conta, projeto e peça. Resultado desconhecido é diferente de falha confirmada. Recuperação consulta o estado conhecido antes de considerar outra tentativa paga. Nada disso promete execução ou cobrança exatamente uma vez. Ver [ADR 0015](adr/0015-backend-dados-e-autorizacao.md).
 
@@ -186,6 +186,8 @@ O MCP remoto também oferece geração e leitura de imagens exploratórias. A ch
 `prototypes/compor-mcp` executa stdio com identidade e recursos locais. Phoenix, filesystem e experimentos desse servidor não são capacidades implicitamente disponíveis ao cliente remoto. Ambos usam `packages/agile-deliberation`; as ferramentas de deliberação são puras, não persistem uma aceitação humana nem consultam serviços externos. A [proveniência do código](agile-deliberation.md) identifica o que foi copiado e portado. Ver [ADR 0017](adr/0017-mcp-transportes-e-capacidades.md).
 
 ## Instalação e verificação
+
+A [PoC v0 de referências](poc-v0.md) oferece um catálogo stdio separado para consultar Pinterest, Behance e Muse, guardar links e notas em memória e anotar escolhas. Não usa o MCP remoto, o estúdio nem o Supabase ([ADR 0092](adr/0092-poc-v0-referencias-locais.md)).
 
 A [validação da preparação do Vault em 10/11](quality/default-openai-vault-2026-11-10.md) registra autenticação, separação de credenciais, SQL restrito, estados de interface, 357 testes web e o scan dos módulos privados nos bundles. O segredo informado é `COMPOR_CIN_OPENAI`; configuração remota e ativação continuam etapas distintas.
 
