@@ -1,0 +1,9 @@
+{
+  "name": "@compor/muse-references-poc",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test test/*.test.mjs",
+    "typecheck": "tsc --noEmit --strict --target ES2022 --module NodeNext --types node import-board.ts"
+  }
+}
