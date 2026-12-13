@@ -36,6 +36,28 @@ function requireValid(valid, label) {
   if (!valid) throw new TypeError(`Invalid ${label}`);
 }
 
+const turnPhases = new Set(['queued', 'working', 'waiting_action']);
+const passiveStatuses = new Set(['running', 'failed', 'unknown', 'accepted', 'completed']);
+const turnResponse = value => record(value) &&
+  (value.requestId === undefined || id(value.requestId)) &&
+  (value.attemptId === undefined || id(value.attemptId)) &&
+  (value.text === undefined || string(value.text)) &&
+  (passiveStatuses.has(value.status) ||
+    (value.status === 'action_required' && record(value.action) && id(value.action.name) && Object.hasOwn(value.action, 'args') && id(value.actionBinding)) ||
+    (value.status === 'consent_required' && string(value.prompt) && id(value.attemptId) && id(value.actionBinding)) ||
+    (value.status === 'quality_held' && ['image_quality_rejected', 'image_quality_inconclusive'].includes(value.qualityReason) && value.retryAutomatically === false && value.assetId === undefined));
+
+export function validateTurnEvent(event) {
+  const base = { v: version, requestId: id, seq: value => count(value) && value > 0 };
+  const kind = record(event) ? event.kind : null;
+  const fields = kind === 'progress' ? { phase: oneOf(turnPhases) }
+    : kind === 'text_delta' ? { text: string }
+      : kind === 'state' ? { response: turnResponse } : null;
+  requireValid(fields && shape(event, { ...base, kind: value => value === kind, ...fields })
+    && (kind !== 'state' || event.response.requestId === undefined || event.response.requestId === event.requestId), 'turn event');
+  return event;
+}
+
 export function validateTraceEvent(event) {
   requireValid(shape(event, {
     v: version, eventId: text, traceId: text, taskId: text, requestId: text,

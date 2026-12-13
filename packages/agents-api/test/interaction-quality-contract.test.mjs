@@ -2,8 +2,32 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   evaluateInteractionContract, summarizeInteractionBenchmark, validateEvalCase, validateInteractionSample, validateInteractionSignal,
-  validateJudgeResult, validateTraceEvent,
+  validateJudgeResult, validateTraceEvent, validateTurnEvent,
 } from '@compor/agents-api/interaction-quality-contract';
+
+test('TurnEvent v1 valida os tipos e a identidade do pedido',()=>{
+  const base={v:1,requestId:'request',seq:1};
+  for(const fields of [
+    {kind:'progress',phase:'queued'},
+    {kind:'progress',phase:'working'},
+    {kind:'progress',phase:'waiting_action'},
+    {kind:'text_delta',text:''},
+    {kind:'text_delta',text:'Uma proposta'},
+    {kind:'state',response:{status:'running',requestId:'request',attemptId:'attempt'}},
+    {kind:'state',response:{status:'completed',text:'Resposta'}},
+  ]){const event={...base,...fields};assert.equal(validateTurnEvent(event),event);}
+  for(const fields of [
+    {seq:0,kind:'text_delta',text:'x'},
+    {seq:1.5,kind:'text_delta',text:'x'},
+    {requestId:'',kind:'text_delta',text:'x'},
+    {kind:'text_delta',text:1},
+    {kind:'text_delta',text:'x',action:{}},
+    {kind:'progress',phase:'completed'},
+    {kind:'state',response:{}},
+    {kind:'state',response:{status:'running',requestId:'other'}},
+    {kind:'state',response:{status:'consent_required',prompt:'Uma proposta'}},
+  ])assert.throws(()=>validateTurnEvent({...base,...fields}),/Invalid turn event/);
+});
 
 const meta = { fixtureVersion: 'v1', model: 'synthetic' };
 const validSample = {

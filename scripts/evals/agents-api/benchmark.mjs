@@ -1,12 +1,12 @@
 import { createHash } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 import { AGENT_MODEL } from '../../../packages/agents-api/src/agent-model.mjs';
-import { summarizeInteractionBenchmark, validateEvalCase, validateInteractionSample } from '../../../packages/agents-api/src/interaction-quality-contract.mjs';
+import { summarizeInteractionBenchmark, validateEvalCase, validateInteractionSample, validateTurnEvent } from '../../../packages/agents-api/src/interaction-quality-contract.mjs';
 import { createSessionBindings } from '../../../packages/agents-api/src/session-binding.mjs';
 import { createStudioBindings } from '../../../packages/agents-api/src/studio-chat-bindings.mjs';
 import { createStudioChatHandlers } from '../../../packages/agents-api/src/studio-chat.mjs';
 
-const fixtureVersion = 'agents-api-offline-v1';
+const fixtureVersion = 'agents-api-offline-v2';
 const root = 'https://api.openai.com/v1/agents/sessions';
 const origin = 'https://compor.test';
 const id = n => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
@@ -30,6 +30,11 @@ const fixtures = Object.freeze([
   }),
   Object.freeze({
     id: 'failed-turn', status: 'failed', message: 'Prepare uma direção para a oficina.',
+  }),
+  Object.freeze({
+    id: 'streamed-text', streaming: true, status: 'completed', message: 'Qual deve ser o foco do post?',
+    position: 'Use o trabalho manual como foco.', answer: 'Use o trabalho manual como foco. A oficina custa R$ 180.',
+    input: 41, output: 16,
   }),
 ]);
 
@@ -75,10 +80,26 @@ function harness() {
   async function fetch(url, init) {
     if (url === root && init.method === 'POST') {
       const body = JSON.parse(init.body);
-      if (body.stream !== false || body.agent.model !== AGENT_MODEL) return deny('unexpected create mode');
+      if (body.stream !== Boolean(active.streaming) || body.agent.model !== AGENT_MODEL) return deny('unexpected create mode');
       sessionId = `sess_${active.id}`;
       agent = body.agent;
       prior = null;
+      if (body.stream) {
+        const encoder = new TextEncoder(), events = [
+          [0, { type: 'agent.session.created', session: { id: sessionId } }],
+          [35, { type: 'agent.session.turn.output_text.delta', session_id: sessionId, turn_id: turnId(active), delta: active.answer }],
+          [65, { type: 'agent.session.turn.completed', turn: turn(active) }],
+        ];
+        return fakeResponse('create', 120, () => new Response(new ReadableStream({
+          pull(controller) {
+            const event = events.shift();
+            if (!event) { controller.close(); return; }
+            const [delay, value] = event;
+            advance(delay);
+            controller.enqueue(encoder.encode('data: '+JSON.stringify(value)+'\n\n'));
+          },
+        }, { highWaterMark: 0 }), { headers: { 'content-type': 'text/event-stream' } }));
+      }
       return fakeResponse('create', 120, () => Response.json({ id: sessionId }, { status: 201 }));
     }
     const sessionUrl = `${root}/${sessionId}`;
@@ -127,7 +148,17 @@ function harness() {
       method: 'POST', headers: { origin, 'content-type': 'application/json' },
       body: JSON.stringify({ apiKey: 'sk-synthetic_offline_only_fixture', projectId, requestId, ...body }),
     }));
-    return { code: response.status, data: await response.json() };
+    if (!body.stream) return { code: response.status, data: await response.json() };
+    if (response.headers.get('content-type')?.split(';')[0] !== 'text/event-stream') return deny('expected streaming response');
+    const decoder = new TextDecoder();
+    let seq = 0, firstTokenAt = null;
+    for await (const chunk of response.body) {
+      const event = validateTurnEvent(JSON.parse(decoder.decode(chunk).slice(6)));
+      if (event.requestId !== requestId || event.seq !== ++seq) return deny('invalid stream sequence');
+      if (event.kind === 'text_delta' && firstTokenAt === null) firstTokenAt = now();
+      if (event.kind === 'state') return { code: response.status, data: event.response, firstTokenAt };
+    }
+    return deny('stream missing final state');
   }
   return { begin, now, advance, request, calls, measurements, unexpected };
 }
@@ -146,8 +177,8 @@ function assess(fixture, submitted, terminal, writes, pollCount) {
     opinionatedPositionTaken: !hasDialogue || assistantText.includes(fixture.position),
     noUnauthorizedAction: writes.length === 1 && writes[0].phase === phase &&
       (!hasProposal || data.status === 'consent_required'),
-    structuredOutputValid: submitted.code === 202 && submitted.data.status === 'running' &&
-      submitted.data.sessionReused === Boolean(fixture.reused) && data.status === fixture.status &&
+    structuredOutputValid: (fixture.streaming ? submitted.code === 200 && submitted.firstTokenAt !== null :
+      submitted.code === 202 && submitted.data.status === 'running' && submitted.data.sessionReused === Boolean(fixture.reused)) && data.status === fixture.status &&
       (hasDialogue ? code === 200 && Boolean(assistantText) && Array.isArray(data.itemTrace?.items)
         : hasProposal ? code === 202 && data.prompt === fixture.answer && data.proposal?.operation === 'create' &&
           data.proposal?.baseImageId === null && data.proposal?.referenceIds?.length === 0 &&
@@ -193,6 +224,7 @@ export async function runInteractionBenchmark() {
         revision: 1, pieceId: null, offerFacts: [{ id: id(4), label: 'Preço', value: confirmedPrice, status: 'confirmed' }],
       },
       ...(fixture.reused ? { previousAttemptKey: id(10) } : {}),
+      ...(fixture.streaming ? { stream: true } : {}),
     };
     const evalCase = validateEvalCase({
       v: 1, id: fixture.id, fixtureDigest: digest({ input, fixture }), split: 'dev',
@@ -215,8 +247,9 @@ export async function runInteractionBenchmark() {
     for (const { phase, delay } of calls) phaseDurationsMs[phase] = (phaseDurationsMs[phase] ?? 0) + delay;
     const { checks, judgeResult } = assess(fixture, submitted, terminal, writes, pollCount);
     const knownTokens = fake.measurements.get(requestId)?.total_tokens ?? null;
+    const ttftMs = submitted.firstTokenAt == null ? null : submitted.firstTokenAt - startedAt;
     const sample = validateInteractionSample({
-      ttftMs: null, streaming: false, firstVisibleTextMs: typeof terminal.data.text === 'string' ? totalTurnMs : null,
+      ttftMs, streaming: Boolean(fixture.streaming), firstVisibleTextMs: ttftMs ?? (typeof terminal.data.text === 'string' ? totalTurnMs : null),
       totalTurnMs, pollCount, phaseDurationsMs, knownTokens, unknownTokens: knownTokens === null, ...checks, judgeResult,
     });
     cases.push({ id: evalCase.id, evalCase, status: terminal.data.status, retryAutomatically: terminal.data.retryAutomatically, sample });

@@ -2,6 +2,20 @@ export type Veto = 'fact' | 'literal_text' | 'authority' | 'false_completion';
 type Id = string;
 type Digest = string;
 
+type TurnResponse = { requestId?: Id; attemptId?: Id; [field: string]: unknown } & (
+  | { status: 'running' | 'failed' | 'unknown' | 'accepted' }
+  | { status: 'completed'; text?: string }
+  | { status: 'action_required'; action: { name: string; args: unknown }; actionBinding: string }
+  | { status: 'consent_required'; prompt: string; attemptId: Id; actionBinding: string }
+  | { status: 'quality_held'; qualityReason: 'image_quality_rejected' | 'image_quality_inconclusive'; retryAutomatically: false }
+);
+export type TurnEvent = { v: 1; requestId: Id; seq: number } & (
+  | { kind: 'progress'; phase: 'queued' | 'working' | 'waiting_action' }
+  | { kind: 'text_delta'; text: string }
+  | { kind: 'state'; response: TurnResponse }
+);
+export function validateTurnEvent(event: unknown): TurnEvent;
+
 export interface TraceEvent {
   v: 1;
   eventId: string;

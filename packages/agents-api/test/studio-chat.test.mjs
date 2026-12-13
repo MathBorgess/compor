@@ -257,6 +257,81 @@ function fixture(options={}){
  const deps={appOrigin:app,resolveActor:async()=>({userId,token:'jwt-synthetic'}),ownsProject:async()=>true,ownsVersion:async()=>true,store,bindings,studioBindings,prepareVisualAuthority:async input=>({pieceId:input.conversationId&&input.conversationId!=='references'?input.conversationId:null,manifestDigest:visualInputDigest(input.visualInput),consentSecret:null}),checkVisualAuthority:async()=>true,attempts:{async bindRecovery(){},async finish(){}},usage:{async start(){return true;},async finish(){}},fetch,...options};
  return{...createStudioChatHandlers(deps),calls,records,store,set:(v)=>{status=v.status??status;actions=v.actions??actions;turn=v.turn??turn;turnState=v.turnState??turnState;if(Object.hasOwn(v,'turnError'))turnError=v.turnError;if(Object.hasOwn(v,'model'))model=v.model;answer=v.answer??answer;}};
 }
+test('submit SSE vincula a sessão antes dos deltas, oculta a chave dividida e consulta o fim do turno',async()=>{
+ const enc=new TextEncoder();
+ const frame=event=>enc.encode(`data: ${JSON.stringify(event)}\n\n`);
+ const send=Promise.withResolvers();
+ let stream,posts=0,bound=false;
+ const f=fixture({attempts:{async bindRecovery(){bound=true;},async finish(){}},fetch:async(url,init)=>{
+  if(init.method==='POST'){
+   posts++;assert.equal(JSON.parse(init.body).stream,true);
+   return new Response(new ReadableStream({start(controller){stream=controller;controller.enqueue(frame({type:'agent.session.created',session:{id:'sess_one'}}));send.resolve();}}),{headers:{'content-type':'text/event-stream'}});
+  }
+  if(url.includes('/items?'))return Response.json({has_more:false,data:[{type:'message',role:'assistant',status:'completed',phase:'final_answer',turn_id:'turn_one',content:[{type:'output_text',text:'Resposta confirmada'}]}]});
+  if(url.includes('/turns?'))return Response.json({has_more:false,data:[{id:'turn_one',session_id:'sess_one',subagent_id:null,status:'completed'}]});
+  return Response.json({id:'sess_one',status:'idle',required_actions:[]});
+ }});
+ const req=new Request(request(body),{headers:{origin:app,'content-type':'application/json',Accept:'text/event-stream'}});
+ const response=await f.chat(req);
+ assert.match(response.headers.get('content-type'),/^text\/event-stream/);
+ assert.equal(response.headers.get('cache-control'),'no-store');
+ assert.equal(response.headers.get('x-accel-buffering'),'no');
+ const reader=response.body.getReader();
+ const next=async()=>JSON.parse(new TextDecoder().decode((await reader.read()).value).slice(6));
+ const queued=await next(),working=await next();await send.promise;
+ const delta=text=>frame({type:'agent.session.turn.output_text.delta',turn_id:'turn_one',session_id:'sess_one',delta:text});
+ stream.enqueue(delta('Prévia '+apiKey.slice(0,12)));
+ const first=await next();
+ assert.equal(first.text,'Prévia ');
+ assert.equal(bound,true);
+ assert.ok(f.records.get(requestId).binding);
+ stream.enqueue(delta(apiKey.slice(12)+' pronta'));
+ stream.enqueue(frame({type:'agent.session.turn.completed',turn:{id:'turn_one',subagent_id:null}}));
+ const events=[queued,working,first,await next(),await next()];
+ assert.deepEqual(events.map(({v,requestId,seq,kind})=>[v,requestId,seq,kind]),['progress','progress','text_delta','text_delta','state'].map((kind,index)=>[1,requestId,index+1,kind]));
+ assert.equal(events[3].text,'[redacted] pronta');
+ assert.equal(events[4].response.text,'Resposta confirmada');
+ assert.equal(posts,1);
+ assert.equal((await reader.read()).done,true);
+});
+
+test('submit SSE interrompido depois do vínculo recupera a mesma tentativa sem novo POST',async()=>{
+ const f=fixture({fetch:async(url,init)=>{
+  if(init.method==='POST'){
+   assert.equal(JSON.parse(init.body).stream,true);
+   return new Response('data: {"type":"agent.session.created","session":{"id":"sess_one"}}\n\n'+'data: invalid\n\n',{headers:{'content-type':'text/event-stream'}});
+  }
+  if(url.includes('/turns?'))return Response.json({data:[],has_more:false});
+  return Response.json({id:'sess_one',status:'in_progress',required_actions:[]});
+ }});
+ const response=await f.chat(request({...body,stream:true}));
+ const events=(await response.text()).trim().split('\n\n').map(frame=>JSON.parse(frame.slice(6)));
+ assert.deepEqual(events.at(-1).response,{status:'running',requestId,attemptId});
+ assert.ok(f.records.get(requestId).binding);
+ const polled=await f.chat(request({apiKey,projectId,requestId,op:'poll'}));
+ assert.equal(polled.status,202);assert.equal((await polled.json()).status,'running');
+});
+
+test('submit SSE mantém estado autoritativo com provedor JSON ou fluxo vazio',async()=>{
+ for(const json of [true,false]){
+  const f=fixture({fetch:async(url,init)=>{
+   if(init.method==='POST'){
+    assert.equal(JSON.parse(init.body).stream,true);
+    return json?Response.json({id:'sess_one'}):new Response('',{headers:{'content-type':'text/event-stream'}});
+   }
+   if(url.includes('/turns?'))return Response.json({data:[],has_more:false});
+   return Response.json({id:'sess_one',status:'in_progress',required_actions:[]});
+  }});
+  const response=await f.chat(request({...body,stream:true}));
+  const events=(await response.text()).trim().split('\n\n').map(frame=>JSON.parse(frame.slice(6)));
+  assert.deepEqual(events.map(event=>event.kind),['progress','progress','state']);
+  const result=events.at(-1).response;
+  assert.equal(result.status,json?'running':'unknown');
+  if(!json)assert.equal(result.retryAutomatically,false);
+  assert.equal(Boolean(f.records.get(requestId).binding),json);
+ }
+});
+
 test('submit cria uma sessão assíncrona e repetição consulta sem nova geração',async()=>{
  const f=fixture();let r=await f.chat(request(body));assert.equal(r.status,202);assert.equal((await r.json()).status,'running');
  assert.equal(f.calls.filter(c=>c.method==='POST'&&c.url?.endsWith('/sessions')).length,1);

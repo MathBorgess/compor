@@ -74,6 +74,15 @@ test('MCP pode emitir o primeiro evento enquanto o fluxo continua e observa desc
   await Promise.all([signal,cancelled]);
 });
 
+test('SSE envia cabeçalhos antes que a fonte produza o primeiro evento',async t=>{
+  let writer;
+  const origin=await listen(t,'/api/studio/chat',{POST:()=>new Response(new ReadableStream({start(controller){writer=controller;}}),{headers:{'Content-Type':'text/event-stream'}})});
+  const response=await fetch(origin+'/api/studio/chat',{method:'POST',signal:AbortSignal.timeout(3000)});
+  assert.equal(response.headers.get('content-type'),'text/event-stream');
+  writer.enqueue(new TextEncoder().encode('data: pronto\n\n'));writer.close();
+  assert.equal(await response.text(),'data: pronto\n\n');
+});
+
 test('HEAD pode encerrar mesmo quando a fonte demora para concluir o cancelamento',async t=>{
   let settle,seen;const pending=new Promise(resolve=>settle=resolve),called=new Promise(resolve=>seen=resolve);
   t.after(()=>settle());

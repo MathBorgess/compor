@@ -545,6 +545,49 @@ test('pedido incerto permanece sinalizado e recuperável com conversa minimizada
  assert.equal(calls.filter(call=>call.path==='/api/agent/image').length,0);
 });
 
+for(const gap of [false,true])test(gap?'sequência SSE incompleta consulta o mesmo pedido sem reenviar':'texto SSE aparece antes da resposta final e não integra o histórico',{skip:!existsSync(browserPath),timeout:60000},async t=>{
+ const {page,origin,calls,flow}=await app(t);
+ flow.chat=body=>{
+  assert.equal(body.op,'poll');
+  return {status:'completed',text:'Resposta final validada.'};
+ };
+ await page.addInitScript(({gap})=>{
+  const original=window.fetch.bind(window);
+  window.fetch=(input,init)=>{
+   if(input!=='/api/studio/chat'||new Headers(init?.headers).get('accept')!=='text/event-stream')return original(input,init);
+   const {requestId}=JSON.parse(init.body);
+   window.streamedRequestId=requestId;
+   const encoder=new TextEncoder();
+   return Promise.resolve(new Response(new ReadableStream({
+    start(controller){
+     const frame=(seq,fields)=>encoder.encode('data: '+JSON.stringify({v:1,requestId,seq,...fields})+'\r\n\r\n');
+     controller.enqueue(frame(1,{kind:'progress',phase:'queued'}));
+     const delta=frame(2,{kind:'text_delta',text:'Prévia: gerar imagem.'});
+     controller.enqueue(delta.subarray(0,delta.length-3));
+     controller.enqueue(delta.subarray(delta.length-3));
+     window.finishStudioStream=()=>{
+      controller.enqueue(frame(gap?4:3,{kind:'state',response:{status:'completed',text:gap?'Resposta fora da sequência.':'Resposta final validada.'}}));
+      controller.close();
+     };
+    },
+   }),{headers:{'content-type':'text/event-stream; charset=utf-8'}}));
+  };
+ },{gap});
+ await openOriginal(page,origin);
+ await page.getByRole('textbox',{name:'Sua mensagem',exact:true}).fill('Dê sua opinião sobre este post.');
+ await page.getByRole('button',{name:'Enviar →',exact:true}).click();
+ const provisional=page.locator('[data-provisional]');
+ await provisional.getByText('Prévia: gerar imagem.',{exact:true}).waitFor();
+ assert.equal(await page.getByText('Resposta final validada.',{exact:true}).count(),0);
+ assert.equal((await stored(page)).messages.some(item=>item.text==='Prévia: gerar imagem.'),false);
+ assert.equal(calls.some(call=>call.path==='/api/studio/action'||call.path==='/api/agent/image'),false);
+ const requestId=await page.evaluate(()=>{window.finishStudioStream();return window.streamedRequestId;});
+ await page.getByText('Resposta final validada.',{exact:true}).waitFor();
+ assert.equal(await provisional.count(),0);
+ assert.equal(await page.getByText('Resposta fora da sequência.',{exact:true}).count(),0);
+ assert.deepEqual(calls.filter(call=>call.path==='/api/studio/chat').map(call=>[call.body.op,call.body.requestId]),gap?[['poll',requestId]]:[]);
+});
+
 test('consulta lenta pausa no limite e recupera o mesmo pedido sem reenviar',{skip:!existsSync(browserPath),timeout:60000},async t=>{
  const {page,origin,calls,flow,errors,external}=await app(t);
  const latePoll=Promise.withResolvers(),latePollReleased=Promise.withResolvers();
