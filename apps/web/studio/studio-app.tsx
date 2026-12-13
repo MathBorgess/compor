@@ -19,6 +19,7 @@ import {createStudioJourneyController,type SaveDraftInput} from '../lib/studio-j
 import StudioNavigation from './studio-navigation';
 import {postNameSchema,postNameText,type PostRecord} from '../lib/post-catalog';
 import PostSettings from './studio-post-settings';
+import FrameCountField from './frame-count-field';
 import {deleteStudioPost} from '../lib/studio-post-client';
 import ReferencePanel from './studio-reference-panel';
 import {addPostCriterion,decidePostCriterion,freezeCreationContext,conversationContext,effectiveReferences,postContext,postFormatOf,postTargetFrameCountOf,updatePostContext,selectScopedReference} from '../lib/studio-post-context';
@@ -2274,10 +2275,7 @@ function ProjectStudio({
       const option=POST_FORMAT_OPTIONS.find(item=>item.id===event.target.value);
       if(option)changePreparation({format:option.id,targetFrameCount:option.defaultFrames});
     }}>{POST_FORMAT_OPTIONS.map(option=><option key={option.id} value={option.id}>{option.label} · {option.ratioLabel}</option>)}</select>
-    {activeFormatOption.multiFrame&&<label>{activeFormat==='carousel'?'Quantas lâminas no carrossel?':'Quantas fotos na coleção?'}
-      <input type="number" min={activeFormatOption.minFrames} max={activeFormatOption.maxFrames} value={postTargetFrameCountOf(s,draft.pieceId)} onChange={event=>{
-        if(Number.isSafeInteger(event.target.valueAsNumber))changePreparation({targetFrameCount:event.target.valueAsNumber});
-      }}/></label>}
+    {activeFormatOption.multiFrame&&<FrameCountField format={activeFormat} value={postTargetFrameCountOf(s,draft.pieceId)} onChange={targetFrameCount=>changePreparation({targetFrameCount})}/>}
     </div>}
     previewRatio={activeFormatOption.ratioLabel}
     readOnly={ownAttempt}
