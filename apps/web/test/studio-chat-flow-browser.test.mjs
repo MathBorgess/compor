@@ -575,9 +575,11 @@ test('consulta lenta pausa no limite e recupera o mesmo pedido sem reenviar',{sk
   assert.equal(await countdown.innerText(),'Limite de tempo da consulta automática em 2min 0s');
   const {requestId}=calls.find(call=>call.path==='/api/studio/chat').body;
 
-  await page.clock.runFor(2000);
+  await page.clock.runFor(499);
+  assert.equal(held,false);
+  await page.clock.runFor(1);
   await eventually(()=>held,Boolean);
-  await page.clock.fastForward(117999);
+  await page.clock.fastForward(119499);
   assert.equal(await paused.isVisible(),false);
   assert.equal(await consult.isVisible(),false);
   assert.equal(await progress.isVisible(),true);

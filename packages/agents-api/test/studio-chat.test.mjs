@@ -280,6 +280,33 @@ test('o contexto conserva estados dos fatos e deixa a escolha do público diverg
  assert.deepEqual(forwarded.offerFacts,facts);assert.deepEqual(forwarded.audienceResolution,context.audienceResolution);
  assert.match(create.body.agent.instructions,/não escolha, una ou substitua os valores por suposição/);assert.match(create.body.agent.instructions,/Não apresente fatos pendentes como confirmados nem inclua os omitidos/);
 });
+test('poll consulta sessão e turnos em paralelo e preserva a precedência do diagnóstico da sessão',async()=>{
+ let invalidSession=false;
+ let responded;
+ const f=fixture({fetch:async(url,init)=>{
+  if(init.method==='POST')return Response.json({id:'sess_one'});
+  if(url.endsWith('/turns?limit=100&order=desc')){
+   responded.resolve();
+   return invalidSession?new Response(null,{status:503}):Response.json({data:[],has_more:false});
+  }
+  await responded.promise;
+  return Response.json({id:invalidSession?'sess_other':'sess_one',status:'in_progress',required_actions:[]});
+ }});
+ assert.equal((await f.chat(request(body))).status,202);
+ const poll=()=>f.chat(request({op:'poll',apiKey,projectId,requestId}));
+ for(const invalid of [false,true]){
+  invalidSession=invalid;
+  responded=Promise.withResolvers();
+  const response=poll();
+  try{
+   const overlapping=await Promise.race([responded.promise.then(()=>true),response.then(()=>false),new Promise(resolve=>setImmediate(()=>resolve(false)))]);
+   assert.equal(overlapping,true,'a lista de turnos deve ser solicitada enquanto a sessão aguarda resposta');
+   const result=await(await response).json();
+   assert.equal(result.status,invalid?'unknown':'running');
+   if(invalid){assert.equal(result.phase,'session_validate');assert.equal(result.errorCode,'provider_session_invalid');}
+  }finally{responded.resolve();await response;}
+ }
+});
 test('contexto próprio do post é preservado e campos inválidos são recusados antes do fornecedor',async()=>{
  const postContext={objective:'Autoridade',message:'Minha experiência',action:''},f=fixture();
  assert.equal((await f.chat(request({...body,context:{...body.context,postContext}}))).status,202);

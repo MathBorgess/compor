@@ -205,9 +205,22 @@ export function createStudioChatHandlers({appOrigin,resolveActor,ownsProject,own
   if(usage)try{await usage.finish({...measurement(scope,record),state:status==='completed'?'completed':'unknown',usage:delta});}catch{}
   try{await attempts.finish({actor:scope.actor,projectId:scope.projectId,attemptId:record.attemptId,state:status==='completed'?'completed':'unknown'});}catch{}
  }
- async function rootTurn(sessionId,key,record,d){
+ async function readPollSnapshot(sessionId,key,record,d,validateSession){
+  d.phase='session_lookup';
+  const [session,turns]=await Promise.all([
+   get(sessionId,key).then(value=>{
+    d.phase='session_validate';
+    validateSession(value);
+    return value;
+   }),
+   get(`${sessionId}/turns?limit=100&order=desc`,key).then(page=>({page}),error=>({error})),
+  ]);
+  return {session,turn:rootTurn(sessionId,turns,record,d)};
+ }
+ function rootTurn(sessionId,turns,record,d){
   d.phase='turn_list';
-  const page=await get(`${sessionId}/turns?limit=100&order=desc`,key);
+  if(Object.hasOwn(turns,'error'))throw turns.error;
+  const {page}=turns;
   d.phase='turn_list_validate';
   if(!Array.isArray(page.data))throw Error('invalid turns');
   const roots=page.data.filter(t=>t?.subagent_id===null&&t.session_id===sessionId&&identifier(t.id,'turn'));
@@ -227,9 +240,9 @@ export function createStudioChatHandlers({appOrigin,resolveActor,ownsProject,own
    // ADR 0035: an already failed attempt is terminal and never calls the provider.
    if(record.state==='failed')return result('failed');
    if(record.turnId&&!identifier(record.turnId,'turn'))return result('unknown');
-   const session=await get(verified.sessionId,key);
-   if(session.id!==verified.sessionId||!['idle','in_progress','requires_action','failed'].includes(session.status)||!Array.isArray(session.required_actions))return result('unknown');
-   const turn=await rootTurn(verified.sessionId,key,record,d);
+   const {session,turn}=await readPollSnapshot(verified.sessionId,key,record,d,value=>{
+    if(value.id!==verified.sessionId||!['idle','in_progress','requires_action','failed'].includes(value.status)||!Array.isArray(value.required_actions))throw Error('invalid session');
+   });
    if(!turn)return result('unknown');
    if(turn.status==='completed')return result(session.required_actions.some(action=>action?.turn_id===turn.id)?'unknown':'completed');
    if(turn.status==='failed')return reply({status:'failed',...(turn.error?.code==='usage_limit_exceeded'?{error:'provider_usage_limit'}:{}),retryAutomatically:false});
@@ -245,11 +258,10 @@ export function createStudioChatHandlers({appOrigin,resolveActor,ownsProject,own
   if(!record.binding){d.phase='binding_missing';return unknownReply(d);}
   d.phase='binding_verify';
   const verified=proof(scope,record),sessionId=verified.sessionId;d.sessionId=sessionId;
-  d.phase='session_lookup';const session=await get(sessionId,key);
-  d.phase='session_validate';
-  if(session.id!==sessionId||!Array.isArray(session.required_actions))throw Error('invalid session');
-  d.model=session.agent?.model;d.inputTokens=count(session.usage?.input_tokens);d.outputTokens=count(session.usage?.output_tokens);
-  const turn=await rootTurn(sessionId,key,record,d);
+  const {session,turn}=await readPollSnapshot(sessionId,key,record,d,value=>{
+   if(value.id!==sessionId||!Array.isArray(value.required_actions))throw Error('invalid session');
+   d.model=value.agent?.model;d.inputTokens=count(value.usage?.input_tokens);d.outputTokens=count(value.usage?.output_tokens);
+  });
   if(!turn)return reply({status:'running',requestId:record.requestId,attemptId:record.attemptId},202);
   d.phase='turn_status';
   if(!['queued','in_progress','waiting','completed','failed','cancelled'].includes(turn.status))throw Error('invalid turn');

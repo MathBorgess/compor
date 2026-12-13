@@ -116,7 +116,7 @@ const imageWaitMessages={
 const imageQualityNotice=(reason:ImageQualityReason)=>reason==='image_quality_rejected'
   ?'A revisão de imagem reteve esta proposta. Seu post foi preservado.'
   :'A revisão da imagem ficou inconclusiva. Seu post foi preservado.';
-const chatPollDelay=(count:number)=>count<4?2000:count<9?4000:8000;
+const chatPollDelay=(count:number)=>500*2**Math.min(count,4);
 const chatPollWindowMs = 120_000;
 const chatPollPaused = 'A consulta automática foi pausada. Consulte esta tentativa para acompanhar o resultado.';
 
