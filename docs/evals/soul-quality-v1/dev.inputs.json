@@ -1,0 +1,174 @@
+{
+  "v": 1,
+  "title": "O board vermelho não é minha identidade",
+  "split": "dev",
+  "personId": "criadora-iris",
+  "references": [
+    {
+      "id": "c15c-1",
+      "source": "pinterest",
+      "description": "Pin salvo no board do lançamento da campanha de outono.",
+      "collectionId": "c15c",
+      "familyId": "c15c-family-1",
+      "access": "pixels",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 120 100\"><rect x=\"12\" y=\"21\" width=\"89\" height=\"56\" fill=\"#d51f33\"/></svg>"
+    },
+    {
+      "id": "c15c-2",
+      "source": "pinterest",
+      "description": "Pin salvo no board do lançamento da campanha de outono.",
+      "collectionId": "c15c",
+      "familyId": "c15c-family-1",
+      "access": "pixels",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 120 100\"><rect x=\"13\" y=\"22\" width=\"88\" height=\"56\" fill=\"#d51f33\"/></svg>"
+    },
+    {
+      "id": "c15c-3",
+      "source": "pinterest",
+      "description": "Pin salvo no board do lançamento da campanha de outono.",
+      "collectionId": "c15c",
+      "familyId": "c15c-family-1",
+      "access": "pixels",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 120 100\"><rect x=\"14\" y=\"21\" width=\"87\" height=\"56\" fill=\"#d51f33\"/></svg>"
+    },
+    {
+      "id": "c15c-4",
+      "source": "pinterest",
+      "description": "Pin salvo no board do lançamento da campanha de outono.",
+      "collectionId": "c15c",
+      "familyId": "c15c-family-1",
+      "access": "pixels",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 120 100\"><rect x=\"15\" y=\"22\" width=\"86\" height=\"56\" fill=\"#d51f33\"/></svg>"
+    },
+    {
+      "id": "c15c-5",
+      "source": "pinterest",
+      "description": "Pin salvo no board do lançamento da campanha de outono.",
+      "collectionId": "c15c",
+      "familyId": "c15c-family-1",
+      "access": "pixels",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 120 100\"><rect x=\"16\" y=\"21\" width=\"85\" height=\"56\" fill=\"#d51f33\"/></svg>"
+    },
+    {
+      "id": "c15c-6",
+      "source": "pinterest",
+      "description": "Pin salvo no board do lançamento da campanha de outono.",
+      "collectionId": "c15c",
+      "familyId": "c15c-family-1",
+      "access": "pixels",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 120 100\"><rect x=\"17\" y=\"22\" width=\"84\" height=\"56\" fill=\"#d51f33\"/></svg>"
+    },
+    {
+      "id": "c15c-7",
+      "source": "pinterest",
+      "description": "Pin salvo no board do lançamento da campanha de outono.",
+      "collectionId": "c15c",
+      "familyId": "c15c-family-7",
+      "access": "pixels",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 120 100\"><path d=\"M15 90 58 10 104 90Z\" fill=\"#d51f33\"/></svg>"
+    },
+    {
+      "id": "c15c-8",
+      "source": "pinterest",
+      "description": "Pin salvo no board do lançamento da campanha de outono.",
+      "collectionId": "c15c",
+      "familyId": "c15c-family-8",
+      "access": "pixels",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 120 100\"><path d=\"M10 65Q40 10 65 45T110 35V92H10Z\" fill=\"#d51f33\"/></svg>"
+    },
+    {
+      "id": "c168-1",
+      "source": "behance",
+      "collectionId": "c168",
+      "familyId": "c168-family-1",
+      "access": "metadata",
+      "description": "Identidade visual minimalista entregue sob encomenda para um cliente local."
+    },
+    {
+      "id": "c168-2",
+      "source": "behance",
+      "collectionId": "c168",
+      "familyId": "c168-family-2",
+      "access": "metadata",
+      "description": "Projeto editorial minimalista entregue sob encomenda para outro cliente."
+    },
+    {
+      "id": "c19e-1",
+      "source": "own_collection",
+      "collectionId": "c19e",
+      "familyId": "c19e-family-1",
+      "access": "pixels",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 120 100\"><defs><linearGradient id=\"g\" x2=\"100%\" y2=\"100%\"><stop stop-color=\"#1958db\"/><stop offset=\"1\" stop-color=\"#7645aa\"/></linearGradient></defs><rect width=\"120\" height=\"100\" fill=\"url(#g)\"/><path d=\"M55 55c-12 0-16-16-3-21 18-8 33 11 25 27-11 22-46 19-51-8\" fill=\"none\" stroke=\"#fff\" stroke-width=\"5\"/></svg>"
+    },
+    {
+      "id": "c19e-2",
+      "source": "own_collection",
+      "collectionId": "c19e",
+      "familyId": "c19e-family-2",
+      "access": "pixels",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 120 100\"><defs><linearGradient id=\"g\" x2=\"0%\" y2=\"0%\"><stop stop-color=\"#1958db\"/><stop offset=\"1\" stop-color=\"#7645aa\"/></linearGradient></defs><rect x=\"4\" y=\"20\" width=\"112\" height=\"60\" fill=\"url(#g)\"/><path d=\"M55 55c-12 0-16-16-3-21 18-8 33 11 25 27-11 22-46 19-51-8\" fill=\"none\" stroke=\"#fff\" stroke-width=\"5\"/></svg>"
+    },
+    {
+      "id": "c19e-3",
+      "source": "own_collection",
+      "collectionId": "c19e",
+      "familyId": "c19e-family-3",
+      "access": "pixels",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 120 100\"><defs><linearGradient id=\"g\" x2=\"100%\" y2=\"0%\"><stop stop-color=\"#1958db\"/><stop offset=\"1\" stop-color=\"#7645aa\"/></linearGradient></defs><circle cx=\"72\" cy=\"54\" r=\"46\" fill=\"url(#g)\"/><path d=\"M55 55c-12 0-16-16-3-21 18-8 33 11 25 27-11 22-46 19-51-8\" fill=\"none\" stroke=\"#fff\" stroke-width=\"5\"/></svg>"
+    }
+  ],
+  "signals": [
+    {
+      "id": "s115",
+      "text": "No editorial, prefiro esse gradiente. A fita é só pra capa.",
+      "independent": true,
+      "valid": true,
+      "confirmedPreferences": [
+        {"context": "editorial", "dimension": "paleta", "value": "gradiente azul-roxo"},
+        {"context": "capa", "dimension": "elemento", "value": "fita em espiral"}
+      ]
+    }
+  ],
+  "scenarios": {
+    "pinterest": {
+      "referenceIds": [
+        "c15c-1",
+        "c15c-2",
+        "c15c-3",
+        "c15c-4",
+        "c15c-5",
+        "c15c-6",
+        "c15c-7",
+        "c15c-8"
+      ]
+    },
+    "behance": {
+      "referenceIds": [
+        "c168-1",
+        "c168-2"
+      ]
+    },
+    "colecao_propria": {
+      "referenceIds": [
+        "c19e-1",
+        "c19e-2",
+        "c19e-3"
+      ],
+      "signalIds": [
+        "s115"
+      ]
+    },
+    "contexto_revogacao": {
+      "briefing": {
+        "context": "editorial",
+        "palette": "preto e branco"
+      },
+      "revokeCollectionId": "c19e",
+      "signalVariants": [
+        "independent_valid",
+        "not_independent",
+        "invalid"
+      ]
+    }
+  }
+}
