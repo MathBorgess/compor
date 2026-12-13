@@ -12,10 +12,58 @@ import {parseTasteReading,tasteReadingMarkdown,tasteReadingReply,TASTE_REPLY_LIM
 import {parseVisualInput,visualInputDigest} from './visual-input.mjs';
 import {visualInputMatchesProject} from './visual-input-contract.mjs';
 import {visualTriageInstructions} from './visual-triage-instructions.mjs';
+import {readAgentEvents} from './agent-events.mjs';
+import {validateTurnEvent} from './interaction-quality-contract.mjs';
 const ROOT='https://api.openai.com/v1/agents/sessions';
 const uuid=x=>typeof x==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(x);
 const identifier=(x,p)=>typeof x==='string'&&new RegExp(`^${p}_[A-Za-z0-9_-]{1,128}$`).test(x)&&!/sk-/i.test(x);
 const reply=(value,status=200)=>Response.json(value,{status,headers:{'Cache-Control':'no-store'}});
+const eventStream=type=>type?.split(';',1)[0].trim().toLowerCase()==='text/event-stream';
+function acceptsEvents(header){
+ return header?.split(',').some(entry=>{
+  const [type,...params]=entry.split(';');
+  return eventStream(type)&&!params.some(param=>/^\s*q\s*=\s*0(?:\.0*)?\s*$/i.test(param));
+ });
+}
+function streamTurn(requestId,submit){
+ const encoder=new TextEncoder();
+ let seq=0,cancelled=false;
+ const stream=new ReadableStream({
+  async start(controller){
+   function emit(fields){
+    if(cancelled)return;
+    const event=validateTurnEvent({v:1,requestId,seq:seq+1,...fields});
+    controller.enqueue(encoder.encode(`data: ${JSON.stringify(event)}\n\n`));
+    seq++;
+   }
+   emit({kind:'progress',phase:'queued'});
+   try{
+    const response=await submit(emit);
+    if(!cancelled)emit({kind:'state',response:await response.json()});
+   }catch{
+    emit({kind:'state',response:{status:'unknown',retryAutomatically:false}});
+   }finally{if(!cancelled)controller.close();}
+  },
+  cancel(){cancelled=true;},
+ });
+ return new Response(stream,{headers:{'Content-Type':'text/event-stream; charset=utf-8','Cache-Control':'no-store','X-Accel-Buffering':'no','Vary':'Accept'}});
+}
+function redactDeltas(key,emit){
+ let pending='';
+ return text=>{
+  const combined=pending+text;
+  let start=0,match,output='';
+  while((match=combined.indexOf(key,start))!==-1){
+   output+=combined.slice(start,match)+'[redacted]';start=match+key.length;
+  }
+  const tail=combined.slice(start);
+  let keep=Math.min(tail.length,key.length-1);
+  while(keep>0&&!tail.endsWith(key.slice(0,keep)))keep--;
+  pending=keep?tail.slice(-keep):'';
+  output+=tail.slice(0,tail.length-keep);
+  if(output)emit({kind:'text_delta',text:output});
+ };
+}
 const safeText=(x,max)=>typeof x==='string'&&x.length<=max&&!/sk-[^\s]+/i.test(x);
 const definiteRejection=status=>[400,401,403,404,422,429].includes(status);
 const count=x=>Number.isSafeInteger(x)&&x>=0&&x<=100000000?x:null;
@@ -182,7 +230,7 @@ export function createStudioChatHandlers({appOrigin,resolveActor,ownsProject,own
   if(request.headers.get('origin')!==appOrigin)return{error:reply({error:'invalid_origin'},403)};
   if(!/^application\/json(?:\s*;|$)/i.test(request.headers.get('content-type')??''))return{error:reply({error:'invalid_request'},400)};
   let body;try{body=await limitedJson(request.body,limit);}catch{return{error:reply({error:'invalid_request'},400)};}
-  if(!body||typeof body!=='object'||Array.isArray(body)||!/^sk-[^\s]{20,300}$/.test(body.apiKey??'')||![body.projectId,body.requestId].every(uuid))return{error:reply({error:'invalid_request'},400)};
+  if(!body||typeof body!=='object'||Array.isArray(body)||typeof body.apiKey!=='string'||!/^sk-[^\s]{20,300}$/.test(body.apiKey)||![body.projectId,body.requestId].every(uuid))return{error:reply({error:'invalid_request'},400)};
   if(body.conversationId!==undefined&&body.conversationId!=='references'&&!uuid(body.conversationId))return{error:reply({error:'invalid_request'},400)};
   if(body.context&&body.conversationId&&body.conversationId!=='references'&&body.context.pieceId!==body.conversationId)return{error:reply({error:'invalid_request'},400)};
   let actor;try{actor=await resolveActor();}catch{return{error:reply({error:'unavailable'},503)};}
@@ -340,8 +388,10 @@ export function createStudioChatHandlers({appOrigin,resolveActor,ownsProject,own
    try{const record=await store.get(scope);if(!record)return reply({error:'not_found'},404);return await poll(scope,record,key,d);}catch(error){return unknownReply(d,error);}
   }
   if(selectedVisualsRequired&&!selectedVisualsEnabled)return reply({error:'unavailable'},503);
-  const allowed=['apiKey','projectId','requestId','message','context','history','previousAttemptKey','op','referenceImages','quickReply','conversationId',...(selectedVisualsEnabled?['visualInput','visualImages']:[])];
+  const allowed=['apiKey','projectId','requestId','message','context','history','previousAttemptKey','op','referenceImages','quickReply','conversationId','stream',...(selectedVisualsEnabled?['visualInput','visualImages']:[])];
   const automatic=body.op==='reference_selection',quick=body.quickReply!==undefined;
+  if(body.stream!==undefined&&(typeof body.stream!=='boolean'||automatic))return reply({error:'invalid_request'},400);
+  const streaming=!automatic&&(body.stream===true||acceptsEvents(request.headers.get('accept')));
   // A quick reply never reuses a tool-enabled session and never rides on the automatic event.
   if(quick&&(automatic||!quickReplyValid(body.quickReply)||body.previousAttemptKey!==undefined))return reply({error:'invalid_request'},400);
   if(Object.keys(body).some(k=>!allowed.includes(k))||(body.op!==undefined&&body.op!=='submit'&&!automatic)||(automatic?(body.message!==undefined||body.previousAttemptKey!==undefined||!Array.isArray(body.context?.references)||body.context.references.length===0):(!safeText(body.message,4000)||!body.message.trim()||body.message.includes(key)))||!contextValid(body.context)||!Array.isArray(body.history??[])||(body.history??[]).length>40||!(body.history??[]).every(m=>m&&Object.keys(m).sort().join(',')==='role,text'&&['user','assistant'].includes(m.role)&&safeText(m.text,8000)&&!m.text.includes(key))||(body.previousAttemptKey!==undefined&&!uuid(body.previousAttemptKey)))return reply({error:'invalid_request'},400);
@@ -380,9 +430,30 @@ export function createStudioChatHandlers({appOrigin,resolveActor,ownsProject,own
    }
    if(usage&&await usage.start(measurement(scope,record))!==true)throw Error('measurement unavailable');
   }catch{if(record)try{await finish(scope,record,'failed',null);}catch{}return reply({status:'failed',error:'unavailable',failurePhase:'before_submission',retryAutomatically:false},503);}
+  return streaming?streamTurn(scope.requestId,submitTurn):submitTurn();
+
+  async function submitTurn(emit){
   let dispatched=false;
+  let recoveryReady=false;
+  const running=()=>reply({status:'running',requestId:scope.requestId,attemptId:record.attemptId},202);
   try{
    let previous=null,sessionId,expiresAt,priorTurnId=null,initialInput=0,initialOutput=0;
+   const onDelta=emit&&redactDeltas(key,emit);
+   const observe=(r,onSession)=>readAgentEvents(r.body,true,onSession,{
+    expectedSession:sessionId,stopAtTerminal:true,priorTurnId,
+    onDelta:(text,turnId)=>{if(identifier(turnId,'turn')&&turnId!==priorTurnId)onDelta(text);},
+    onAction:()=>emit({kind:'progress',phase:'waiting_action'}),
+   });
+   async function bind(){
+    d.phase='session_sign';
+    const binding=bindings.issueRecovery({userId:actor.userId,projectId:scope.projectId,attemptId:record.attemptId,sessionId,...(scope.conversationId?{conversationId:scope.conversationId}:{}),...(automatic?{origin:'reference_selection'}:{}),...visualClaim});
+    d.sessionId=proof(scope,{...record,binding}).sessionId;
+    d.phase='session_bind';await store.bind({...scope,binding,expiresAt,priorTurnId,initialInput,initialOutput});
+    d.phase='recovery_bind';await attempts.bindRecovery({actor,projectId:scope.projectId,attemptId:record.attemptId,binding});
+    if(emit)record={...record,binding,expiresAt,priorTurnId,initialInput,initialOutput,state:'running'};
+    recoveryReady=true;
+   }
+   emit?.({kind:'progress',phase:'working'});
    const postFormat=normalizePostFormat(body.context.postFormat);
    const skillBundle=resolveCreativeSkillBundle({format:postFormat,surface:'chat'});
    d.postFormat=postFormat;d.skillVersion=skillBundle.catalogVersion;
@@ -407,36 +478,41 @@ export function createStudioChatHandlers({appOrigin,resolveActor,ownsProject,own
     }
    }}
    if(previous){
-    d.phase='session_sign';
-    const binding=bindings.issueRecovery({userId:actor.userId,projectId:scope.projectId,attemptId:record.attemptId,sessionId,...(scope.conversationId?{conversationId:scope.conversationId}:{}),...visualClaim});
-    d.sessionId=proof(scope,{...record,binding}).sessionId;
-    d.phase='session_bind';await store.bind({...scope,binding,expiresAt,priorTurnId,initialInput,initialOutput});d.phase='recovery_bind';await attempts.bindRecovery({actor,projectId:scope.projectId,attemptId:record.attemptId,binding});
+    await bind();
     if(visualAuthority&&(request.signal.aborted||await checkVisualAuthority({...scope,visualAuthority})!==true||request.signal.aborted))throw Error('visual authority unavailable');
     dispatched=true;
     d.phase='provider_message';
-    const r=await fetchApi(`${ROOT}/${sessionId}/events`,{method:'POST',headers:headers(key,{'Content-Type':'application/json','Idempotency-Key':scope.requestId}),body:JSON.stringify({events:[{type:'agent.session.input.message',input:inputContent(body,false,sourcePages)}]}),redirect:'error',signal:AbortSignal.timeout(15000)});
+    const r=await fetchApi(`${ROOT}/${sessionId}/events`,{method:'POST',headers:headers(key,{'Content-Type':'application/json','Idempotency-Key':scope.requestId,...(emit?{Accept:'text/event-stream'}:{})}),body:JSON.stringify({events:[{type:'agent.session.input.message',input:inputContent(body,false,sourcePages)}]}),redirect:'error',signal:AbortSignal.timeout(emit?90000:15000)});
     if(!r.ok){if(definiteRejection(r.status)){await finish(scope,record,'failed',null);return reply({status:'failed',error:'provider_rejected',retryAutomatically:false},r.status);}throw providerFailure(r.status);}
-    try{Promise.resolve(r.body?.cancel()).catch(()=>{});}catch{}
+    if(emit&&eventStream(r.headers.get('content-type'))){
+     const observed=await observe(r);
+     if(!observed.terminal&&!observed.action)return running();
+    }else{try{Promise.resolve(r.body?.cancel()).catch(()=>{});}catch{}}
    }else{
-    const submit=async()=>{
      if(visualAuthority&&(request.signal.aborted||await checkVisualAuthority({...scope,visualAuthority})!==true||request.signal.aborted))throw Error('visual authority unavailable');
      dispatched=true;
      d.phase='provider_create';
-     const r=await fetchApi(ROOT,{method:'POST',headers:headers(key,{'Content-Type':'application/json'}),body:JSON.stringify({agent:{model:AGENT_MODEL,instructions:agentInstructions,reasoning:{effort:'low'},multi_agent:{enabled:false},tools:automatic||hasLinks||quick?[]:[...AGENT_STUDIO_TOOLS]},environment:{type:'none'},input:inputContent(body,true,sourcePages),stream:false}),redirect:'error',signal:AbortSignal.timeout(15000)});
-     if(!r.ok){if(definiteRejection(r.status)){await finish(scope,record,'failed',null);return {rejected:r.status};}throw providerFailure(r.status);}
-     d.phase='provider_create_parse';const session=await limitedJson(r.body,256000);d.phase='provider_create_validate';if(!identifier(session?.id,'sess'))throw Error('session missing');sessionId=session.id;expiresAt=new Date(now()+280000).toISOString();return {created:true};
-    };
-    const submitted=await submit();
-    if(submitted.rejected)return reply({status:'failed',error:'provider_rejected',retryAutomatically:false},submitted.rejected);
-    d.phase='session_sign';const binding=bindings.issueRecovery({userId:actor.userId,projectId:scope.projectId,attemptId:record.attemptId,sessionId,...(scope.conversationId?{conversationId:scope.conversationId}:{}),...(automatic?{origin:'reference_selection'}:{}),...visualClaim});
-    d.sessionId=proof(scope,{...record,binding}).sessionId;
-    d.phase='session_bind';await store.bind({...scope,binding,expiresAt,priorTurnId:null,initialInput:0,initialOutput:0});d.phase='recovery_bind';await attempts.bindRecovery({actor,projectId:scope.projectId,attemptId:record.attemptId,binding});
+     const r=await fetchApi(ROOT,{method:'POST',headers:headers(key,{'Content-Type':'application/json'}),body:JSON.stringify({agent:{model:AGENT_MODEL,instructions:agentInstructions,reasoning:{effort:'low'},multi_agent:{enabled:false},tools:automatic||hasLinks||quick?[]:[...AGENT_STUDIO_TOOLS]},environment:{type:'none'},input:inputContent(body,true,sourcePages),stream:Boolean(emit)}),redirect:'error',signal:AbortSignal.timeout(emit?90000:15000)});
+     if(!r.ok){if(definiteRejection(r.status)){await finish(scope,record,'failed',null);return reply({status:'failed',error:'provider_rejected',retryAutomatically:false},r.status);}throw providerFailure(r.status);}
+     async function bindCreated(id){
+      d.phase='provider_create_validate';if(!identifier(id,'sess'))throw Error('session missing');
+      sessionId=id;expiresAt=new Date(now()+280000).toISOString();await bind();
+     }
+     d.phase='provider_create_parse';
+     if(emit&&eventStream(r.headers.get('content-type'))){
+      const observed=await observe(r,bindCreated);
+      if(!recoveryReady)throw Error('session missing');
+      if(!observed.terminal&&!observed.action)return running();
+     }else{const session=await limitedJson(r.body,256000);await bindCreated(session?.id);}
    }
    d.model=AGENT_MODEL;d.emit(previous?'session_reused':'session_created');
+   if(emit){try{return await poll(scope,record,key,d);}catch(error){return unknownReply(d,error);}}
    return reply({status:'running',requestId:scope.requestId,attemptId:record.attemptId,sessionReused:Boolean(previous)},202);
   }catch(error){
    if(!dispatched){try{await finish(scope,record,'failed',null);}catch{}return reply({status:'failed',error:'unavailable',failurePhase:'before_submission',requestId:scope.requestId,attemptId:record.attemptId,retryAutomatically:false},503);}
+   if(emit&&recoveryReady)return running();
    try{await state(scope,record,'unknown');}catch{}return unknownReply(d,error);
+  }
   }
  }
  async function action(request){

@@ -87,6 +87,7 @@ async function send(res: NextApiResponse, method: Method, output: Response, chan
     res.end();
     return;
   }
+  if (output.headers.get('content-type')?.split(';', 1)[0].trim().toLowerCase() === 'text/event-stream') res.flushHeaders();
   await pipeline(Readable.fromWeb(output.body as NodeWebStream<Uint8Array>), res);
 }
 

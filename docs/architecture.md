@@ -27,6 +27,8 @@ O frontend exibe o estado e recebe decisões. Os handlers resolvem identidade, v
 
 O estúdio usa function tools definidas em `studio-chat-tools.mjs` e executa ações locais pela ponte de ferramentas em `studio-tools.ts`. Operações duráveis continuam passando pelas rotas autenticadas. O MCP remoto expõe capacidades para clientes externos; o adaptador de agente em `/api/agent-mcp` acrescenta delegação por projeto quando configurado. Não confundir a ponte local do estúdio com um servidor MCP remoto, nem afirmar que toda mensagem do estúdio atravessa MCP.
 
+Envios de texto do Estúdio negociam SSE em `POST /api/studio/chat`: o texto provisório é visível antes da resposta final, mas só o estado validado pode atualizar a conversa ou apresentar uma ação. Clientes JSON e consultas de recuperação mantêm o contrato anterior. Ver [ADR 0094](adr/0094-streaming-do-chat.md).
+
 ## Estrutura de pastas
 
 ```text
