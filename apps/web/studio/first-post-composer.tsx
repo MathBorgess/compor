@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import type { PostFormatOption } from '../lib/studio-post-formats';
 import styles from './first-post-composer.module.css';
 
 export type FirstPostUploadRole = 'reference' | 'product';
@@ -26,6 +27,7 @@ export type FirstPostComposerProps = {
   postName?: string;
   onPostNameChange?: (value: string) => void;
   format?: ReactNode;
+  previewRatio: PostFormatOption['ratioLabel'];
   message: string;
   onMessageChange: (value: string) => void;
   offer: string;
@@ -95,7 +97,7 @@ export default function FirstPostComposer({
   details, materials = noMaterials, referenceSelectionPending = false, onRemoveMaterial, onMaterialRoleChange,
   referencesOpen = false, onOpenReferences, onCloseReferences, references,
   primaryAction, secondaryActions, status, issue, question, chatDetails, readOnly = false,
-  notice, previewStatus,
+  notice, previewRatio, previewStatus,
 }: FirstPostComposerProps) {
   const headingId = useId(), messageId = useId(), nameId = useId(), contextId = useId(), dialogId = useId(), previewId = useId();
   const rootRef = useRef<HTMLDivElement>(null);
@@ -265,10 +267,11 @@ export default function FirstPostComposer({
             <header className="first-post-composer__preview-header">
               <h2 id={previewId}>Prévia do post</h2>
             </header>
-            {previewStatus && <p className="first-post-composer__preview-notice" role="status">{previewStatus}</p>}
-            {!previewStatus && <div className="first-post-composer__preview-empty">
-              <h3>Seu post aparece aqui</h3>
-            </div>}
+            <div className="first-post-composer__preview-frame" data-ratio={previewRatio}>
+              {previewStatus
+                ? <p className="first-post-composer__preview-notice" role="status">{previewStatus}</p>
+                : <h3>Seu post aparece aqui</h3>}
+            </div>
           </section>
 
           <dialog id={dialogId} ref={dialogRef} className="first-post-composer__reference-dialog" aria-label="Referências deste post"

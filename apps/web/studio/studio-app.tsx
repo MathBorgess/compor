@@ -2276,6 +2276,7 @@ function ProjectStudio({
         if(Number.isSafeInteger(event.target.valueAsNumber))changePreparation({targetFrameCount:event.target.valueAsNumber});
       }}/></label>}
     </div>}
+    previewRatio={activeFormatOption.ratioLabel}
     readOnly={ownAttempt}
     issue={composerIssue}
     question={dateChoices&&!composerIssue?{prompt:'Qual dia vai na arte?',choices:dateChoices.map(day=>({label:day,onClick:()=>{void generateFromComposer(day);}}))}:undefined}
