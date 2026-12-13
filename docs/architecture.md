@@ -123,6 +123,8 @@ As rotas Next são adaptadores HTTP. Validação de origem, sessão e propriedad
 
 Projetos, versões salvas, ativos privados e metadados técnicos de tentativas ficam no Supabase. Briefing, persona, referências e conversa do estúdio permanecem locais no primeiro marco. A OpenAI também pode reter a sessão e o conteúdo enviado para execução. Metadados de tentativa não são uma cópia completa do estado criativo local.
 
+O catálogo carrega imagens locais ou miniaturas privadas quando os cartões entram na área visível. A miniatura WebP usa a mesma leitura autorizada da versão, sem substituir nem gravar a arte integral. Ver [ADR 0093](adr/0093-miniaturas-privadas-do-catalogo.md).
+
 Reservas, vínculos assinados, versão esperada e recibos correlacionam operação, conta, projeto e peça. Resultado desconhecido é diferente de falha confirmada. Recuperação consulta o estado conhecido antes de considerar outra tentativa paga. Nada disso promete execução ou cobrança exatamente uma vez. Ver [ADR 0015](adr/0015-backend-dados-e-autorizacao.md).
 
 ## Agente e geração

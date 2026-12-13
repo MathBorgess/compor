@@ -44,6 +44,38 @@ test('outra conta e versão inexistente não acessam o Storage', async () => {
   assert.equal(storageCalls, 0);
 });
 
+test('miniatura usa a mesma autorização e não altera a leitura da arte integral', async () => {
+  const url = new URL(base);
+  url.searchParams.set('thumbnail', '1');
+  const webp = Buffer.from('miniatura sintética');
+  let authenticatedUser = user, storageReads = 0, transforms = 0;
+  const handler = createPrivateImageHandler({
+    appOrigin: 'https://compor.example', supabaseUrl: 'https://project.supabase.co', publishableKey: 'sb_publishable_test',
+    authenticate: async () => ({ userId: authenticatedUser, token: 'user-token' }),
+    createThumbnail: async bytes => { transforms++; assert.deepEqual(bytes, png); return webp; },
+    fetch: async endpoint => {
+      if (endpoint.pathname === '/rest/v1/piece_versions') return Response.json([{ project_id: project, piece_id: piece, version: 1, projects: { owner_id: user } }]);
+      storageReads++;
+      return new Response(png, { headers: { 'content-type': 'image/png' } });
+    },
+  });
+  assert.equal((await handler(new Request(url, { method: 'POST', headers: { origin: 'https://compor.example' } }))).status, 400);
+  assert.equal((await handler(new Request(`${url}&part=0`))).status, 400);
+  authenticatedUser = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+  assert.equal((await handler(new Request(url))).status, 404);
+  assert.equal(storageReads, 0);
+  assert.equal(transforms, 0);
+  authenticatedUser = user;
+  const thumb = await handler(new Request(url));
+  assert.equal(thumb.status, 200);
+  assert.equal(thumb.headers.get('content-type'), 'image/webp');
+  assert.equal(thumb.headers.get('cache-control'), 'no-store');
+  assert.deepEqual(Buffer.from(await thumb.arrayBuffer()), webp);
+  const original = await handler(new Request(base));
+  assert.deepEqual(Buffer.from(await original.arrayBuffer()), png);
+  assert.equal(transforms, 1);
+});
+
 test('upload interrompido é incerto e colisão nunca sobrescreve ou repete automaticamente', async () => {
   let uploads = 0;
   const handler = createPrivateImageHandler({ appOrigin: 'https://compor.example', supabaseUrl: 'https://project.supabase.co', publishableKey: 'sb_publishable_test', authenticate: async () => ({ userId: user, token: 'user-token' }), fetch: async (url, init) => {

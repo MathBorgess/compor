@@ -21,8 +21,8 @@ async function readBounded(stream:ReadableStream<Uint8Array>|null, limit:number)
 
 // Each request is authorized separately; no URL, path or credential from a provider reaches the browser.
 export async function fetchPrivateImage(query:URLSearchParams|string,{fetch:fetchApi=globalThis.fetch,signal,expectedSha256}:{fetch?:typeof fetch;signal?:AbortSignal;expectedSha256?:string}={}) {
-  const jpeg = new URLSearchParams(query).get('format') === 'jpeg';
-  const mime = jpeg ? 'image/jpeg' : 'image/png';
+  const params = new URLSearchParams(query);
+  const mime = params.has('thumbnail') ? 'image/webp' : params.get('format') === 'jpeg' ? 'image/jpeg' : 'image/png';
   const get=async (params:URLSearchParams|string)=>fetchApi(`/api/images?${params}`,{cache:'no-store',signal});
   const initial=await get(query);
   if(initial.ok && initial.headers.get('content-type')?.split(';', 1)[0].trim().toLowerCase() === mime) {
@@ -31,7 +31,7 @@ export async function fetchPrivateImage(query:URLSearchParams|string,{fetch:fetc
     return new Blob([bytes],{type:mime});
   }
   if(initial.status===404)throw new PrivateImageNotFound('image unavailable');
-  if(jpeg || initial.status!==413 || initial.headers.get('x-compor-chunked')!=='1')throw Error('image unavailable');
+  if(mime!=='image/png' || initial.status!==413 || initial.headers.get('x-compor-chunked')!=='1')throw Error('image unavailable');
   let expectedSize:number|null=null,expectedHash:string|null=null,expectedParts:number|null=null;const chunks=[];
   for(let index=0;index<4;index++) {
     const params=new URLSearchParams(query);params.set('part',String(index));
