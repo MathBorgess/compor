@@ -104,8 +104,23 @@
 :where(.root) :global(.first-post-composer__dock) { min-width: 0; }
 :where(.root) :global(.first-post-composer__preview) { background: #fffdfa; }
 :where(.root) :global(.first-post-composer__preview-header) h2, :where(.root) :global(.first-post-composer__dialog-header) h2 { font-size: clamp(20px, 3vw, 25px); line-height: 1.15; }
-:where(.root) :global(.first-post-composer__preview-empty) { display: grid; justify-items: center; place-content: center; gap: 6px; min-height: clamp(160px, 26vw, 285px); padding: 16px; border: 1px dashed var(--studio-line); border-radius: 12px; background: #faf8f2; text-align: center; }
-:where(.root) :global(.first-post-composer__preview-empty) h3 { font-size: 17px; }
+:where(.root) :global(.first-post-composer__preview-frame) {
+  --preview-feed-ratio: 4 / 5;
+  --preview-ratio: var(--preview-feed-ratio);
+  display: grid;
+  place-items: center;
+  justify-self: center;
+  width: min(calc(100% * (var(--preview-ratio)) / (var(--preview-feed-ratio))), calc(clamp(16rem, 60svh, 24rem) * (var(--preview-ratio))));
+  aspect-ratio: var(--preview-ratio);
+  padding: 16px;
+  border: 1px dashed var(--studio-line);
+  border-radius: 12px;
+  background: #faf8f2;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+:where(.root) :global(.first-post-composer__preview-frame)[data-ratio='9:16'] { --preview-ratio: 9 / 16; }
+:where(.root) :global(.first-post-composer__preview-frame) h3 { font-size: 17px; }
 
 :where(.root) :global(.first-post-composer__reference-dialog) {
   position: fixed;

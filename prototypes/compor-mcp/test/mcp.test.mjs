@@ -14,6 +14,7 @@ const expectedIds = ['entender-intencao', 'traduzir-direcao', 'explorar-moodboar
 const expectedTools = [
   'compose_creative_direction',
   'discover_visual_references',
+  'import_pinterest_references',
   'list_skills',
   'load_skill',
   'phoenix_profile_consent',

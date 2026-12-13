@@ -51,11 +51,12 @@ async function readJson(response: Response) {
   catch { return null; }
 }
 
-export async function lookupVersionImage({projectId, pieceId, version, fetchImpl = fetch}: {projectId: string; pieceId: string; version: number; fetchImpl?: typeof fetch}): Promise<VersionImageLookup> {
+export async function lookupVersionImage({projectId, pieceId, version, fetchImpl = fetch, signal}: {projectId: string; pieceId: string; version: number; fetchImpl?: typeof fetch; signal?: AbortSignal}): Promise<VersionImageLookup> {
   if (!isUuid(projectId) || !isUuid(pieceId) || !Number.isSafeInteger(version) || version < 1 || version > 2147483647) return {status: 'unknown'};
   try {
     const query = new URLSearchParams({projectId, pieceId, version: String(version)});
-    const response = await fetchImpl(`/api/piece-version-images?${query}`, {cache: 'no-store', signal: AbortSignal.timeout(5000)});
+    const timeout = AbortSignal.timeout(5000);
+    const response = await fetchImpl(`/api/piece-version-images?${query}`, {cache: 'no-store', signal: signal ? AbortSignal.any([signal, timeout]) : timeout});
     const body = await readJson(response);
     if (response.status === 503 && disabledSchema.safeParse(body).success) return {status: 'disabled'};
     if (!response.ok) return {status: 'unknown'};

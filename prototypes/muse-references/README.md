@@ -1,5 +1,7 @@
 # PoC: referências do Muse (Allume)
 
+O código e os testes deste spike foram incorporados ao [conector PoC v0](../../docs/poc-v0.md). O texto abaixo preserva o recorte original.
+
 **Contexto.** O Muse passou a se chamar Allume. Segundo a [documentação pública](https://allume.com/mcp-setup), o app de Mac inclui um servidor MCP local (`allume-cli mcp`, stdio), desligado por padrão. Com o MCP ligado, a leitura é o modo padrão e alcança todos os workspaces e boards locais, sem permissão por board. O app precisa estar aberto. Não há OAuth nem endpoint HTTPS, e só existe para macOS.
 
 **O que foi implementado.** `connectAllume({ command, args })` abre o helper como processo filho e fala MCP por stdio (JSON-RPC delimitado por linha), com prazo de 5 s por chamada e limite de 16 MiB por mensagem. O cliente só chama `list_workspaces`, `search`, `board_content` e `card_content`. Qualquer outra ferramenta é recusada, mesmo com o Allume em leitura e escrita.
@@ -21,7 +23,7 @@ As falhas são distintas: consentimento ausente, ID inválido, helper não insta
 **Para o fluxo MCP.** O Allume é um servidor stdio local. O Compor web, remoto, não consegue chamá-lo. A ponte tem de rodar na máquina da pessoa: o protótipo stdio local ou um cliente MCP, como o Claude Desktop, que lê o board e entrega o mesmo envelope ao `add_reference` do Compor. A autorização tem duas camadas. O "Enable MCP" do Allume abre tudo. O Compor registra, por pessoa e projeto, qual board ela autorizou e quais imagens selecionou. Ler ou selecionar não autoriza enviar a um agente nem gerar ([ADR 0085](../../docs/adr/0085-busca-externa-com-aviso.md)).
 
 ```sh
-npm --prefix prototypes/muse-references test
+npm run poc:check
 ```
 
 Os testes também entram em `npm run quality:unit`. Nenhum teste chama a rede ou o Allume real.

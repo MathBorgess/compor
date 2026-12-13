@@ -390,7 +390,13 @@ for (const [label, viewport] of [
     await createProject(page, 'Ateliê da Rua');
     assert.equal(createCalls(catalog).length, 0, 'abrir o compositor só prepara rascunho local');
     await field(page, 'Nome do post').fill('Oficina para iniciantes');
+    const previewFrame = page.getByRole('region', { name: 'Prévia do post' }).locator('.first-post-composer__preview-frame');
+    const feed = await previewFrame.boundingBox();
+    assert.ok(feed && Math.abs(feed.width - feed.height * 4 / 5) < 1, 'a prévia inicial segue o formato 4:5');
     await format(page).selectOption('story');
+    const story = await previewFrame.boundingBox();
+    assert.ok(story && Math.abs(story.width - story.height * 9 / 16) < 1, 'a prévia acompanha a alteração para 9:16');
+    assert.ok(Math.abs(story.height - feed.height) < 1, 'a troca de formato preserva a altura da prévia');
     await input(page).fill(requestText);
     assert.equal(createCalls(catalog).length, 0, 'editar nome, formato e pedido preserva rascunho local');
     assert.deepEqual(chats, []);
