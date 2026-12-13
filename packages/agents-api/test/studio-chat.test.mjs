@@ -6,7 +6,8 @@ import {createSessionBindings} from '../src/session-binding.mjs';
 import {createStudioBindings} from '../src/studio-chat-bindings.mjs';
 import {AGENT_MODEL} from '../src/agent-model.mjs';
 import {recordStudioEvent} from '../src/studio-telemetry.mjs';
-import {AGENT_STUDIO_TOOLS} from '../src/studio-chat-tools.mjs';
+import {AGENT_STUDIO_TOOLS,SEARCH_APPROVED_REFERENCES_TOOL,parseApprovedReferenceSearch} from '../src/studio-chat-tools.mjs';
+import {parseImageProposal} from '../src/image-proposal.mjs';
 import {compileArtworkPrompt} from '../src/artwork-input.mjs';
 import {visualInputDigest} from '../src/visual-input.mjs';
 import {visualTriageInstructions} from '../src/visual-triage-instructions.mjs';
@@ -257,6 +258,48 @@ function fixture(options={}){
  const deps={appOrigin:app,resolveActor:async()=>({userId,token:'jwt-synthetic'}),ownsProject:async()=>true,ownsVersion:async()=>true,store,bindings,studioBindings,prepareVisualAuthority:async input=>({pieceId:input.conversationId&&input.conversationId!=='references'?input.conversationId:null,manifestDigest:visualInputDigest(input.visualInput),consentSecret:null}),checkVisualAuthority:async()=>true,attempts:{async bindRecovery(){},async finish(){}},usage:{async start(){return true;},async finish(){}},fetch,...options};
  return{...createStudioChatHandlers(deps),calls,records,store,set:(v)=>{status=v.status??status;actions=v.actions??actions;turn=v.turn??turn;turnState=v.turnState??turnState;if(Object.hasOwn(v,'turnError'))turnError=v.turnError;if(Object.hasOwn(v,'model'))model=v.model;answer=v.answer??answer;}};
 }
+test('busca aprovada usa identidade da sessão e volta como consulta, não como entrada de imagem',async()=>{
+ const query={query:'editorial',limit:2};
+ assert.deepEqual(parseApprovedReferenceSearch(query),query);
+ assert.throws(()=>parseApprovedReferenceSearch({...query,ownerId:request2}),/invalid_approved_reference_search/);
+ assert.throws(()=>parseApprovedReferenceSearch({...query,limit:0}),/invalid_approved_reference_search/);
+ const item={referenceId:`approved:${request2}`,provider:'browser_clipper',storageMode:'user_snapshot',
+  sourceUrl:'https://www.behance.net/gallery/100/',title:'Editorial',tags:[],visualSummary:''};
+ const owned=[{ownerId:userId,item,approved:true},{ownerId:projectId,item:{...item,title:'Outra conta'},approved:true},
+  {ownerId:userId,item:{...item,title:'Revogada'},approved:false}];
+ for(const mode of ['normal','empty','failed','invalid']){
+  let searches=0;
+  const f=fixture({sessionTools:[...AGENT_STUDIO_TOOLS,SEARCH_APPROVED_REFERENCES_TOOL],async searchApprovedReferences(input){
+   searches++;
+   assert.deepEqual(input,{actor:{userId,token:'jwt-synthetic'},query});
+   if(mode==='failed')throw Error('private provider error');
+   const filtered=owned.filter(row=>row.ownerId===input.actor.userId&&row.approved).map(row=>row.item);
+   return {items:mode==='empty'?[]:mode==='invalid'?[{...item,input_image:'invalid'}]:filtered,retrievalOnly:true,authorizesGenerationInput:false};
+  }});
+  assert.equal((await f.chat(request({...body,message:'Busque referências editoriais aprovadas.'}))).status,202);
+  assert.ok(f.calls[0].body.agent.tools.some(tool=>tool.name==='search_approved_references'));
+  assert.ok(f.calls[0].body.input[0].content.every(part=>part.type==='input_text'));
+  f.set({status:'requires_action',turnState:'waiting',actions:[{type:'function_call',name:'search_approved_references',turn_id:'turn_one',call_id:'call_library',arguments:query}]});
+  const poll=()=>f.chat(request({op:'poll',apiKey,projectId,requestId}));
+  assert.equal((await (await poll()).json()).status,'running');
+  assert.equal((await (await poll()).json()).status,'running');
+  assert.equal(searches,1);
+  const sends=f.calls.filter(call=>call.url?.endsWith('/events'));
+  assert.equal(sends.length,1);
+  const event=sends[0].body.events[0];
+  assert.equal(event.type,'agent.session.input.tool_result');
+  if(mode==='failed'||mode==='invalid'){
+   assert.equal(event.success,false);
+   assert.equal(event.error,'Biblioteca de referências indisponível.');
+   assert.equal(event.output,undefined);
+  }else{
+   assert.equal(event.success,true);
+   assert.deepEqual(JSON.parse(event.output),{items:mode==='normal'?[item]:[],retrievalOnly:true,authorizesGenerationInput:false});
+  }
+ }
+ assert.throws(()=>parseImageProposal({prompt:'Editorial',operation:'create',baseImageId:null,referenceIds:[item.referenceId]}));
+});
+
 test('submit SSE vincula a sessão antes dos deltas, oculta a chave dividida e consulta o fim do turno',async()=>{
  const enc=new TextEncoder();
  const frame=event=>enc.encode(`data: ${JSON.stringify(event)}\n\n`);

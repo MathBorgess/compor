@@ -165,6 +165,10 @@ Uma resposta HTTP definitiva do provedor de imagem não fica mais em `unknown`. 
 
 Uma decisão explícita da pessoa pode encerrar administrativamente uma exploração serial incerta de um projeto já excluído. O estado `closed_unknown` libera a espera da conta e conserva o recibo e o resultado incerto. O contrato HTTP serial mantém `unknown` e o mesmo ID fica impedido de iniciar outra geração. Ver [ADR 0070](adr/0070-encerramento-de-exploracao-serial-incerta.md).
 
+## Biblioteca de referências aprovadas
+
+A fundação da [biblioteca de referências aprovadas por conta](adr/0095-biblioteca-de-referencias-aprovadas.md) é separada da seleção visual por projeto. O domínio em `apps/web/lib/approved-reference-library.ts` projeta evidências para a triagem offline do SOUL. Com `COMPOR_APPROVED_REFERENCE_LIBRARY_ENABLED=true`, o chat gerenciado pode consultar metadados aprovados via `search_approved_references` sob o JWT da pessoa; a resposta não concede autorização de geração. Este recorte não conecta fornecedores nem salva ou ativa o SOUL.
+
 ## MCP
 
 `packages/remote-mcp` fornece o transporte HTTP autenticado. `/api/mcp` atende clientes autorizados; `/api/agent-mcp` usa uma credencial distinta e delegação limitada ao projeto. Autenticação e verificação de acesso por chamada continuam necessárias após a negociação MCP. OAuth/discovery depende da configuração do ambiente.
