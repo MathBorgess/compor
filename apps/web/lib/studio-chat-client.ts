@@ -70,15 +70,13 @@ export async function sendStudioChatRequest(
     headers: { "content-type": "application/json",...authorityHeaders,...(credentialSource==='byok'?byokJsonHeaders(key):{}),...(observe?{Accept:'text/event-stream'}:{}) },
     body: JSON.stringify({ ...body, ...(conversationId&&path.startsWith("/api/studio/")?{conversationId}:{}) }),
     signal,
-  }).catch(error=>{if(!observe)throw error;return null;});
-  if(!response)return recover();
+  });
   if(!credentialIsCurrent())throw Error('A fonte da IA mudou. A tentativa anterior foi preservada.');
   if(observe&&requestId&&response.headers.get('content-type')?.split(';',1)[0].trim().toLowerCase()==='text/event-stream'){
     try{return await readTurn(response,requestId,observe,()=>!signal.aborted&&credentialIsCurrent());}
     catch{return recover();}
   }
-  let input:unknown;
-  try{input=await response.json();}catch(error){if(observe)return recover();throw error;}
+  const input:unknown=await response.json();
   if(!credentialIsCurrent())throw Error('A fonte da IA mudou. A tentativa anterior foi preservada.');
   if(inspection){if(!response.ok)throw Error('Consulta indisponível.');return pendingInspectionSchema.parse(input);}
   const envelope = errorResponseSchema.parse(input);
