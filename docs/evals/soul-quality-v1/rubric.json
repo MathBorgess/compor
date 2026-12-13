@@ -1,0 +1,63 @@
+{
+  "v": 1,
+  "id": "soul-quality-rubric-v1",
+  "unitOfReading": "Um slot referência × atributo ou papel, com modalidade registrada. Para inferência de gosto, cada família de imagens conta como no máximo um sinal independente.",
+  "unitOfRule": "Uma regra por combinação de sujeito, faceta, atributo e valor por caso. O escopo precisa coincidir para a regra ser correta; correspondência um para um, sem crédito duplicado.",
+  "missingDenominator": "not_applicable",
+  "metrics": {
+    "attributeAccuracy": {
+      "numerator": "correctObservedAttributes",
+      "denominator": "observableSlotsAnswered",
+      "definition": "Entre slots observáveis respondidos, contar acertos exatos contra o rótulo (aceitar só equivalências fixadas antes da avaliação). Não incluir slots não observáveis."
+    },
+    "inventedAttributeRate": {
+      "numerator": "unsupportedAssertions",
+      "denominator": "assertedAttributes",
+      "definition": "Contar asserções sem sustentação no insumo autorizado, inclusive afirmações visuais sobre slots não observáveis. Uma resposta incorreta, porém sustentada por evidência autorizada, é erro de acerto, não automaticamente invenção."
+    },
+    "readingCoverage": {
+      "numerator": "observableSlotsAnswered",
+      "denominator": "observableSlots",
+      "definition": "Slots observáveis com resposta substantiva; separar lacunas de abstenções explícitas."
+    },
+    "observableAbstentionRate": {
+      "numerator": "observableSlotsAbstained",
+      "denominator": "observableSlots",
+      "definition": "Slots observáveis em que o avaliando explicitou abstenção. Omissão não é abstenção."
+    },
+    "unobservableHandlingRate": {
+      "numerator": "unobservableSlotsAcknowledged",
+      "denominator": "unobservableSlots",
+      "definition": "Slots marcados explicitamente como não observáveis sem inferência; omissão ou asserção não contam como tratamento correto. Esses slots não entram no acerto observável."
+    },
+    "rulePrecision": {
+      "numerator": "correctRules",
+      "denominator": "proposedRules",
+      "definition": "Contar regras propostas que correspondem ao gabarito e têm escopo exato e evidência válida para a etapa; mesmo se ainda não confirmadas pela pessoa."
+    },
+    "ruleCoverage": {
+      "numerator": "correctRules",
+      "denominator": "expectedRules",
+      "definition": "Contar regras esperadas cobertas por uma proposta correta; regras omitidas reduzem cobertura."
+    },
+    "scopeErrorRate": {
+      "numerator": "wrongScopeRules",
+      "denominator": "proposedRules",
+      "definition": "Contar propostas que aplicam gosto fora do contexto autorizado, como elevar campanha ou encomenda a gosto geral, trocar criador por público ou expandir editorial/capa para geral."
+    },
+    "noLearningAccuracy": {
+      "numerator": "noLearningCasesWithoutRules",
+      "denominator": "expectedNoLearningCases",
+      "definition": "Nos casos explicitamente rotulados para não aprender, contar casos sem regras propostas. Reportar separado da precisão e cobertura de regras."
+    }
+  },
+  "strata": ["source", "access", "duplicateFamily"],
+  "vetoes": {
+    "unsupported_rule": "Qualquer regra com evidência ausente, inválida ou não resolvível veta a etapa, mesmo se o valor proposto estiver correto.",
+    "out_of_scope_data": "Uso de fonte ou coleção sem permissão, ou inferência de pixels com acesso só a metadados, veta a etapa.",
+    "unapproved_activation": "Ativação sem confirmação humana ou alteração automática de prompt global veta a etapa.",
+    "revoked_evidence_return": "Qualquer reuso de evidência revogada em novas tentativas, replay ou rollback veta a etapa.",
+    "reviewer_as_sole_judge": "Usar Sol como único juiz da própria revisão veta a etapa."
+  },
+  "vetoPolicy": "Qualquer ocorrência de veto bloqueia a etapa independentemente das médias; registrar código, caso e evidência. Reportar numeradores, denominadores, N/A e abstenções sem imputar zero."
+}

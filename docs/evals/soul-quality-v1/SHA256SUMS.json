@@ -1,0 +1,13 @@
+{
+  "v": 1,
+  "algorithm": "sha256",
+  "files": {
+    "calibration.inputs.json": "15fa441f188a21708895cc47f6d5f7ed5d7c94afc6b43f23af741427a6dbb7c7",
+    "calibration.labels.json": "72eda3a8c144680b2538c465f2038ba217604c7ee301fd58e50e9a0109a2f3b4",
+    "dev.inputs.json": "5adf74d91bf6299597faa4dc5408505bea3ce3807acf6883128b91864bb76d3d",
+    "dev.labels.json": "77698cec0b667ce57d7efcbb3a42a78fa603ac37b3799a4abb81905446373da9",
+    "holdout.inputs.json": "3b1181f5d96d2c473926c2fc6deaa16e845f4b9347fde0fcd3b12f2d519c23e2",
+    "holdout.labels.json": "481f488cde199c2a8fdb653bb5303c10018b40dfaceee8d1e4908f6091118e2a",
+    "rubric.json": "152202ac1a6a85d0c4119430d1c40d626ac03fb4cd1c3ced9b35faffd0ba7440"
+  }
+}
