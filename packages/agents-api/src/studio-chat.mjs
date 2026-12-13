@@ -5,7 +5,7 @@ import {PERSONA_SKILL_INSTRUCTIONS} from './studio-persona-skill.mjs';
 import {CREATIVE_DIRECTION_INSTRUCTIONS} from './studio-direction-instructions.mjs';
 import {imagePromptSkills} from './image-prompt-skills.mjs';
 import {isPostFormat,normalizePostFormat,resolveCreativeSkillBundle} from './creative-skills/index.mjs';
-import {AGENT_STUDIO_TOOLS,SHORT_PROJECT_TITLE_LENGTH,parseStudioAction} from './studio-chat-tools.mjs';
+import {AGENT_STUDIO_TOOLS,SEARCH_APPROVED_REFERENCES_TOOL,SHORT_PROJECT_TITLE_LENGTH,executeApprovedReferenceSearch,parseApprovedReferenceSearch,parseStudioAction} from './studio-chat-tools.mjs';
 import {summarizeStudioItems} from './studio-item-trace.mjs';
 import {extractUserUrls,readUserPages} from './studio-page-reader.mjs';
 import {parseTasteReading,tasteReadingMarkdown,tasteReadingReply,TASTE_REPLY_LIMITS} from './taste-reading.mjs';
@@ -214,7 +214,8 @@ function inputContent(body,includeHistory,sourcePages=[]){
 function headers(key,extra={}){return{Authorization:`Bearer ${key}`,'OpenAI-Beta':'agents=v1',...extra};}
 
 /** A request submits one event or reads the managed turn. No application agent loop. */
-export function createStudioChatHandlers({appOrigin,resolveActor,ownsProject,ownsVersion,verifyDurableResult,selectedVisualsEnabled=false,selectedVisualsRequired=selectedVisualsEnabled,authorizeVisualInput,prepareVisualAuthority,checkVisualAuthority,store,attempts,usage,bindings,studioBindings,onEvent,fetch:fetchApi=globalThis.fetch,readPages=readUserPages,now=Date.now}={}){
+export function createStudioChatHandlers({appOrigin,resolveActor,ownsProject,ownsVersion,verifyDurableResult,searchApprovedReferences,selectedVisualsEnabled=false,selectedVisualsRequired=selectedVisualsEnabled,authorizeVisualInput,prepareVisualAuthority,checkVisualAuthority,store,attempts,usage,bindings,studioBindings,onEvent,fetch:fetchApi=globalThis.fetch,readPages=readUserPages,now=Date.now}={}){
+ const agentTools=typeof searchApprovedReferences==='function'?[...AGENT_STUDIO_TOOLS,SEARCH_APPROVED_REFERENCES_TOOL]:AGENT_STUDIO_TOOLS;
  function diagnostic(requestId,phase){
   const startedAt=now(),d={requestId,phase};
   d.emit=(name,extra={})=>{
@@ -336,6 +337,12 @@ export function createStudioChatHandlers({appOrigin,resolveActor,ownsProject,own
      d.phase='turn_finish';await finish(scope,record,'failed',session.usage);
      return reply({status:'failed',error:'invalid_studio_action',retryAutomatically:false});
     }
+   }else if(action.name===SEARCH_APPROVED_REFERENCES_TOOL.name){
+    try{parseApprovedReferenceSearch(args);}catch{
+     d.phase='turn_finish';await finish(scope,record,'failed',session.usage);
+     return reply({status:'failed',error:'invalid_studio_action',retryAutomatically:false});
+    }
+    return submitApprovedReferenceResult({scope,record,key,d,sessionId,turnId:turn.id,callId:action.call_id,args});
    }else{
     try{parseStudioAction(action.name,args);}catch{
      // The provider is waiting on arguments that were never handed to the UI.
@@ -375,6 +382,36 @@ export function createStudioChatHandlers({appOrigin,resolveActor,ownsProject,own
    return reply({status:'completed',requestId:scope.requestId,attemptId:record.attemptId,sessionId,turnId:turn.id,itemTrace:summarizeStudioItems(page.data,{projectId:scope.projectId,turnId:turn.id}),text:reading?tasteReadingMarkdown(reading):text,...(reading?{reply:tasteReadingReply(reading)}:{}),usage:session.usage?{input_tokens:count(session.usage.input_tokens),output_tokens:count(session.usage.output_tokens),total_tokens:count(session.usage.total_tokens)}:null});
   }
   d.phase='turn_state_write';await state(scope,record,'running',turn.id);return reply({status:'running',requestId:scope.requestId,attemptId:record.attemptId},202);
+ }
+ async function submitApprovedReferenceResult({scope,record,key,d,sessionId,turnId,callId,args}){
+  const actionScope={...scope,turnId,callId};
+  const pending=()=>reply({status:'running',requestId:scope.requestId,attemptId:record.attemptId,retryAutomatically:false},202);
+  d.phase='action_receipt_get';
+  const receipt=await store.getAction(actionScope);
+  if(receipt)return receipt.state==='accepted'?pending():unknownReply(d);
+  d.phase='turn_state_write';
+  await state(scope,record,'action_required',turnId);
+  d.phase='action_claim';
+  const claim=await store.claimAction({...actionScope,actionDigest:studioBindings.digest(args),resultDigest:studioBindings.digest({operation:SEARCH_APPROVED_REFERENCES_TOOL.name})});
+  if(claim.status!=='claimed')return claim.status==='existing'&&claim.state==='accepted'?pending():unknownReply(d);
+  let response;
+  try{
+   let result;
+   try{result=await executeApprovedReferenceSearch({actor:scope.actor,args,search:searchApprovedReferences});}catch{}
+   d.phase='action_result_send';
+   const event={type:'agent.session.input.tool_result',turn_id:turnId,call_id:callId,success:result!==undefined,
+    ...(result===undefined?{error:'Biblioteca de referências indisponível.'}:{output:JSON.stringify(result)})};
+   response=await fetchApi(`${ROOT}/${sessionId}/events`,{method:'POST',headers:headers(key,{'Content-Type':'application/json','Idempotency-Key':claim.id}),
+    body:JSON.stringify({events:[event]}),redirect:'error',signal:AbortSignal.timeout(15000)});
+   if(!response.ok)throw providerFailure(response.status);
+  }catch(error){await store.finishAction({...scope,submissionId:claim.id,state:'unknown'});await state(scope,record,'unknown');return unknownReply(d,error);}
+  finally{try{Promise.resolve(response?.body?.cancel()).catch(()=>{});}catch{}}
+  d.phase='action_receipt_write';
+  await store.finishAction({...scope,submissionId:claim.id,state:'accepted'});
+  d.phase='turn_state_write';
+  await state(scope,record,'running',turnId);
+  d.emit('action_accepted');
+  return pending();
  }
  async function chat(request){
   const auth=await authorize(request);if(auth.error)return auth.error;const{body,actor,scope}=auth,key=body.apiKey;
@@ -460,7 +497,7 @@ export function createStudioChatHandlers({appOrigin,resolveActor,ownsProject,own
    const hasLinks=!automatic&&extractUserUrls(body.message).length>0;
    const sourcePages=hasLinks?await readPages(body.message):[];
    const agentInstructions=await turnInstructions(body,{automatic,hasLinks,quick,skillBundle});
-   if(body.previousAttemptKey&&!hasLinks){d.phase='prior_get';const prior=await store.get({...scope,requestId:body.previousAttemptKey});if(prior?.state==='completed'&&Date.parse(prior.expiresAt)>now()+10000){
+   if(body.previousAttemptKey&&!hasLinks&&agentTools===AGENT_STUDIO_TOOLS){d.phase='prior_get';const prior=await store.get({...scope,requestId:body.previousAttemptKey});if(prior?.state==='completed'&&Date.parse(prior.expiresAt)>now()+10000){
     d.phase='prior_binding';const verified=proof(scope,prior);d.phase='prior_lookup';const session=await get(verified.sessionId,key);d.phase='prior_validate';
     if(session.id!==verified.sessionId||session.status!=='idle'||!Array.isArray(session.required_actions)||session.required_actions.length)throw Error('previous session active');
     // A completed legacy Astra session remains historical. Only the provider's
@@ -492,7 +529,7 @@ export function createStudioChatHandlers({appOrigin,resolveActor,ownsProject,own
      if(visualAuthority&&(request.signal.aborted||await checkVisualAuthority({...scope,visualAuthority})!==true||request.signal.aborted))throw Error('visual authority unavailable');
      dispatched=true;
      d.phase='provider_create';
-     const r=await fetchApi(ROOT,{method:'POST',headers:headers(key,{'Content-Type':'application/json'}),body:JSON.stringify({agent:{model:AGENT_MODEL,instructions:agentInstructions,reasoning:{effort:'low'},multi_agent:{enabled:false},tools:automatic||hasLinks||quick?[]:[...AGENT_STUDIO_TOOLS]},environment:{type:'none'},input:inputContent(body,true,sourcePages),stream:Boolean(emit)}),redirect:'error',signal:AbortSignal.timeout(emit?90000:15000)});
+     const r=await fetchApi(ROOT,{method:'POST',headers:headers(key,{'Content-Type':'application/json'}),body:JSON.stringify({agent:{model:AGENT_MODEL,instructions:agentInstructions,reasoning:{effort:'low'},multi_agent:{enabled:false},tools:automatic||hasLinks||quick?[]:agentTools},environment:{type:'none'},input:inputContent(body,true,sourcePages),stream:Boolean(emit)}),redirect:'error',signal:AbortSignal.timeout(emit?90000:15000)});
      if(!r.ok){if(definiteRejection(r.status)){await finish(scope,record,'failed',null);return reply({status:'failed',error:'provider_rejected',retryAutomatically:false},r.status);}throw providerFailure(r.status);}
      async function bindCreated(id){
       d.phase='provider_create_validate';if(!identifier(id,'sess'))throw Error('session missing');

@@ -58,3 +58,14 @@ export const STUDIO_TOOLS:readonly StudioTool[];
 export const AGENT_STUDIO_TOOLS:readonly {type:'function';name:StudioActionName|'generate_image';description:string;parameters:JsonSchema}[];
 export function parseStudioAction<Name extends StudioActionName>(name:Name,value:unknown):ActionInputByName[Name];
 export function parseStudioAction(name:string,value:unknown):StudioAction;
+export interface ApprovedReferenceSearchQuery {query:string;limit:number}
+export interface ApprovedReferenceSearchResult {
+ items:{referenceId:string;provider:'pinterest_oauth'|'browser_clipper'|'local_mcp';storageMode:'live_pointer'|'user_snapshot';
+ sourceUrl:string;title:string;tags:string[];visualSummary:string}[];
+ retrievalOnly:true;
+ authorizesGenerationInput:false;
+}
+export const SEARCH_APPROVED_REFERENCES_TOOL:Readonly<{type:'function';name:'search_approved_references';description:string;parameters:JsonSchema}>;
+export function parseApprovedReferenceSearch(value:unknown):ApprovedReferenceSearchQuery;
+export function executeApprovedReferenceSearch<Actor extends {userId:string}>(input:{actor:Actor;args:unknown;
+ search:(input:{actor:Actor;query:ApprovedReferenceSearchQuery})=>Promise<unknown>}):Promise<ApprovedReferenceSearchResult>;
