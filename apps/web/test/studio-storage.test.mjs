@@ -52,6 +52,10 @@ test('IndexedDB real preserva estado e blobs por conta/projeto, recusa conflito 
   const source={pieceId:id(40),baseVersion:0,kind:'base'},target={pieceId:id(40),baseVersion:1,kind:'base'},otherTarget={pieceId:id(40),baseVersion:2,kind:'base'};
   await repo.putDraftAsset({...scope,...source,file:png});
   result.assetCopied=await repo.copyDraftAsset(scope,source,target)==='copied' && (await repo.getDraftAsset(scope,target)).file.size===png.size;
+  const framed={...source,frameId:id(43)},unframed={...source,baseVersion:5};
+  await repo.putDraftAsset({...scope,...framed,file:png});
+  result.framedSourceCopied=await repo.copyDraftAsset(scope,framed,unframed)==='copied'
+    && (await repo.getDraftAsset(scope,unframed)).metadata.frameId===undefined;
   await second.putDraftAsset({...scope,...otherTarget,file:jpeg});
   result.assetNotOverwritten=await repo.copyDraftAsset(scope,source,otherTarget)==='exists' && (await repo.getDraftAsset(scope,otherTarget)).file.type==='image/jpeg';
   result.savedBaseImmutable=await expectError(repo.putDraftAsset({...scope,...target,file:jpeg}),'studio_draft_asset_exists');
@@ -151,11 +155,14 @@ test('migração arquiva schema 1 atomicamente, conserva blobs e recusa cliente 
   await repo.save(candidate,{expectedRevision:loaded.revision});
   const backup=(await read('legacyStates'))[0].state,stored=(await read('states'))[0].state,asset=(await read('draftAssets'))[0];
   let refused='';await new Promise(resolve=>{const q=indexedDB.open(name,2);q.onerror=()=>{refused=q.error.name;resolve();};q.onsuccess=()=>{q.result.close();resolve();};});
-  repo.close();return{oldClosed,quota,rollback,backup,legacy,stored,blob:await asset.file.text(),refused};
+  const png=await new Promise(resolve=>document.createElement('canvas').toBlob(resolve,'image/png'));
+  let corrupt='';try{await repo.putReference({...scope,id:crypto.randomUUID(),file:new File([png],'legacy.png',{type:png.type})});}catch(error){corrupt=error.code;}
+  repo.close();return{oldClosed,quota,rollback,backup,legacy,stored,blob:await asset.file.text(),refused,corrupt};
  });
  assert.equal(result.oldClosed,true);assert.equal(result.quota,'studio_storage_quota');assert.equal(result.rollback,true);
  assert.deepEqual(result.backup,result.legacy);assert.equal(result.stored.schemaVersion,4);assert.equal(result.stored.brief.offer,'Nova oferta');
  assert.equal(result.stored.messages[0].text,'Conversa anterior preservada');assert.equal(result.blob,'original bytes');assert.equal(result.refused,'VersionError');
+ assert.equal(result.corrupt,'studio_storage_corrupt');
 });
 
 test('schema 2 é arquivado com CAS e quota atômicos sem substituir o arquivo de schema 1',{skip:!existsSync(browserPath)},async t=>{
