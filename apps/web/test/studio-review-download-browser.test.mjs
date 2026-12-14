@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
 import { build } from 'esbuild';
 import { chromium } from 'playwright-core';
 
@@ -49,3 +50,144 @@ test('Revisão usa o título do post nos nomes dos PNGs de um mesmo projeto', { 
   t.diagnostic(downloadNames.join(' | '));
   assert.deepEqual(downloadNames, ['Feira - Sábado-v1.png', 'Bastidores-v1.png', 'Vitrine-v1-01.png', 'Ateliê da Rua-v1.png']);
 });
+
+async function openCaptionReview(t, initialCaption) {
+  const { outputFiles } = await build({
+    stdin: {
+      resolveDir: process.cwd(),
+      loader: 'tsx',
+      contents: `
+        import { useState } from 'react';
+        import { createRoot } from 'react-dom/client';
+        import StudioReview from './studio/studio-review';
+
+        const canvas = document.createElement('canvas');
+        canvas.width = 80;
+        canvas.height = 100;
+        const context = canvas.getContext('2d');
+        context.fillStyle = '#234878';
+        context.fillRect(0, 0, 80, 100);
+        const base = await new Promise(resolve => canvas.toBlob(resolve, 'image/png'));
+        const frameBlobs = { second: base };
+
+        function Fixture() {
+          const [draft, setDraft] = useState({
+            pieceId: 'feira', baseVersion: 1, content: { caption: ${JSON.stringify(initialCaption)} },
+          });
+          return <>
+            <button onClick={() => setDraft({ ...draft, pieceId: 'bastidores' })}>Trocar post</button>
+            <button onClick={() => setDraft({ ...draft, baseVersion: 2 })}>Trocar versão</button>
+            <StudioReview title="Ateliê da Rua" downloadTitle="Feira de sábado" draft={draft}
+              base={base} format="carousel" frameBlobs={frameBlobs}
+              frames={[{ id: 'cover', position: 1 }, { id: 'second', position: 2 }]}
+              onCaptionChange={caption => setDraft({ ...draft, dirty: true, content: { caption } })} />
+          </>;
+        }
+        createRoot(document.getElementById('review')).render(<Fixture />);
+      `,
+    },
+    jsx: 'automatic',
+    bundle: true,
+    format: 'esm',
+    write: false,
+  });
+  const browser = await chromium.launch({ executablePath: browserPath, headless: true });
+  t.after(() => browser.close());
+  const page = await browser.newPage({ permissions: ['clipboard-read', 'clipboard-write'] });
+  await page.route('http://localhost/review', route => route.fulfill({
+    contentType: 'text/html',
+    body: '<!doctype html><main id="review" class="compor-studio"></main>',
+  }));
+  await page.goto('http://localhost/review');
+  const evidence = process.env.STUDIO_REVIEW_EVIDENCE_PREFIX;
+  if (evidence) {
+    for (const file of ['studio/studio-guided.css', 'studio/style.css']) {
+      await page.addStyleTag({ content: await readFile(file, 'utf8') });
+    }
+  }
+  await page.addScriptTag({ type: 'module', content: outputFiles[0].text });
+  await page.getByRole('heading', { name: 'Ateliê da Rua' }).waitFor();
+  return {
+    page,
+    button: name => page.getByRole('button', { name, exact: true }),
+    caption: page.getByRole('textbox', { name: 'Legenda', exact: true }),
+    capture: name => evidence && page.screenshot({ path: `${evidence}-${name}.png`, fullPage: true }),
+  };
+}
+
+test('Revisão permite escrever uma legenda inicialmente vazia', { skip: !existsSync(browserPath) }, async t => {
+  const { page, button, caption, capture } = await openCaptionReview(t, '');
+  await capture('legenda-vazia');
+  assert.equal(await button('Editar legenda').count(), 1, 'a edição fica disponível sem legenda');
+  assert.equal(await button('Copiar legenda').isDisabled(), true);
+  await button('Editar legenda').click();
+  await caption.fill('Nos vemos no sábado!');
+  await button('Concluir edição').click();
+  assert.equal(await page.getByText('Nos vemos no sábado!', { exact: true }).count(), 1);
+  assert.equal(await button('Copiar legenda').isEnabled(), true);
+  await capture('legenda-adicionada');
+});
+
+test('Editar a legenda mantém os indicadores de exportação da revisão', { skip: !existsSync(browserPath) }, async t => {
+  const { page, button, caption, capture } = await openCaptionReview(t, 'Legenda original');
+  const zip = button('Baixar carrossel em ZIP');
+  const [download] = await Promise.all([page.waitForEvent('download'), zip.click()]);
+  assert.equal(download.suggestedFilename(), 'Feira de sábado-v1.zip');
+  const copy = button('Copiar legenda');
+  await copy.click();
+  await page.getByText('Legenda copiada.', { exact: true }).waitFor();
+  assert.equal(await page.evaluate(() => navigator.clipboard.readText()), 'Legenda original');
+  await button('Editar legenda').click();
+  await caption.press('End');
+  await caption.pressSequentially('!');
+  await capture('estado-exportacao');
+  assert.equal(await zip.getAttribute('data-downloaded'), 'true');
+  assert.equal(await copy.getAttribute('data-copied'), 'true');
+  assert.equal(await page.getByText('Legenda copiada.', { exact: true }).count(), 1);
+});
+
+test('Editar a legenda não cancela um ZIP em preparação', { skip: !existsSync(browserPath) }, async t => {
+  const { page, button, caption, capture } = await openCaptionReview(t, 'Legenda original');
+  await page.evaluate(() => {
+    const read = Blob.prototype.arrayBuffer;
+    let release;
+    const pending = new Promise(resolve => { release = resolve; });
+    window.releaseZip = release;
+    Blob.prototype.arrayBuffer = async function () {
+      Blob.prototype.arrayBuffer = read;
+      await pending;
+      return read.call(this);
+    };
+  });
+  const zip = button('Baixar carrossel em ZIP');
+  await button('Editar legenda').click();
+  await zip.click();
+  const notice = page.getByText('Preparando ZIP…', { exact: true });
+  await notice.waitFor();
+  await caption.press('End');
+  await caption.pressSequentially('!');
+  await capture('zip-em-preparacao');
+  assert.equal(await zip.isDisabled(), true, 'o ZIP continua em preparação durante a edição');
+  assert.equal(await notice.count(), 1);
+  const [download] = await Promise.all([
+    page.waitForEvent('download'),
+    page.evaluate(() => window.releaseZip()),
+  ]);
+  assert.equal(download.suggestedFilename(), 'Feira de sábado-v1.zip');
+  await page.getByText('Download do ZIP iniciado.', { exact: true }).waitFor();
+  await capture('zip-concluido');
+});
+
+for (const [change, evidence] of [['Trocar post', 'troca-post'], ['Trocar versão', 'troca-versao']]) {
+  test(`${change} fecha a edição e limpa a marca de postado`, { skip: !existsSync(browserPath) }, async t => {
+    const { page, button, caption, capture } = await openCaptionReview(t, 'Legenda original');
+    await button('Editar legenda').click();
+    await button('Marcar como postado').click();
+    await button(change).click();
+    await capture(evidence);
+    assert.deepEqual(
+      [await caption.count(), await page.getByRole('button', { name: 'Marcar como postado', exact: true, pressed: false }).count()],
+      [0, 1],
+    );
+  });
+}
