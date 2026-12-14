@@ -37,7 +37,9 @@ export default function PostSettings({
               className="studio-format-option"
               aria-pressed={format === option.id}
               data-format={option.id}
-              onClick={() => onChange({ format: option.id, targetFrameCount: option.defaultFrames })}
+              onClick={() => {
+                if (format !== option.id) onChange({ format: option.id, targetFrameCount: option.defaultFrames });
+              }}
             >
               <span className={`studio-format-glyph is-${option.id}`} aria-hidden="true" />
               <strong>{option.label}</strong>

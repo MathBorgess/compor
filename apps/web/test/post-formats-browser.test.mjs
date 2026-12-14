@@ -61,6 +61,63 @@ function readStoredZip(bytes) {
   return entries;
 }
 
+test('clicar no formato ativo preserva as sete lâminas do rascunho', { timeout: 90000 }, async () => {
+  const page = await browser.newPage({ viewport: { width: 1440, height: 950 } });
+  await page.context().addCookies([sessionCookie(origin)]);
+  let projects = [];
+  await page.route('**/auth/session', route => route.fulfill({ json: { state: 'connected', userId: alice } }));
+  await page.route('**/api/**', route => {
+    const request = route.request(), { pathname } = new URL(request.url());
+    if (pathname === '/api/projects') {
+      if (request.method() === 'POST') projects = [{ id: project, title: request.postDataJSON().title, revision: 1 }];
+      return route.fulfill({ json: request.method() === 'POST' ? { project: projects[0] } : { projects } });
+    }
+    if (pathname === '/api/ai/credential-status') return route.fulfill({ json: { defaultAvailable: false } });
+    if (pathname === '/api/pieces') return route.fulfill({ json: { versions: [], posts: [...catalog.records.values()] } });
+    return route.fulfill({ status: 503, json: { error: 'unexpected' } });
+  });
+  const catalog = await mockPostCatalog(page);
+  const button = name => page.getByRole('button', { name, exact: true });
+  const frames = page.locator('.studio-frame-chip');
+  try {
+    await page.goto(origin);
+    await page.getByLabel('Nome do projeto', { exact: true }).fill('Estúdio Editorial');
+    await button('Criar projeto e continuar').click();
+    await page.getByRole('heading', { name: 'Crie seu primeiro post', exact: true }).waitFor();
+    await button('Posts do projeto').click();
+    await button('Criar novo post').click();
+    await page.getByLabel('Nome do post', { exact: true }).fill('Carrossel com sete lâminas');
+    await page.getByRole('combobox', { name: 'Formato', exact: true }).selectOption('carousel');
+    await page.getByLabel('Quantas lâminas no carrossel?', { exact: true }).fill('7');
+    await button('Abrir no editor').click();
+    await frames.nth(6).waitFor();
+    assert.equal(await frames.count(), 7);
+
+    await button('Configurações do Post').click();
+    const settings = page.getByRole('dialog', { name: 'Configurações do Post', exact: true });
+    const carousel = settings.getByRole('button', { name: /^Carrossel / });
+    const carouselCount = settings.getByLabel('Quantas lâminas no carrossel?', { exact: true });
+    assert.equal(await carousel.getAttribute('aria-pressed'), 'true');
+    assert.equal(await carouselCount.inputValue(), '7');
+    await carousel.click();
+    assert.equal(await carouselCount.inputValue(), '7', 'clicar no formato ativo mantém a contagem personalizada');
+    await button('Fechar configurações do post').click();
+    assert.equal(await frames.count(), 7, 'o rascunho mantém todas as lâminas');
+
+    await button('Configurações do Post').click();
+    const collection = settings.getByRole('button', { name: /^Coleção / });
+    await collection.click();
+    assert.equal(await collection.getAttribute('aria-pressed'), 'true');
+    const collectionCount = settings.getByLabel('Quantas fotos na coleção?', { exact: true });
+    assert.equal(await collectionCount.inputValue(), '3', 'trocar de formato aplica sua contagem padrão');
+    await collectionCount.fill('4');
+    await button('Fechar configurações do post').click();
+    assert.equal(await frames.count(), 4, 'editar explicitamente a contagem atualiza as lâminas do rascunho');
+  } finally {
+    await page.close();
+  }
+});
+
 test('trocar de lâmina encerra a marcação de área da lâmina anterior', { timeout: 90000 }, async () => {
   const page = await browser.newPage({ viewport: { width: 1440, height: 950 } });
   await page.context().addCookies([sessionCookie(origin)]);
@@ -281,10 +338,11 @@ test('formatos, Voz da marca e download completo do carrossel funcionam sem gera
       await uploadArt(position);
       await frame.getByText('Gerada', {exact:true}).waitFor();
     }
-    async function assertSecondFramePreview() {
+    async function assertSecondFramePreview(dismiss) {
+      const trigger = button('Ver arte');
       const editorImage = page.getByRole('img', {name:'Arte integral da lâmina 2', exact:true});
       await editorImage.waitFor({timeout:6000});
-      await button('Ver arte').click();
+      await trigger.click();
       const preview = page.getByRole('dialog', {name:'Arte do post', exact:true});
       const image = preview.getByRole('img', {name:'Arte integral do post', exact:true});
       try {
@@ -295,6 +353,9 @@ test('formatos, Voz da marca e download completo do carrossel funcionam sem gera
         }
         const bytes = await image.evaluate(async element => Array.from(new Uint8Array(await (await fetch(element.src)).arrayBuffer())));
         assert.ok(Buffer.from(bytes).equals(Buffer.from(assets[1], 'base64')), 'a prévia deve usar o PNG da lâmina 2 selecionada');
+        await dismiss(preview);
+        await preview.waitFor({state:'hidden'});
+        assert.equal(await trigger.evaluate(element => element === document.activeElement), true, 'o foco volta a Ver arte');
       } finally {
         if (await preview.isVisible()) await page.keyboard.press('Escape');
       }
@@ -328,7 +389,7 @@ test('formatos, Voz da marca e download completo do carrossel funcionam sem gera
     assert.equal(await artBadge('✓ 5/5 lâminas prontas').getAttribute('data-done'), 'true');
     await t.test('Ver arte amplia a segunda lâmina do carrossel, não a capa', async () => {
       await page.locator('.studio-frame-chip').nth(1).click();
-      await assertSecondFramePreview();
+      await assertSecondFramePreview(preview => preview.getByRole('button', {name:'Fechar visualização', exact:true}).click({timeout:6000}));
     });
     await button('Revisar post').click();
     await page.setViewportSize({width:390, height:844});
@@ -443,7 +504,7 @@ test('formatos, Voz da marca e download completo do carrossel funcionam sem gera
       await artBadge('○ 0/2 lâminas prontas').waitFor();
       await uploadFrame(2);
       await artBadge('○ 1/2 lâminas prontas').waitFor();
-      await assertSecondFramePreview();
+      await assertSecondFramePreview(() => page.keyboard.press('Escape'));
       await uploadFrame(1);
       await artBadge('✓ 2/2 lâminas prontas').waitFor();
     });

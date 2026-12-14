@@ -1,0 +1,32 @@
+{
+  "v": 1,
+  "algorithm": "sha256",
+  "files": {
+    "piloto-01.constraints.json": "84f3ba0efc47b6fc5fc6c6dfbe84d37752fc1aa1971c0592552e16a98ca619e6",
+    "piloto-01.inputs.json": "078b444861f85bae861169f8239b1d69ecbea6aaf61e5c5d6080099bd0bf72be",
+    "piloto-02.constraints.json": "9f5d5148b50f3b469a5724f65aded6ab6a0d4a6d9cb5fc2d41d4c8e954dfcb16",
+    "piloto-02.inputs.json": "bc6db9de857a7f33820c315aeca972cd93c685fdfeea051aa6ac0d1e386f8607",
+    "piloto-03.constraints.json": "7efa179ae1eae2fc73354a53b32e52d81587389c95ccd0fa2dfc48f10850a571",
+    "piloto-03.inputs.json": "2d11b7c4350e02b98d1f12481ed484009698d28ac78eb923138b1b3e32c06e12",
+    "piloto-04.constraints.json": "50cba2fdf4724aed85be1a9d1d67840ada255cab47c5eee65a03aae5078f0afa",
+    "piloto-04.inputs.json": "ed9bb0acfaf67bce0ff7a4419553070e43e3f04942a00830baec62787a9f56a0",
+    "piloto-05.constraints.json": "67e69da1a4c8f989f62387bc1f1c063685f2e0c4f21487b6af84a4aa629ca11b",
+    "piloto-05.inputs.json": "9aaf30be5b08150fda7b5bcde3287cf4aa3ce5c689666d15c6f2c63645a63f71",
+    "piloto-06.constraints.json": "012bb568b9ec10d0b29be6f7fa9903b6385c89703fedad5a82998e52dc238e63",
+    "piloto-06.inputs.json": "f3d2307814b0526749818bc55b1c461e3084e13d54bda3c45aafe880a011f03f",
+    "protocol.md": "1783f71964e2b1a51bd06279e1ad74a8ce78fbae59f3a421f3d1555e5026fbc3",
+    "reserva-01.constraints.json": "62360fb8232dd93343872cb5643406c34059c3209c3358f9b2234e80f26f3ce3",
+    "reserva-01.inputs.json": "f7cf136067ba325410a43591ce0d21b8e9ff06f1d87f3c58fea629001bbdfdb3",
+    "reserva-02.constraints.json": "ea5425584e21b89050175c9b666cacbbcf3372006a57598e3067eb5070a39634",
+    "reserva-02.inputs.json": "32f6777a8d4a57a0fd4e10bac4d9c0ebeacbe485175ac10a26e19a0161315f3d",
+    "reserva-03.constraints.json": "d23128a12a6ae6dc7176205194005437da59ba221e148adf772fc4ffc7fb1565",
+    "reserva-03.inputs.json": "fcb7c22e7f7a48ce362951b2e51c228a1d50c0e8ecbbe8c58cc7f245b6b53f47",
+    "reserva-04.constraints.json": "4abad830141c434037639d6556ad4626851127c24eac92898fb13c8566699e13",
+    "reserva-04.inputs.json": "bc5cd15a9232cf72706340c6e9c21f9891fb49bb12d7d6a685e5399ad5a8c507",
+    "reserva-05.constraints.json": "42052821e4c6cac3664dc79266382d148ddfd6abbcb76ee1a0e8c6386fa33ddf",
+    "reserva-05.inputs.json": "764e01248d8f8089aed3b52c9c02fd3a94542efcb37607a24cdecb87d93c83c2",
+    "reserva-06.constraints.json": "b35d9fddd83f021f0fc20629d9ed69dc294abf4b7a7d9b36be57f9102dd3f2a7",
+    "reserva-06.inputs.json": "6ee0b8fbef218d594b29c95bd6f945711c36ed462ef6b5739c6875b9112862a4",
+    "rubric.json": "b1db6e69c700d042755d49989be88feabd85b53f75723fbf5199fbcb985ae961"
+  }
+}

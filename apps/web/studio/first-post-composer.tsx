@@ -112,7 +112,7 @@ export default function FirstPostComposer({
     ? materials.length === 1 ? '1 referência aguardando vínculo' : materials.length + ' referências aguardando vínculo'
     : summarizeMaterials(materials);
   const selectionCount = waiting ? materialSummary : materials.length + (materials.length === 1 ? ' escolhida' : ' escolhidas');
-  const submit = issue || question ? undefined : primaryAction;
+  const action = issue || question ? undefined : primaryAction;
   useEffect(() => {
     const id = removedMaterial.current;
     if (!id || materials.some(item => item.id === id)) return;
@@ -132,10 +132,7 @@ export default function FirstPostComposer({
             {status && <p className="first-post-composer__count" role="status">{status}</p>}
           </header>
 
-          <form className="first-post-composer__form" onSubmit={event => {
-            event.preventDefault();
-            if (!submit?.disabled) submit?.onClick();
-          }}>
+          <form className="first-post-composer__form" onSubmit={event => event.preventDefault()}>
             {!locked && (postName !== undefined || format) && <div className="first-post-composer__post-fields">
               {postName !== undefined && <div className="first-post-composer__field">
                 <label htmlFor={nameId}>Nome do post</label>
@@ -223,8 +220,8 @@ export default function FirstPostComposer({
                   disabled={choice.disabled} onClick={choice.onClick}>{choice.label}</button>)}
               </div>
             </fieldset>}
-            {(submit||secondaryActions)&&<div className="first-post-composer__submit">
-              {submit&&<button type="submit" className="studio-button" disabled={submit.disabled}>{submit.label}</button>}
+            {(action||secondaryActions)&&<div className="first-post-composer__submit">
+              {action&&<button type="button" className="studio-button" disabled={action.disabled} onClick={action.onClick}>{action.label}</button>}
               {secondaryActions&&<div className="first-post-composer__inline-actions">{secondaryActions}</div>}
             </div>}
           </form>

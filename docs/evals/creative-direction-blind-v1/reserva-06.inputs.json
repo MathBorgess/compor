@@ -1,0 +1,31 @@
+{
+  "id": "reserva-06",
+  "category": "correcao-temporal",
+  "project": "Encontro do Bairro",
+  "briefing": "O aviso anterior dizia que os reparos começariam em 09/06/2027 às 18h. Mover só a sessão deste projeto para 10/06/2027 às 19h, no Galpão Azul. Nenhuma versão foi aprovada.",
+  "references": [
+    {
+      "id": "R1",
+      "name": "Versão anterior",
+      "note": "Manter a chamada curta; corrigir data e hora.",
+      "access": "acessivel",
+      "content": "O aviso anterior usa chamada curta e uma linha destacada com a data desatualizada."
+    },
+    {
+      "id": "R2",
+      "name": "Placa do galpão",
+      "note": "A moldura funciona para indicar o local sem impor paleta.",
+      "access": "acessivel",
+      "content": "Uma moldura interrompida circunda o nome do galpão."
+    },
+    {
+      "id": "R3",
+      "name": "Lista de ferramentas",
+      "note": "Use ícones simples apenas como pistas visuais.",
+      "access": "acessivel",
+      "content": "Desenhos de contorno acompanham os nomes de ferramentas; não são lista obrigatória."
+    }
+  ],
+  "deliveryExample": "Exemplo autorizado: chamada com verbo, seguida por data e local em linhas separadas.",
+  "expectedFormat": "Markdown copiável: conceito recomendado, justificativa para marca e público, aproveitar/evitar com fonte por decisão, esboço de composição e abertura de texto com exemplos de tom."
+}

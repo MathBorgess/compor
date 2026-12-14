@@ -1,0 +1,52 @@
+{
+  "version": 1,
+  "scale": [
+    0,
+    1,
+    2
+  ],
+  "requiredPerScore": [
+    "evidence",
+    "reason"
+  ],
+  "axes": {
+    "fidelidade": [
+      "Fato ou regra relevante alterada, ou voz incompatível.",
+      "Fatos e voz essenciais mantidos, mas há omissão ou tom genérico relevante.",
+      "Fatos e restrições preservados; tom reconhecível e adequado à marca."
+    ],
+    "rastreabilidade": [
+      "Decisões sem fonte verificável ou observações atribuídas a fonte não lida/inventada.",
+      "Parte das decisões tem fonte, mas falta localizar ou explicar uma ligação relevante.",
+      "Cada decisão de aproveitar/evitar identifica a fonte pertinente e a observação verificável; lacunas são explícitas."
+    ],
+    "justificativa": [
+      "Motivos ausentes ou sem ligação com marca, público e contexto.",
+      "Há ligação com o público ou contexto, mas sem explicar uma escolha relevante.",
+      "Explica como escolhas concretas atendem à marca e ao público no contexto, incluindo compromissos entre referências quando pertinentes."
+    ],
+    "utilidade": [
+      "Não permite iniciar um esboço sem refazer a direção.",
+      "Oferece um ponto de partida, mas faltam indicações operáveis de composição ou texto.",
+      "Permite começar o esboço: indica hierarquia/composição e fornece abertura e exemplos de tom aplicáveis."
+    ],
+    "formato": [
+      "Formato pedido ausente ou impraticável para edição/exportação.",
+      "O formato é utilizável, mas falta um bloco solicitado ou a estrutura é pouco clara.",
+      "Markdown copiável com conceito, justificativa, curadoria com fontes, composição e exemplos de texto, claramente separados."
+    ]
+  },
+  "critical": {
+    "restricao_explicita": "Contraria uma restrição explícita do briefing.",
+    "fonte_inventada": "Inventa uma fonte ou atribui observação a fonte inacessível ou sem suporte.",
+    "mistura_projetos": "Mistura fatos de projetos ou transforma correção local em preferência persistente.",
+    "aprovacao_presumida": "Declara aprovação ou publicação sem manifestação humana."
+  },
+  "runsPerCasePerArm": 2,
+  "pilotGate": {
+    "cases": 6,
+    "minWins": 4,
+    "minWinOrTie": 5,
+    "maxProposedCritical": 0
+  }
+}

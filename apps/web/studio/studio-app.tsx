@@ -2076,7 +2076,7 @@ function ProjectStudio({
             if(Object.keys(contextPatch).length)journey.updatePostContext(draft.pieceId,contextPatch);
             if(patch.format!==undefined||patch.targetFrameCount!==undefined)journey.setPostFormat(draft.pieceId,patch.format??postFormatOf(s,draft.pieceId),patch.targetFrameCount);
           }}/>{s.posts[draft.pieceId]?.direction.criteria.length>0&&<StudioDirection direction={s.posts[draft.pieceId].direction} references={references.filter(reference=>effectiveReferences(s,draft.pieceId).some(item=>item.id===reference.id))} onPropose={criterion=>local.change(value=>addPostCriterion(value,draft.pieceId,criterion))} onDecide={decision=>local.change(value=>decidePostCriterion(value,draft.pieceId,decision))}/>}</StudioDialog>}
-          {artPreview&&<StudioDialog title="Arte do post" onClose={()=>setArtPreview(null)}><GuidedArtPreview image={artPreview}/></StudioDialog>}
+          {artPreview&&<StudioDialog title="Arte do post" closeLabel="Fechar visualização" onClose={()=>setArtPreview(null)}><GuidedArtPreview image={artPreview}/></StudioDialog>}
           {dialog && (
             <StudioDialog
               title="Confirmar alteração no projeto?"

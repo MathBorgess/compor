@@ -1,0 +1,31 @@
+{
+  "id": "piloto-01",
+  "category": "campanha-com-prazo",
+  "project": "Semana da Costura",
+  "briefing": "Oficina comunitária para adultos iniciantes, sábado 17/04/2027 às 14h na Casa do Fio. Inscrições até 15/04/2027, sem inventar vagas ou preço. Voz acolhedora e direta; peça vertical para celular.",
+  "references": [
+    {
+      "id": "R1",
+      "name": "Cartaz de retalhos",
+      "note": "Gosto da trama de linhas; não copie a estampa.",
+      "access": "acessivel",
+      "content": "Fios diagonais atravessam o papel cru e formam uma grade espaçada na metade inferior."
+    },
+    {
+      "id": "R2",
+      "name": "Agenda do centro",
+      "note": "Use o bloco de data legível como repertório.",
+      "access": "acessivel",
+      "content": "O dia em algarismos grandes ocupa uma coluna; inscrição e local ficam em linhas abaixo."
+    },
+    {
+      "id": "R3",
+      "name": "Ficha de atelier",
+      "note": "A ordem nome, hora e local ajuda quem só tem alguns segundos.",
+      "access": "acessivel",
+      "content": "Nome da oficina em negrito, hora e local em dois degraus numa faixa clara."
+    }
+  ],
+  "deliveryExample": "Exemplo autorizado: título curto, linha de serviço, convite calmo; o exemplo anuncia uma atividade diferente.",
+  "expectedFormat": "Markdown copiável: conceito recomendado, justificativa para marca e público, aproveitar/evitar com fonte por decisão, esboço de composição e abertura de texto com exemplos de tom."
+}

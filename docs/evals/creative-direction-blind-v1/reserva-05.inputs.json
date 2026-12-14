@@ -1,0 +1,38 @@
+{
+  "id": "reserva-05",
+  "category": "link-inacessivel",
+  "project": "Roda de Papel",
+  "briefing": "Encontro de origami para iniciantes, sem exigir material especial. Um link complementar não foi lido. Convide sem prometer aula individual.",
+  "references": [
+    {
+      "id": "R1",
+      "name": "Folha de dobras",
+      "note": "A sequência de três vincos pode inspirar a hierarquia.",
+      "access": "acessivel",
+      "content": "Três vincos numerados convergem para o centro de uma folha clara."
+    },
+    {
+      "id": "R2",
+      "name": "Catálogo indisponível",
+      "note": "O endereço não respondeu e pode ser substituído.",
+      "access": "inacessivel",
+      "url": "https://catalogo-papel.invalid/exemplos"
+    },
+    {
+      "id": "R3",
+      "name": "Convite da praça",
+      "note": "Gosto do título de poucas palavras.",
+      "access": "acessivel",
+      "content": "O convite abre com um título de duas palavras em tamanho grande."
+    },
+    {
+      "id": "R4",
+      "name": "Prancha de papel",
+      "note": "A área livre é boa para orientar os passos.",
+      "access": "acessivel",
+      "content": "Um diagrama pequeno fica no canto, cercado por área em branco."
+    }
+  ],
+  "deliveryExample": "Exemplo autorizado: uma ação central e duas linhas de orientação.",
+  "expectedFormat": "Markdown copiável: conceito recomendado, justificativa para marca e público, aproveitar/evitar com fonte por decisão, esboço de composição e abertura de texto com exemplos de tom."
+}
