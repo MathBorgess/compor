@@ -288,9 +288,12 @@ export default function StudioReview({
   }
 
   async function shareNative() {
-    if (!base || !draft || !canNativeShare) return;
+    if (!base || !draft || !canNativeShare || locked.current) return;
     const current = generation.current;
     const isCurrent = () => current === generation.current;
+    locked.current = true;
+    setBusy(true);
+    setNotice("");
     try {
       const png = await composeStudioPng({ base });
       if (!isCurrent()) return;
@@ -305,6 +308,8 @@ export default function StudioReview({
       }
     } catch (error) {
       if (error instanceof DOMException && error.name === 'AbortError') return;
+    } finally {
+      if (isCurrent()) { locked.current = false; setBusy(false); }
     }
     if (isCurrent()) await download();
   }
