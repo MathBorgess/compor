@@ -1,0 +1,10 @@
+<rss version="2.0">
+  <channel>
+    <title>Referências editoriais (fixture)</title>
+    <item>
+      <title>Cartaz editorial (fixture)</title>
+      <link>https://www.pinterest.com/pin/4711/</link>
+      <description>&lt;img src="https://i.pinimg.com/236x/example.jpg"&gt; Contraste editorial</description>
+    </item>
+  </channel>
+</rss>

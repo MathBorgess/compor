@@ -27,6 +27,8 @@ O frontend exibe o estado e recebe decisões. Os handlers resolvem identidade, v
 
 O estúdio usa function tools definidas em `studio-chat-tools.mjs` e executa ações locais pela ponte de ferramentas em `studio-tools.ts`. Operações duráveis continuam passando pelas rotas autenticadas. O MCP remoto expõe capacidades para clientes externos; o adaptador de agente em `/api/agent-mcp` acrescenta delegação por projeto quando configurado. Não confundir a ponte local do estúdio com um servidor MCP remoto, nem afirmar que toda mensagem do estúdio atravessa MCP.
 
+Envios de texto do Estúdio negociam SSE em `POST /api/studio/chat`: o texto provisório é visível antes da resposta final, mas só o estado validado pode atualizar a conversa ou apresentar uma ação. Clientes JSON e consultas de recuperação mantêm o contrato anterior. Ver [ADR 0094](adr/0094-streaming-do-chat.md).
+
 ## Estrutura de pastas
 
 ```text
@@ -123,6 +125,8 @@ As rotas Next são adaptadores HTTP. Validação de origem, sessão e propriedad
 
 Projetos, versões salvas, ativos privados e metadados técnicos de tentativas ficam no Supabase. Briefing, persona, referências e conversa do estúdio permanecem locais no primeiro marco. A OpenAI também pode reter a sessão e o conteúdo enviado para execução. Metadados de tentativa não são uma cópia completa do estado criativo local.
 
+O catálogo carrega imagens locais ou miniaturas privadas quando os cartões entram na área visível. A miniatura WebP usa a mesma leitura autorizada da versão, sem substituir nem gravar a arte integral. Ver [ADR 0093](adr/0093-miniaturas-privadas-do-catalogo.md).
+
 Reservas, vínculos assinados, versão esperada e recibos correlacionam operação, conta, projeto e peça. Resultado desconhecido é diferente de falha confirmada. Recuperação consulta o estado conhecido antes de considerar outra tentativa paga. Nada disso promete execução ou cobrança exatamente uma vez. Ver [ADR 0015](adr/0015-backend-dados-e-autorizacao.md).
 
 ## Agente e geração
@@ -161,6 +165,10 @@ Uma resposta HTTP definitiva do provedor de imagem não fica mais em `unknown`. 
 
 Uma decisão explícita da pessoa pode encerrar administrativamente uma exploração serial incerta de um projeto já excluído. O estado `closed_unknown` libera a espera da conta e conserva o recibo e o resultado incerto. O contrato HTTP serial mantém `unknown` e o mesmo ID fica impedido de iniciar outra geração. Ver [ADR 0070](adr/0070-encerramento-de-exploracao-serial-incerta.md).
 
+## Biblioteca de referências aprovadas
+
+A fundação da [biblioteca de referências aprovadas por conta](adr/0095-biblioteca-de-referencias-aprovadas.md) é separada da seleção visual por projeto. O domínio em `apps/web/lib/approved-reference-library.ts` projeta evidências para a triagem offline do SOUL. Com `COMPOR_APPROVED_REFERENCE_LIBRARY_ENABLED=true`, o chat gerenciado pode consultar metadados aprovados via `search_approved_references` sob o JWT da pessoa; a resposta não concede autorização de geração. Este recorte não conecta fornecedores nem salva ou ativa o SOUL.
+
 ## MCP
 
 `packages/remote-mcp` fornece o transporte HTTP autenticado. `/api/mcp` atende clientes autorizados; `/api/agent-mcp` usa uma credencial distinta e delegação limitada ao projeto. Autenticação e verificação de acesso por chamada continuam necessárias após a negociação MCP. OAuth/discovery depende da configuração do ambiente.
@@ -184,6 +192,8 @@ O MCP remoto também oferece geração e leitura de imagens exploratórias. A ch
 `prototypes/compor-mcp` executa stdio com identidade e recursos locais. Phoenix, filesystem e experimentos desse servidor não são capacidades implicitamente disponíveis ao cliente remoto. Ambos usam `packages/agile-deliberation`; as ferramentas de deliberação são puras, não persistem uma aceitação humana nem consultam serviços externos. A [proveniência do código](agile-deliberation.md) identifica o que foi copiado e portado. Ver [ADR 0017](adr/0017-mcp-transportes-e-capacidades.md).
 
 ## Instalação e verificação
+
+A [PoC v0 de referências](poc-v0.md) oferece um catálogo stdio separado para consultar Pinterest, Behance e Muse, guardar links e notas em memória e anotar escolhas. Não usa o MCP remoto, o estúdio nem o Supabase ([ADR 0092](adr/0092-poc-v0-referencias-locais.md)).
 
 A [validação da preparação do Vault em 10/11](quality/default-openai-vault-2026-11-10.md) registra autenticação, separação de credenciais, SQL restrito, estados de interface, 357 testes web e o scan dos módulos privados nos bundles. O segredo informado é `COMPOR_CIN_OPENAI`; configuração remota e ativação continuam etapas distintas.
 

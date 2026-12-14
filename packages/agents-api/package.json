@@ -60,6 +60,11 @@
       "import": "./src/studio-chat.mjs",
       "default": "./src/studio-chat.mjs"
     },
+    "./interaction-quality-contract": {
+      "types": "./src/interaction-quality-contract.d.ts",
+      "import": "./src/interaction-quality-contract.mjs",
+      "default": "./src/interaction-quality-contract.mjs"
+    },
     "./studio-chat-tools": {
       "types": "./src/studio-chat-tools.d.ts",
       "import": "./src/studio-chat-tools.mjs",

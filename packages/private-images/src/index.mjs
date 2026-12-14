@@ -50,7 +50,7 @@ function carouselAssetDigest(content, assetId) {
 const digest = bytes => createHash('sha256').update(bytes).digest('hex');
 
 /** Unwired boundary; authenticate must verify the exact user token with the identity provider. */
-export function createPrivateImageHandler({ appOrigin, supabaseUrl, publishableKey, authenticate, validateCarouselJpeg, allowCarouselJpegUploads = false, fetch: fetchApi = globalThis.fetch } = {}) {
+export function createPrivateImageHandler({ appOrigin, supabaseUrl, publishableKey, authenticate, validateCarouselJpeg, allowCarouselJpegUploads = false, createThumbnail, fetch: fetchApi = globalThis.fetch } = {}) {
   const origin = new URL(supabaseUrl);
   if (origin.protocol !== 'https:' || origin.username || origin.password || origin.search || origin.hash || origin.pathname !== '/' || !publicKey(publishableKey) || typeof authenticate !== 'function' || typeof appOrigin !== 'string') throw new Error('invalid configuration');
   return async request => {
@@ -67,6 +67,9 @@ export function createPrivateImageHandler({ appOrigin, supabaseUrl, publishableK
     const project = query.get('projectId'), piece = query.get('pieceId'), asset = query.get('assetId'), ver = query.get('version');
     const part = query.get('part');
     if (query.getAll('part').length > 1 || (part !== null && (jpeg || method !== 'GET' || !/^[0-3]$/.test(part)))) return reply({ error: 'invalid_request' }, 400);
+    const thumbnail = query.get('thumbnail');
+    if (query.getAll('thumbnail').length > 1 || (thumbnail !== null && (thumbnail !== '1' || jpeg || part !== null || method !== 'GET'))) return reply({ error: 'invalid_request' }, 400);
+    if (thumbnail && typeof createThumbnail !== 'function') return reply({ error: 'unavailable' }, 503);
     if (!uuid(project) || !uuid(piece) || !uuid(asset) || !/^[1-9][0-9]{0,9}$/.test(ver ?? '') || Number(ver) > 2147483647) return reply({ error: 'invalid_request' }, 400);
     let actor;
     try { actor = await authenticate(request); } catch { return reply({ error: 'unavailable' }, 503); }
@@ -120,6 +123,7 @@ export function createPrivateImageHandler({ appOrigin, supabaseUrl, publishableK
       if (!result.ok || result.headers.get('content-type')?.split(';', 1)[0].trim().toLowerCase() !== mime) return reply({ error: 'unavailable' }, 503);
       const image = await readBounded(result.body, jpeg ? MAX_HTTP_BYTES : MAX_BYTES);
       if (jpeg ? digest(image) !== expectedDigest || !await validateCarouselJpeg(image) : !validPng(image)) return reply({ error: 'unavailable' }, 503);
+      if (thumbnail) return new Response(await createThumbnail(image), { headers: { 'content-type': 'image/webp', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' } });
       if (part !== null) {
         const index = Number(part), parts = Math.ceil(image.length / PART_BYTES);
         if (index >= parts) return reply({ error: 'invalid_request' }, 400);

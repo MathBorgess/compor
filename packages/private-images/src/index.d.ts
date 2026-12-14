@@ -6,5 +6,6 @@ export interface PrivateImageOptions {
   fetch?: typeof fetch;
   validateCarouselJpeg?: (bytes: Uint8Array) => Promise<boolean>;
   allowCarouselJpegUploads?: boolean;
+  createThumbnail?: (bytes: Uint8Array) => Promise<Uint8Array>;
 }
 export function createPrivateImageHandler(options:PrivateImageOptions):(request:Request)=>Promise<Response>;

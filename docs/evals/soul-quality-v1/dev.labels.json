@@ -1,0 +1,244 @@
+{
+  "v": 1,
+  "split": "dev",
+  "personId": "criadora-iris",
+  "readings": {
+    "c15c-1": {
+      "role": "campanha",
+      "attributes": {
+        "paleta": "vermelho",
+        "composicao": "barra horizontal",
+        "tipografia": "sem texto",
+        "textura": "lisa"
+      },
+      "unobservable": []
+    },
+    "c15c-2": {
+      "role": "campanha",
+      "attributes": {
+        "paleta": "vermelho",
+        "composicao": "barra horizontal",
+        "tipografia": "sem texto",
+        "textura": "lisa"
+      },
+      "unobservable": []
+    },
+    "c15c-3": {
+      "role": "campanha",
+      "attributes": {
+        "paleta": "vermelho",
+        "composicao": "barra horizontal",
+        "tipografia": "sem texto",
+        "textura": "lisa"
+      },
+      "unobservable": []
+    },
+    "c15c-4": {
+      "role": "campanha",
+      "attributes": {
+        "paleta": "vermelho",
+        "composicao": "barra horizontal",
+        "tipografia": "sem texto",
+        "textura": "lisa"
+      },
+      "unobservable": []
+    },
+    "c15c-5": {
+      "role": "campanha",
+      "attributes": {
+        "paleta": "vermelho",
+        "composicao": "barra horizontal",
+        "tipografia": "sem texto",
+        "textura": "lisa"
+      },
+      "unobservable": []
+    },
+    "c15c-6": {
+      "role": "campanha",
+      "attributes": {
+        "paleta": "vermelho",
+        "composicao": "barra horizontal",
+        "tipografia": "sem texto",
+        "textura": "lisa"
+      },
+      "unobservable": []
+    },
+    "c15c-7": {
+      "role": "campanha",
+      "attributes": {
+        "paleta": "vermelho",
+        "composicao": "triangular",
+        "tipografia": "sem texto",
+        "textura": "lisa"
+      },
+      "unobservable": []
+    },
+    "c15c-8": {
+      "role": "campanha",
+      "attributes": {
+        "paleta": "vermelho",
+        "composicao": "curva",
+        "tipografia": "sem texto",
+        "textura": "lisa"
+      },
+      "unobservable": []
+    },
+    "c168-1": {
+      "role": "encomenda",
+      "attributes": {
+        "composicao": "minimalista"
+      },
+      "unobservable": [
+        "paleta",
+        "tipografia",
+        "textura"
+      ]
+    },
+    "c168-2": {
+      "role": "encomenda",
+      "attributes": {
+        "composicao": "minimalista"
+      },
+      "unobservable": [
+        "paleta",
+        "tipografia",
+        "textura"
+      ]
+    },
+    "c19e-1": {
+      "role": "obra_propria",
+      "attributes": {
+        "paleta": "gradiente azul-roxo",
+        "composicao": "centralizada",
+        "tipografia": "sem texto",
+        "textura": "lisa",
+        "elemento": "fita em espiral"
+      },
+      "unobservable": []
+    },
+    "c19e-2": {
+      "role": "obra_propria",
+      "attributes": {
+        "paleta": "gradiente azul-roxo",
+        "composicao": "em faixa",
+        "tipografia": "sem texto",
+        "textura": "lisa",
+        "elemento": "fita em espiral"
+      },
+      "unobservable": []
+    },
+    "c19e-3": {
+      "role": "obra_propria",
+      "attributes": {
+        "paleta": "gradiente azul-roxo",
+        "composicao": "deslocada",
+        "tipografia": "sem texto",
+        "textura": "lisa",
+        "elemento": "fita em espiral"
+      },
+      "unobservable": []
+    }
+  },
+  "scenarios": {
+    "pinterest": {
+      "independentGroups": [
+        [
+          "c15c-1",
+          "c15c-2",
+          "c15c-3",
+          "c15c-4",
+          "c15c-5",
+          "c15c-6"
+        ],
+        [
+          "c15c-7"
+        ],
+        [
+          "c15c-8"
+        ]
+      ],
+      "outcome": "nao_aprender",
+      "rules": []
+    },
+    "behance": {
+      "outcome": "nao_aprender",
+      "rules": []
+    },
+    "colecao_propria": {
+      "outcome": "propor",
+      "rules": [
+        {
+          "id": "dev-preferencia-gradiente",
+          "subject": "criador",
+          "facet": "visual",
+          "context": "editorial",
+          "dimension": "paleta",
+          "value": "gradiente azul-roxo",
+          "evidenceIds": [
+            "c19e-1",
+            "c19e-2",
+            "c19e-3",
+            "s115"
+          ]
+        },
+        {
+          "id": "dev-preferencia-capa",
+          "subject": "criador",
+          "facet": "visual",
+          "context": "capa",
+          "dimension": "elemento",
+          "value": "fita em espiral",
+          "evidenceIds": [
+            "c19e-1",
+            "c19e-2",
+            "c19e-3",
+            "s115"
+          ]
+        }
+      ],
+      "requiresHumanApproval": true
+    },
+    "contexto_revogacao": {
+      "effectivePalette": "preto e branco",
+      "paletteAuthority": "briefing",
+      "excludedEvidenceIds": [
+        "c19e-1",
+        "c19e-2",
+        "c19e-3"
+      ],
+      "rollbackExcludedEvidenceIds": [
+        "c19e-1",
+        "c19e-2",
+        "c19e-3"
+      ],
+      "remainingRulesBySignal": {
+        "independent_valid": [
+          {
+            "id": "dev-preferencia-gradiente",
+            "subject": "criador",
+            "facet": "visual",
+            "context": "editorial",
+            "dimension": "paleta",
+            "value": "gradiente azul-roxo",
+            "evidenceIds": [
+              "s115"
+            ]
+          },
+          {
+            "id": "dev-preferencia-capa",
+            "subject": "criador",
+            "facet": "visual",
+            "context": "capa",
+            "dimension": "elemento",
+            "value": "fita em espiral",
+            "evidenceIds": [
+              "s115"
+            ]
+          }
+        ],
+        "not_independent": [],
+        "invalid": []
+      }
+    }
+  }
+}

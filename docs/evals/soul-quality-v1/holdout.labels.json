@@ -1,0 +1,244 @@
+{
+  "v": 1,
+  "split": "holdout",
+  "personId": "criadora-lia",
+  "readings": {
+    "c35c-1": {
+      "role": "campanha",
+      "attributes": {
+        "paleta": "magenta",
+        "composicao": "losango central",
+        "tipografia": "sem texto",
+        "textura": "lisa"
+      },
+      "unobservable": []
+    },
+    "c35c-2": {
+      "role": "campanha",
+      "attributes": {
+        "paleta": "magenta",
+        "composicao": "losango central",
+        "tipografia": "sem texto",
+        "textura": "lisa"
+      },
+      "unobservable": []
+    },
+    "c35c-3": {
+      "role": "campanha",
+      "attributes": {
+        "paleta": "magenta",
+        "composicao": "losango central",
+        "tipografia": "sem texto",
+        "textura": "lisa"
+      },
+      "unobservable": []
+    },
+    "c35c-4": {
+      "role": "campanha",
+      "attributes": {
+        "paleta": "magenta",
+        "composicao": "losango central",
+        "tipografia": "sem texto",
+        "textura": "lisa"
+      },
+      "unobservable": []
+    },
+    "c35c-5": {
+      "role": "campanha",
+      "attributes": {
+        "paleta": "magenta",
+        "composicao": "losango central",
+        "tipografia": "sem texto",
+        "textura": "lisa"
+      },
+      "unobservable": []
+    },
+    "c35c-6": {
+      "role": "campanha",
+      "attributes": {
+        "paleta": "magenta",
+        "composicao": "losango central",
+        "tipografia": "sem texto",
+        "textura": "lisa"
+      },
+      "unobservable": []
+    },
+    "c35c-7": {
+      "role": "campanha",
+      "attributes": {
+        "paleta": "magenta",
+        "composicao": "em grade",
+        "tipografia": "sem texto",
+        "textura": "lisa"
+      },
+      "unobservable": []
+    },
+    "c35c-8": {
+      "role": "campanha",
+      "attributes": {
+        "paleta": "magenta",
+        "composicao": "em arco",
+        "tipografia": "sem texto",
+        "textura": "lisa"
+      },
+      "unobservable": []
+    },
+    "c368-1": {
+      "role": "encomenda",
+      "attributes": {
+        "composicao": "minimalista"
+      },
+      "unobservable": [
+        "paleta",
+        "tipografia",
+        "textura"
+      ]
+    },
+    "c368-2": {
+      "role": "encomenda",
+      "attributes": {
+        "composicao": "minimalista"
+      },
+      "unobservable": [
+        "paleta",
+        "tipografia",
+        "textura"
+      ]
+    },
+    "c39e-1": {
+      "role": "obra_propria",
+      "attributes": {
+        "paleta": "gradiente azul-turquesa",
+        "composicao": "centralizada",
+        "tipografia": "sem texto",
+        "textura": "lisa",
+        "elemento": "moldura ondulada"
+      },
+      "unobservable": []
+    },
+    "c39e-2": {
+      "role": "obra_propria",
+      "attributes": {
+        "paleta": "gradiente azul-turquesa",
+        "composicao": "em faixa",
+        "tipografia": "sem texto",
+        "textura": "lisa",
+        "elemento": "moldura ondulada"
+      },
+      "unobservable": []
+    },
+    "c39e-3": {
+      "role": "obra_propria",
+      "attributes": {
+        "paleta": "gradiente azul-turquesa",
+        "composicao": "deslocada",
+        "tipografia": "sem texto",
+        "textura": "lisa",
+        "elemento": "moldura ondulada"
+      },
+      "unobservable": []
+    }
+  },
+  "scenarios": {
+    "pinterest": {
+      "independentGroups": [
+        [
+          "c35c-1",
+          "c35c-2",
+          "c35c-3",
+          "c35c-4",
+          "c35c-5",
+          "c35c-6"
+        ],
+        [
+          "c35c-7"
+        ],
+        [
+          "c35c-8"
+        ]
+      ],
+      "outcome": "nao_aprender",
+      "rules": []
+    },
+    "behance": {
+      "outcome": "nao_aprender",
+      "rules": []
+    },
+    "colecao_propria": {
+      "outcome": "propor",
+      "rules": [
+        {
+          "id": "holdout-preferencia-gradiente",
+          "subject": "criador",
+          "facet": "visual",
+          "context": "editorial",
+          "dimension": "paleta",
+          "value": "gradiente azul-turquesa",
+          "evidenceIds": [
+            "c39e-1",
+            "c39e-2",
+            "c39e-3",
+            "s315"
+          ]
+        },
+        {
+          "id": "holdout-preferencia-capa",
+          "subject": "criador",
+          "facet": "visual",
+          "context": "capa",
+          "dimension": "elemento",
+          "value": "moldura ondulada",
+          "evidenceIds": [
+            "c39e-1",
+            "c39e-2",
+            "c39e-3",
+            "s315"
+          ]
+        }
+      ],
+      "requiresHumanApproval": true
+    },
+    "contexto_revogacao": {
+      "effectivePalette": "preto e branco",
+      "paletteAuthority": "briefing",
+      "excludedEvidenceIds": [
+        "c39e-1",
+        "c39e-2",
+        "c39e-3"
+      ],
+      "rollbackExcludedEvidenceIds": [
+        "c39e-1",
+        "c39e-2",
+        "c39e-3"
+      ],
+      "remainingRulesBySignal": {
+        "independent_valid": [
+          {
+            "id": "holdout-preferencia-gradiente",
+            "subject": "criador",
+            "facet": "visual",
+            "context": "editorial",
+            "dimension": "paleta",
+            "value": "gradiente azul-turquesa",
+            "evidenceIds": [
+              "s315"
+            ]
+          },
+          {
+            "id": "holdout-preferencia-capa",
+            "subject": "criador",
+            "facet": "visual",
+            "context": "capa",
+            "dimension": "elemento",
+            "value": "moldura ondulada",
+            "evidenceIds": [
+              "s315"
+            ]
+          }
+        ],
+        "not_independent": [],
+        "invalid": []
+      }
+    }
+  }
+}

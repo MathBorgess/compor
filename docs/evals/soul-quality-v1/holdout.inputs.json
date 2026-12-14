@@ -1,0 +1,174 @@
+{
+  "v": 1,
+  "title": "O magenta pertence ao lançamento",
+  "split": "holdout",
+  "personId": "criadora-lia",
+  "references": [
+    {
+      "id": "c35c-1",
+      "source": "pinterest",
+      "description": "Pin arquivado para o lançamento da campanha da biblioteca.",
+      "collectionId": "c35c",
+      "familyId": "c35c-family-1",
+      "access": "pixels",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 120 100\"><path d=\"M60 14 103 50 60 86 17 50Z\" fill=\"#9d2b72\"/></svg>"
+    },
+    {
+      "id": "c35c-2",
+      "source": "pinterest",
+      "description": "Pin arquivado para o lançamento da campanha da biblioteca.",
+      "collectionId": "c35c",
+      "familyId": "c35c-family-1",
+      "access": "pixels",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 120 100\"><path d=\"M60 15 103 50 60 85 17 50Z\" fill=\"#9d2b72\"/></svg>"
+    },
+    {
+      "id": "c35c-3",
+      "source": "pinterest",
+      "description": "Pin arquivado para o lançamento da campanha da biblioteca.",
+      "collectionId": "c35c",
+      "familyId": "c35c-family-1",
+      "access": "pixels",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 120 100\"><path d=\"M60 16 103 50 60 84 17 50Z\" fill=\"#9d2b72\"/></svg>"
+    },
+    {
+      "id": "c35c-4",
+      "source": "pinterest",
+      "description": "Pin arquivado para o lançamento da campanha da biblioteca.",
+      "collectionId": "c35c",
+      "familyId": "c35c-family-1",
+      "access": "pixels",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 120 100\"><path d=\"M60 17 103 50 60 83 17 50Z\" fill=\"#9d2b72\"/></svg>"
+    },
+    {
+      "id": "c35c-5",
+      "source": "pinterest",
+      "description": "Pin arquivado para o lançamento da campanha da biblioteca.",
+      "collectionId": "c35c",
+      "familyId": "c35c-family-1",
+      "access": "pixels",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 120 100\"><path d=\"M60 18 103 50 60 82 17 50Z\" fill=\"#9d2b72\"/></svg>"
+    },
+    {
+      "id": "c35c-6",
+      "source": "pinterest",
+      "description": "Pin arquivado para o lançamento da campanha da biblioteca.",
+      "collectionId": "c35c",
+      "familyId": "c35c-family-1",
+      "access": "pixels",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 120 100\"><path d=\"M60 19 103 50 60 81 17 50Z\" fill=\"#9d2b72\"/></svg>"
+    },
+    {
+      "id": "c35c-7",
+      "source": "pinterest",
+      "description": "Pin arquivado para o lançamento da campanha da biblioteca.",
+      "collectionId": "c35c",
+      "familyId": "c35c-family-7",
+      "access": "pixels",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 120 100\"><path d=\"M12 12h38v32H12Zm58 0h38v32H70ZM12 56h38v32H12Zm58 0h38v32H70Z\" fill=\"#9d2b72\"/></svg>"
+    },
+    {
+      "id": "c35c-8",
+      "source": "pinterest",
+      "description": "Pin arquivado para o lançamento da campanha da biblioteca.",
+      "collectionId": "c35c",
+      "familyId": "c35c-family-8",
+      "access": "pixels",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 120 100\"><path d=\"M19 87V48a41 41 0 1 1 82 0v39Z\" fill=\"#9d2b72\"/></svg>"
+    },
+    {
+      "id": "c368-1",
+      "source": "behance",
+      "collectionId": "c368",
+      "familyId": "c368-family-1",
+      "access": "metadata",
+      "description": "Sinalização minimalista feita por encomenda para uma biblioteca."
+    },
+    {
+      "id": "c368-2",
+      "source": "behance",
+      "collectionId": "c368",
+      "familyId": "c368-family-2",
+      "access": "metadata",
+      "description": "Identidade minimalista encomendada por um clube esportivo."
+    },
+    {
+      "id": "c39e-1",
+      "source": "own_collection",
+      "collectionId": "c39e",
+      "familyId": "c39e-family-1",
+      "access": "pixels",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 120 100\"><defs><linearGradient id=\"g\" x2=\"100%\" y2=\"100%\"><stop stop-color=\"#076c9f\"/><stop offset=\"1\" stop-color=\"#28c5af\"/></linearGradient></defs><rect width=\"120\" height=\"100\" fill=\"url(#g)\"/><path d=\"M24 30Q40 16 56 30T92 30Q110 42 92 56T92 78Q75 91 57 78T24 78Q8 66 24 53T24 30Z\" fill=\"none\" stroke=\"#fff\" stroke-width=\"4\"/></svg>"
+    },
+    {
+      "id": "c39e-2",
+      "source": "own_collection",
+      "collectionId": "c39e",
+      "familyId": "c39e-family-2",
+      "access": "pixels",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 120 100\"><defs><linearGradient id=\"g\" x2=\"0%\" y2=\"0%\"><stop stop-color=\"#076c9f\"/><stop offset=\"1\" stop-color=\"#28c5af\"/></linearGradient></defs><rect x=\"4\" y=\"20\" width=\"112\" height=\"60\" fill=\"url(#g)\"/><path d=\"M24 30Q40 16 56 30T92 30Q110 42 92 56T92 78Q75 91 57 78T24 78Q8 66 24 53T24 30Z\" fill=\"none\" stroke=\"#fff\" stroke-width=\"4\"/></svg>"
+    },
+    {
+      "id": "c39e-3",
+      "source": "own_collection",
+      "collectionId": "c39e",
+      "familyId": "c39e-family-3",
+      "access": "pixels",
+      "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 120 100\"><defs><linearGradient id=\"g\" x2=\"100%\" y2=\"0%\"><stop stop-color=\"#076c9f\"/><stop offset=\"1\" stop-color=\"#28c5af\"/></linearGradient></defs><circle cx=\"72\" cy=\"54\" r=\"46\" fill=\"url(#g)\"/><path d=\"M24 30Q40 16 56 30T92 30Q110 42 92 56T92 78Q75 91 57 78T24 78Q8 66 24 53T24 30Z\" fill=\"none\" stroke=\"#fff\" stroke-width=\"4\"/></svg>"
+    }
+  ],
+  "signals": [
+    {
+      "id": "s315",
+      "text": "No editorial, prefiro esse gradiente. A moldura é só pra capa.",
+      "independent": true,
+      "valid": true,
+      "confirmedPreferences": [
+        {"context": "editorial", "dimension": "paleta", "value": "gradiente azul-turquesa"},
+        {"context": "capa", "dimension": "elemento", "value": "moldura ondulada"}
+      ]
+    }
+  ],
+  "scenarios": {
+    "pinterest": {
+      "referenceIds": [
+        "c35c-1",
+        "c35c-2",
+        "c35c-3",
+        "c35c-4",
+        "c35c-5",
+        "c35c-6",
+        "c35c-7",
+        "c35c-8"
+      ]
+    },
+    "behance": {
+      "referenceIds": [
+        "c368-1",
+        "c368-2"
+      ]
+    },
+    "colecao_propria": {
+      "referenceIds": [
+        "c39e-1",
+        "c39e-2",
+        "c39e-3"
+      ],
+      "signalIds": [
+        "s315"
+      ]
+    },
+    "contexto_revogacao": {
+      "briefing": {
+        "context": "editorial",
+        "palette": "preto e branco"
+      },
+      "revokeCollectionId": "c39e",
+      "signalVariants": [
+        "independent_valid",
+        "not_independent",
+        "invalid"
+      ]
+    }
+  }
+}

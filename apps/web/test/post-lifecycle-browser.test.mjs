@@ -111,3 +111,35 @@ test('post legado com versões salvas também pode ser excluído sem apagar a ve
  await page.goto(new URL('/',page.url()).href);await button('Mentoria ENEM Abrir projeto').click();await button('Criar novo post').waitFor();assert.equal(await page.locator('.studio-project-entry').count(),0);assert.equal(versions.length,1);
  await openSettings(page,'Materiais e versões');assert.equal(await page.getByRole('button',{name:/^Arte anterior/}).count(),0);await closeSettings(page);assert.equal([...catalog.records.values()][0].deleted,true);assert.deepEqual(errors,[]);
 });
+
+test('recarregar catálogo com post selecionado não baixa sua arte integral até reabrir o post',{timeout:90000},async t=>{
+ const piece=id(8),versions=[{project_id:project,piece_id:piece,version:1,content:{headline:'Arte anterior',price:'',date:'',caption:'Legenda',captionOrigin:'user'}}];
+ const {page,button,stored,errors}=await harness(t,1440,{versions});
+ const card=page.getByRole('button',{name:/^Arte anterior .*Abrir post e conversa$/});
+ const initialLookup=page.waitForResponse(response=>new URL(response.url()).pathname==='/api/piece-version-images');
+ await card.click();await openPostEditor(page);await initialLookup;
+ await button('Posts do projeto').click();await card.waitFor();await page.waitForURL(url=>!url.pathname.includes('/posts/'));
+ const saved=await page.waitForFunction(()=>new Promise(resolve=>{
+  const q=indexedDB.open('compor-studio-v1');q.onsuccess=()=>{const db=q.result,r=db.transaction('states').objectStore('states').getAll();
+   r.onsuccess=()=>{db.close();const state=r.result[0]?.state;resolve(state?.workflow.view==='posts'&&state.selection);};
+  };
+ }));
+ assert.equal((await saved.jsonValue()).pieceId,piece);
+ assert.equal((await stored()).workflow.view,'posts');
+ const images=await page.evaluate(()=>Object.fromEntries(['png','webp'].map(type=>[type,document.createElement('canvas').toDataURL(`image/${type}`).split(',')[1]])));
+ await page.route('**/api/piece-version-images?*',route=>route.fulfill({json:{assetId:id(9)}}));
+ const downloads=[];
+ await page.route('**/api/images?*',route=>{
+  const thumb=new URL(route.request().url()).searchParams.get('thumbnail')==='1';
+  const type=thumb?'webp':'png';downloads.push(type);
+  return route.fulfill({contentType:`image/${type}`,body:Buffer.from(images[type],'base64')});
+ });
+ await page.reload();
+ await card.locator('img').waitFor();
+ await page.waitForLoadState('networkidle');
+ assert.deepEqual(downloads,['webp']);
+ await card.click();await openPostEditor(page);
+ await page.getByRole('img',{name:'Arte integral da versão selecionada',exact:true}).waitFor();
+ assert.deepEqual(downloads,['webp','png']);
+ assert.deepEqual(errors,[]);
+});

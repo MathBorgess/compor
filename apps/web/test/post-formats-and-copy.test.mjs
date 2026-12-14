@@ -15,6 +15,7 @@ import {
   completePostPreparation,
 } from '../lib/studio-workflow.ts';
 import { postFormatOf, postTargetFrameCountOf } from '../lib/studio-post-context.ts';
+import { confirmFrameCount, frameCountInRange } from '../lib/studio-post-formats.ts';
 import { prepareArtworkInput } from '../lib/studio-artwork-input.ts';
 import { parallelExplorationContext } from '../lib/parallel-exploration-context.ts';
 
@@ -130,4 +131,19 @@ test('parallelExplorationContext propaga postFormat (story 9:16) e brandVoice pa
   );
   assert.equal(ctx.postFormat, 'story');
   assert.equal(ctx.brandVoice?.avoid, 'imperdível');
+});
+
+test('contagem digitada só é ajustada na confirmação: vazio mantém a atual e o resto é truncado e limitado', () => {
+  assert.equal(frameCountInRange('carousel', 3), true);
+  assert.equal(frameCountInRange('carousel', 10), true);
+  for (const count of [1, 2, 11, 4.5, Number.NaN]) assert.equal(frameCountInRange('carousel', count), false, String(count));
+  assert.equal(frameCountInRange('collection', 2), true);
+  assert.equal(confirmFrameCount('carousel', '', 6), 6);
+  assert.equal(confirmFrameCount('carousel', '  ', 6), 6);
+  assert.equal(confirmFrameCount('collection', '', 4), 4);
+  assert.equal(confirmFrameCount('carousel', '1', 6), 3);
+  assert.equal(confirmFrameCount('collection', '1', 4), 2);
+  assert.equal(confirmFrameCount('carousel', '42', 6), 10);
+  assert.equal(confirmFrameCount('carousel', '1e30', 6), 10);
+  assert.equal(confirmFrameCount('carousel', '7.9', 6), 7);
 });

@@ -1,3 +1,4 @@
+import {validateTurnEvent,type TurnEvent} from '@compor/agents-api/interaction-quality-contract';
 import {byokJsonHeaders} from './openai-byok-transport';
 import {imageRejectedBeforeDispatch} from './image-dispatch-state';
 import {chatResponseSchema,pendingInspectionSchema,errorResponseSchema,defaultCredentialNotSubmittedSchema,
@@ -12,24 +13,70 @@ type Request = {
   conversationId?:string;
   signal:AbortSignal;
   credentialIsCurrent:()=>boolean;
+  onTurnEvent?:(event:TurnEvent|null)=>void;
 };
 const validAssetId=(value:unknown):value is string=>typeof value==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value);
+
+async function readTurn(response:Response,requestId:string,observe:NonNullable<Request['onTurnEvent']>,current:()=>boolean){
+  if(!response.ok||!response.body)throw Error('Fluxo de conversa indisponível.');
+  const reader=response.body.getReader(),decoder=new TextDecoder('utf-8',{fatal:true});
+  let buffer='',seq=0,size=0;
+  try{
+    for(;;){
+      const {value,done}=await reader.read();
+      if(done||!current())throw Error('Fluxo de conversa interrompido.');
+      size+=value.byteLength;
+      if(size>2*1024*1024)throw Error('Fluxo de conversa excedeu o limite.');
+      buffer+=decoder.decode(value,{stream:true});
+      let boundary;
+      while((boundary=/\r?\n\r?\n/.exec(buffer))){
+        const data=buffer.slice(0,boundary.index).split(/\r?\n/).filter(line=>line.startsWith('data:')).map(line=>line.slice(5).replace(/^ /,'')).join('\n');
+        buffer=buffer.slice(boundary.index+boundary[0].length);
+        if(!data)continue;
+        const event=validateTurnEvent(JSON.parse(data));
+        if(event.requestId!==requestId||event.seq!==++seq)throw Error('Sequência de conversa inválida.');
+        if(event.kind==='state'){
+          const state=chatResponseSchema.parse(event.response);
+          observe(event);
+          return state;
+        }
+        observe(event);
+      }
+    }
+  }finally{
+    void reader.cancel().catch(()=>{});
+    reader.releaseLock();
+  }
+}
 
 export function sendStudioChatRequest(options:Request,inspection:true,fetchApi?:typeof fetch):Promise<PendingInspection>;
 export function sendStudioChatRequest(options:Request,inspection?:false,fetchApi?:typeof fetch):Promise<ChatResponse>;
 export async function sendStudioChatRequest(
-  {path,body,key,conversationId,authorityHeaders,signal,credentialSource,credentialIsCurrent}:Request,
+  options:Request,
   inspection=false,
   fetchApi:typeof fetch=fetch,
 ):Promise<ChatResponse|PendingInspection>{
+  const {path,body,key,conversationId,authorityHeaders,signal,credentialSource,credentialIsCurrent,onTurnEvent}=options;
+  const requestId=typeof body.requestId==='string'?body.requestId:null;
+  const observe=!inspection&&path==='/api/studio/chat'&&(body.op===undefined||body.op==='submit')&&requestId?onTurnEvent:undefined;
+  const recover=()=>{
+    signal.throwIfAborted();
+    if(!credentialIsCurrent())throw Error('A fonte da IA mudou. A tentativa anterior foi preservada.');
+    observe?.(null);
+    return sendStudioChatRequest({...options,onTurnEvent:undefined,authorityHeaders:{},body:{op:'poll',projectId:body.projectId,requestId}},false,fetchApi);
+  };
   const response = await fetchApi(path, {
     method: "POST",
-    headers: { "content-type": "application/json",...authorityHeaders,...(credentialSource==='byok'?byokJsonHeaders(key):{}) },
+    headers: { "content-type": "application/json",...authorityHeaders,...(credentialSource==='byok'?byokJsonHeaders(key):{}),...(observe?{Accept:'text/event-stream'}:{}) },
     body: JSON.stringify({ ...body, ...(conversationId&&path.startsWith("/api/studio/")?{conversationId}:{}) }),
     signal,
   });
   if(!credentialIsCurrent())throw Error('A fonte da IA mudou. A tentativa anterior foi preservada.');
-  const input:unknown = await response.json();
+  if(observe&&requestId&&response.headers.get('content-type')?.split(';',1)[0].trim().toLowerCase()==='text/event-stream'){
+    try{return await readTurn(response,requestId,observe,()=>!signal.aborted&&credentialIsCurrent());}
+    catch{return recover();}
+  }
+  const input:unknown=await response.json();
   if(!credentialIsCurrent())throw Error('A fonte da IA mudou. A tentativa anterior foi preservada.');
   if(inspection){if(!response.ok)throw Error('Consulta indisponível.');return pendingInspectionSchema.parse(input);}
   const envelope = errorResponseSchema.parse(input);

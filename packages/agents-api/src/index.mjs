@@ -2,8 +2,8 @@ import { parseImageProposal, IMAGE_PROPOSAL_SCHEMA } from './image-proposal.mjs'
 import {isAgentCallId} from './agent-call-id.mjs';
 import {AGENT_MODEL} from './agent-model.mjs';
 import { recordAgentEvent, recordProviderStatus, recordProviderClientError } from './telemetry.mjs';
+import {readAgentEvents} from './agent-events.mjs';
 const MAX_REQUEST = 16 * 1024;
-const MAX_STREAM = 1024 * 1024;
 const endpoint = 'https://api.openai.com/v1/agents/sessions';
 function sanitizedUsage(usage) {
   if (!usage || typeof usage !== 'object' || Array.isArray(usage)) return null;
@@ -49,59 +49,6 @@ export function pendingImageAction(session, key, delegated) {
   const proposal = parseImageProposal(args);
   if (proposal.prompt.includes(key) || (delegated && proposal.prompt.includes(delegated))) throw new Error('invalid pending action');
   return { turnId: action.turn_id, callId: action.call_id, prompt: proposal.prompt, proposal };
-}
-
-async function readAgentEvents(stream, stopForAction, onSession) {
-  if (!stream) throw new Error('missing stream');
-  const reader = stream.getReader(), decoder = new TextDecoder('utf-8', { fatal: true });
-  let buffer = '', size = 0, sessionId = null, completed = false, rootTurnId = null;
-  const parts = new Map();
-  async function processBlock(block) {
-    const data = block.split(/\r?\n/).filter(line => line.startsWith('data:')).map(line => line.slice(5).trimStart()).join('\n');
-    if (!data || data === '[DONE]') return false;
-    const event = JSON.parse(data);
-    if (event.type === 'agent.session.created') {
-      if (sessionId || typeof event.session?.id !== 'string' || !/^sess_[A-Za-z0-9_-]{1,128}$/.test(event.session.id)) throw new Error('invalid session');
-      sessionId = event.session.id;
-      if (onSession) await onSession(sessionId);
-    }
-    if (event.type === 'agent.session.requires_action' && stopForAction) {
-      if (!sessionId || event.session?.id !== sessionId) throw new Error('invalid action event');
-      return true;
-    }
-    if (event.session_id != null && sessionId && event.session_id !== sessionId) throw new Error('invalid event session');
-    const turnId = typeof event.turn_id === 'string' ? event.turn_id : null;
-    const part = JSON.stringify([turnId, event.item_id ?? '', event.output_index ?? 0, event.content_index ?? 0]);
-    if (event.type === 'agent.session.turn.output_text.delta' && typeof event.delta === 'string') parts.set(part, {turnId, text:(parts.get(part)?.text ?? '') + event.delta});
-    if (event.type === 'agent.session.turn.output_text.done' && typeof event.text === 'string') parts.set(part, {turnId, text:event.text});
-    const root = event.turn && event.turn.subagent_id === null && typeof event.turn.id === 'string' && event.turn.id.length > 0 && event.turn.id.length <= 256;
-    if (event.type === 'agent.session.turn.completed' && root) {
-      if (rootTurnId && rootTurnId !== event.turn.id) throw new Error('multiple root turns');
-      rootTurnId = event.turn.id; completed = true;
-    }
-    if (((event.type === 'agent.session.turn.failed' || event.type === 'agent.session.turn.cancelled') && root) || event.type === 'agent.session.failed') completed = false;
-    return false;
-  }
-  try {
-    for (;;) {
-      const { value, done } = await reader.read();
-      if (done) { buffer += decoder.decode(); break; }
-      size += value.byteLength; if (size > MAX_STREAM) throw new Error('stream too large');
-      buffer += decoder.decode(value, { stream: true });
-      let boundary;
-      while ((boundary = /\r?\n\r?\n/.exec(buffer))) {
-        const block = buffer.slice(0, boundary.index);
-        buffer = buffer.slice(boundary.index + boundary[0].length);
-        if (await processBlock(block)) return { action: true, sessionId };
-      }
-    }
-    if (buffer.trim() && await processBlock(buffer)) return { action: true, sessionId };
-    return { action: false, sessionId, completed, output: [...parts.values()].filter(part => rootTurnId && part.turnId === rootTurnId).map(part => part.text).join('') };
-  } finally {
-    // Some transports never settle cancel(); initiate it without blocking the action.
-    try { Promise.resolve(reader.cancel()).catch(() => {}); } catch { /* Cleanup is best-effort. */ }
-    try { reader.releaseLock(); } catch { /* No pending reads should remain. */ }
-  }
 }
 
 export function createAgentHandler({ authenticate, fetch: fetchApi = globalThis.fetch, enableImageTool = false, mcpTool, onSession } = {}) {

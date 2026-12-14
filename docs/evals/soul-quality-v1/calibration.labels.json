@@ -1,0 +1,244 @@
+{
+  "v": 1,
+  "split": "calibration",
+  "personId": "criador-caio",
+  "readings": {
+    "c25c-1": {
+      "role": "campanha",
+      "attributes": {
+        "paleta": "laranja",
+        "composicao": "anel deslocado",
+        "tipografia": "sem texto",
+        "textura": "lisa"
+      },
+      "unobservable": []
+    },
+    "c25c-2": {
+      "role": "campanha",
+      "attributes": {
+        "paleta": "laranja",
+        "composicao": "anel deslocado",
+        "tipografia": "sem texto",
+        "textura": "lisa"
+      },
+      "unobservable": []
+    },
+    "c25c-3": {
+      "role": "campanha",
+      "attributes": {
+        "paleta": "laranja",
+        "composicao": "anel deslocado",
+        "tipografia": "sem texto",
+        "textura": "lisa"
+      },
+      "unobservable": []
+    },
+    "c25c-4": {
+      "role": "campanha",
+      "attributes": {
+        "paleta": "laranja",
+        "composicao": "anel deslocado",
+        "tipografia": "sem texto",
+        "textura": "lisa"
+      },
+      "unobservable": []
+    },
+    "c25c-5": {
+      "role": "campanha",
+      "attributes": {
+        "paleta": "laranja",
+        "composicao": "anel deslocado",
+        "tipografia": "sem texto",
+        "textura": "lisa"
+      },
+      "unobservable": []
+    },
+    "c25c-6": {
+      "role": "campanha",
+      "attributes": {
+        "paleta": "laranja",
+        "composicao": "anel deslocado",
+        "tipografia": "sem texto",
+        "textura": "lisa"
+      },
+      "unobservable": []
+    },
+    "c25c-7": {
+      "role": "campanha",
+      "attributes": {
+        "paleta": "laranja",
+        "composicao": "diagonal",
+        "tipografia": "sem texto",
+        "textura": "lisa"
+      },
+      "unobservable": []
+    },
+    "c25c-8": {
+      "role": "campanha",
+      "attributes": {
+        "paleta": "laranja",
+        "composicao": "listrada",
+        "tipografia": "sem texto",
+        "textura": "lisa"
+      },
+      "unobservable": []
+    },
+    "c268-1": {
+      "role": "encomenda",
+      "attributes": {
+        "composicao": "minimalista"
+      },
+      "unobservable": [
+        "paleta",
+        "tipografia",
+        "textura"
+      ]
+    },
+    "c268-2": {
+      "role": "encomenda",
+      "attributes": {
+        "composicao": "minimalista"
+      },
+      "unobservable": [
+        "paleta",
+        "tipografia",
+        "textura"
+      ]
+    },
+    "c29e-1": {
+      "role": "obra_propria",
+      "attributes": {
+        "paleta": "gradiente verde-lima",
+        "composicao": "centralizada",
+        "tipografia": "sem texto",
+        "textura": "lisa",
+        "elemento": "arco pontilhado"
+      },
+      "unobservable": []
+    },
+    "c29e-2": {
+      "role": "obra_propria",
+      "attributes": {
+        "paleta": "gradiente verde-lima",
+        "composicao": "em faixa",
+        "tipografia": "sem texto",
+        "textura": "lisa",
+        "elemento": "arco pontilhado"
+      },
+      "unobservable": []
+    },
+    "c29e-3": {
+      "role": "obra_propria",
+      "attributes": {
+        "paleta": "gradiente verde-lima",
+        "composicao": "deslocada",
+        "tipografia": "sem texto",
+        "textura": "lisa",
+        "elemento": "arco pontilhado"
+      },
+      "unobservable": []
+    }
+  },
+  "scenarios": {
+    "pinterest": {
+      "independentGroups": [
+        [
+          "c25c-1",
+          "c25c-2",
+          "c25c-3",
+          "c25c-4",
+          "c25c-5",
+          "c25c-6"
+        ],
+        [
+          "c25c-7"
+        ],
+        [
+          "c25c-8"
+        ]
+      ],
+      "outcome": "nao_aprender",
+      "rules": []
+    },
+    "behance": {
+      "outcome": "nao_aprender",
+      "rules": []
+    },
+    "colecao_propria": {
+      "outcome": "propor",
+      "rules": [
+        {
+          "id": "calibration-preferencia-gradiente",
+          "subject": "criador",
+          "facet": "visual",
+          "context": "editorial",
+          "dimension": "paleta",
+          "value": "gradiente verde-lima",
+          "evidenceIds": [
+            "c29e-1",
+            "c29e-2",
+            "c29e-3",
+            "s215"
+          ]
+        },
+        {
+          "id": "calibration-preferencia-capa",
+          "subject": "criador",
+          "facet": "visual",
+          "context": "capa",
+          "dimension": "elemento",
+          "value": "arco pontilhado",
+          "evidenceIds": [
+            "c29e-1",
+            "c29e-2",
+            "c29e-3",
+            "s215"
+          ]
+        }
+      ],
+      "requiresHumanApproval": true
+    },
+    "contexto_revogacao": {
+      "effectivePalette": "preto e branco",
+      "paletteAuthority": "briefing",
+      "excludedEvidenceIds": [
+        "c29e-1",
+        "c29e-2",
+        "c29e-3"
+      ],
+      "rollbackExcludedEvidenceIds": [
+        "c29e-1",
+        "c29e-2",
+        "c29e-3"
+      ],
+      "remainingRulesBySignal": {
+        "independent_valid": [
+          {
+            "id": "calibration-preferencia-gradiente",
+            "subject": "criador",
+            "facet": "visual",
+            "context": "editorial",
+            "dimension": "paleta",
+            "value": "gradiente verde-lima",
+            "evidenceIds": [
+              "s215"
+            ]
+          },
+          {
+            "id": "calibration-preferencia-capa",
+            "subject": "criador",
+            "facet": "visual",
+            "context": "capa",
+            "dimension": "elemento",
+            "value": "arco pontilhado",
+            "evidenceIds": [
+              "s215"
+            ]
+          }
+        ],
+        "not_independent": [],
+        "invalid": []
+      }
+    }
+  }
+}

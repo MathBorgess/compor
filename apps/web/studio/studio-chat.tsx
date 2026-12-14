@@ -4,6 +4,7 @@ import {conversationContext,postContext,postFormatOf} from '../lib/studio-post-c
 import {scheduleSelectionReading} from '../lib/selection-reading-timer';
 import { useEffect, useImperativeHandle, useRef, useState, type Ref, type RefObject, type ReactNode, type FormEvent } from "react";
 import {sendStudioChatRequest} from '../lib/studio-chat-client';
+import type {TurnEvent} from '@compor/agents-api/interaction-quality-contract';
 import {readStudioImageHold,type ActiveStudioImageHold,type PostAttemptInspection,type StudioAttemptOrigin,type StudioImageHold,type StudioPostRecovery} from '../lib/studio-image-hold';
 import {studioPath} from '../lib/studio-route';
 import {createPortal} from 'react-dom';
@@ -116,7 +117,7 @@ const imageWaitMessages={
 const imageQualityNotice=(reason:ImageQualityReason)=>reason==='image_quality_rejected'
   ?'A revisão de imagem reteve esta proposta. Seu post foi preservado.'
   :'A revisão da imagem ficou inconclusiva. Seu post foi preservado.';
-const chatPollDelay=(count:number)=>count<4?2000:count<9?4000:8000;
+const chatPollDelay=(count:number)=>500*2**Math.min(count,4);
 const chatPollWindowMs = 120_000;
 const chatPollPaused = 'A consulta automática foi pausada. Consulte esta tentativa para acompanhar o resultado.';
 
@@ -225,6 +226,8 @@ export default function StudioChat({
   const [chatWait, setChatWait] = useState<{ deadline: number; acknowledged: boolean } | null>(null);
   const [roundRevision,setRoundRevision]=useState(0);
   const [pendingSource,setPendingSource]=useState<CredentialSource|null>(null);
+  const [streamingText,setStreamingText]=useState('');
+  const [streamingPhase,setStreamingPhase]=useState<Extract<TurnEvent,{kind:'progress'}>['phase']|null>(null);
   const [orphanNotice,setOrphanNotice]=useState('');
   const [quickReplies,setQuickReplies]=useState<QuickReplyEntry[]>([]);
   const [referencePreview,setReferencePreview]=useState<{id:string;file:Blob}|null>(null);
@@ -328,7 +331,7 @@ export default function StudioChat({
   useEffect(() => {
     const messages = messagesRef.current;
     if (messages && followMessages.current) messages.scrollTop = messages.scrollHeight;
-  }, [state.messages, notice, imageAction, pending, explorationRecovery]);
+  }, [state.messages, notice, imageAction, pending, explorationRecovery, streamingText]);
   useEffect(() => {
     if (!busy || !messagesRef.current) return;
     followMessages.current = true;
@@ -378,6 +381,7 @@ export default function StudioChat({
     const changed=previousScope.current?.marker===marker&&(previousScope.current.source!==credentialSource||previousScope.current.epoch!==credentialEpoch);
     previousScope.current={marker,source:credentialSource,epoch:credentialEpoch};
     preparationSequence.current++;setImageAction(null);setBusy(false);setChatWait(null);setImageNeedsReconciliation(false);setImageNeedsDecision(false);
+    setStreamingText('');setStreamingPhase(null);
     activeMarker.current=scopeMarker;receiptRef.current=null;setImageReceipt(null);setPending(null);setPendingSource(null);setOrphanNotice('');
     setLastCompleted(null);setInspection(null);setInspecting(false);setImageScreen(null);setImageRetry(null);inspectionLock.current=false;
     actionCount.current.clear();
@@ -442,8 +446,8 @@ export default function StudioChat({
     return ()=>{window.removeEventListener('compor-reference-round-changed',changed);window.removeEventListener('storage',stored);};
   },[marker]);
   async function api(path:string, body:Record<string,unknown>,mode:'inspection'):Promise<PendingInspection>;
-  async function api(path:string, body:Record<string,unknown>,beforeDispatch?:()=>void,pollTimeout?:AbortSignal):Promise<ChatResponse>;
-  async function api(path:string, body:Record<string,unknown>,mode?:'inspection'|(()=>void),pollTimeout?:AbortSignal):Promise<ChatResponse|PendingInspection> {
+  async function api(path:string, body:Record<string,unknown>,beforeDispatch?:()=>void,pollTimeout?:AbortSignal,onTurnEvent?:(event:TurnEvent|null)=>void):Promise<ChatResponse>;
+  async function api(path:string, body:Record<string,unknown>,mode?:'inspection'|(()=>void),pollTimeout?:AbortSignal,onTurnEvent?:(event:TurnEvent|null)=>void):Promise<ChatResponse|PendingInspection> {
     if(!credentialIsCurrent())throw Error('A fonte da IA mudou. A tentativa anterior foi preservada.');
     if(!canUseAI)throw Error('A IA está indisponível. Você pode continuar editando.');
     const effect=path==='/api/agent/image'||path==='/api/studio/action'||path==='/api/studio/chat'&&body.op!=='poll'&&body.op!=='inspect_pending';
@@ -470,7 +474,7 @@ export default function StudioChat({
       controller.signal.throwIfAborted();
       mode();
     }
-    const transport={path,body,key,conversationId,authorityHeaders,signal:controller.signal,credentialSource,credentialIsCurrent};
+    const transport={path,body,key,conversationId,authorityHeaders,signal:controller.signal,credentialSource,credentialIsCurrent,onTurnEvent};
     return mode==='inspection'?sendStudioChatRequest(transport,true):sendStudioChatRequest(transport);
   }
   async function inspectOrphaned(requestId:string) {
@@ -1068,7 +1072,12 @@ export default function StudioChat({
         ...(visuals??{}),
         // A quick reply starts a text-only turn; it never resumes a tool-enabled session.
         ...(quickReply ? { quickReply } : previous.current ? { previousAttemptKey: previous.current } : {}),
-      },beforeDispatch);
+      },beforeDispatch,undefined,event=>{
+        if(!mounted.current||!credentialIsCurrent())return;
+        if(event?.kind==='text_delta')setStreamingText(text=>text+event.text);
+        else if(event?.kind==='progress')setStreamingPhase(event.phase);
+        else{setStreamingText('');setStreamingPhase(null);}
+      });
       await handle(data, requestId);
       return !(data.status==='failed' && data.failurePhase==='before_submission');
     } catch (e) {
@@ -1091,6 +1100,8 @@ export default function StudioChat({
         setNotice(errorMessage(e));
       }
       return submitted;
+    } finally {
+      if(mounted.current&&credentialIsCurrent()){setStreamingText('');setStreamingPhase(null);}
     }
   }
   function quickReplyContext(){
@@ -1702,6 +1713,10 @@ export default function StudioChat({
             ) : <p>{item.text}</p>}
           </article>;
         })}
+        {busy && streamingText && <article className="studio-message" data-role="assistant" data-provisional>
+          <span className="studio-message-label">Compor · em andamento</span>
+          <p>{streamingText}</p>
+        </article>}
         {busy && <div className="studio-message studio-thinking" data-following={Boolean(chatWait)}>
           {chatWait ? <>
             <div className="studio-thinking-copy">
@@ -1711,7 +1726,7 @@ export default function StudioChat({
             <div className="studio-thinking-track" role="progressbar" aria-label="Acompanhamento da tentativa"><span /></div>
           </> : <>
             <span className="studio-thinking-dots" aria-hidden="true"><i /><i /><i /></span>
-            <span role="status">Compor está trabalhando…</span>
+            <span role="status">{streamingPhase==='queued'?'Pedido recebido…':streamingPhase==='waiting_action'?'Conferindo o próximo passo…':'Compor está trabalhando…'}</span>
           </>}
         </div>}
         {explorationRecovery}

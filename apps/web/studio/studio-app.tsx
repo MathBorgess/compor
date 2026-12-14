@@ -19,6 +19,7 @@ import {createStudioJourneyController,type SaveDraftInput} from '../lib/studio-j
 import StudioNavigation from './studio-navigation';
 import {postNameSchema,postNameText,type PostRecord} from '../lib/post-catalog';
 import PostSettings from './studio-post-settings';
+import FrameCountField from './frame-count-field';
 import {deleteStudioPost} from '../lib/studio-post-client';
 import ReferencePanel from './studio-reference-panel';
 import {addPostCriterion,decidePostCriterion,freezeCreationContext,conversationContext,effectiveReferences,postContext,postFormatOf,postTargetFrameCountOf,updatePostContext,selectScopedReference} from '../lib/studio-post-context';
@@ -31,10 +32,12 @@ import {recordExternalReferenceSelection,recordGeneratedReferenceSelection} from
 import { StudioStorageError } from '../lib/studio-storage.ts';
 import {readSavedFrameImage,prepareSavedFrameImages,publishSavedFrameImage} from '../lib/piece-version-frame-assets';
 import {carouselArtId,carouselCompositionNotice,carouselPreviewId,carouselPlanFor,composeCarousel} from '../lib/studio-carousel-client';
+import {loadReviewFrames} from '../lib/studio-review-frames.ts';
 import {sha256Hex} from '../lib/browser-bytes.ts';
 import {samePieceContent,setDraftCarouselArt,setDraftCarouselRender} from '../lib/studio-state.ts';
 import {bindVersionImage, lookupVersionImage, publishVersionPng, readVersionImage} from '../lib/piece-version-image.ts';
 import {fetchPrivateImage} from '../lib/private-image-fetch.ts';
+import {readPostThumbnail} from '../lib/post-thumbnail.ts';
 import {composeStudioPng} from '../lib/studio-compose.ts';
 import {studioImageDimensions} from '../lib/studio-image.ts';
 import {createReferenceSelectionCoordinator,type ReferenceAdoptionReview} from '../lib/reference-selection-coordinator.ts';
@@ -531,7 +534,7 @@ function ProjectStudio({
   const [uploadingCarouselArt,setUploadingCarouselArt]=useState(false);
   const [composingCarousel,setComposingCarousel]=useState(false);
   const versionBusy=saving||composingCarousel||uploadingCarouselArt;
-  const [loadedCarousel,setLoadedCarousel]=useState<string|null>(null);
+  const [carouselFrames,setCarouselFrames]=useState<{receiptKey:string;blobs:Record<string,Blob>}|null>(null);
   const referenceMetadata=s?[...s.references,...Object.values(s.posts).flatMap(post=>{
     const staged=post.composer?.pendingReference;
     return staged&&!s.references.some(reference=>reference.id===staged.id)?[staged]:[];
@@ -931,12 +934,16 @@ function ProjectStudio({
     }
   }
   useEffect(()=>()=>carouselRequest.current?.abort(),[draft?.pieceId,draft?.baseVersion]);
-  const receiptKey=draft?.content.carouselRender
-    ? [draft.pieceId,draft.baseVersion,draft.content.carouselRender.planSha256,...draft.content.carouselRender.frames.map(frame=>frame.sha256)].join(':')
-    : null;
-  const visibleFrameBlobs=!draft?.content.carouselPlan || (receiptKey&&loadedCarousel===receiptKey) ? frameBlobs : {};
   const draftFrameIds = (draft?.content.frames ?? []).map(frame => frame.id).join(',');
   const draftFrameAssets = (draft?.content.frames ?? []).map(frame => frame.assetId ?? '').join(',');
+  const receiptKey=draft?.content.carouselRender
+    ? [draft.pieceId,draft.baseVersion,draftFrameIds,draftFrameAssets,draft.content.carouselRender.planSha256,
+        ...draft.content.carouselRender.frames.map(frame=>frame.sha256)].join(':')
+    : null;
+  const visibleFrameBlobs=draft?.content.carouselPlan
+    ? carouselFrames?.receiptKey===receiptKey ? carouselFrames.blobs : {}
+    : frameBlobs;
+  const inPostCatalog = s?.workflow.view==='posts';
   useEffect(() => {
     const frames = draft?.content.frames ?? [];
     if (!frames.length) {
@@ -947,8 +954,10 @@ function ProjectStudio({
     setActiveFrameId(current => current && frames.some(frame => frame.id === current) ? current : frames[0].id);
   }, [draft?.pieceId, draft?.baseVersion, draftFrameIds]);
   useEffect(() => {
+    if (inPostCatalog) return;
     setBase(null);
     setFrameBlobs({});
+    setCarouselFrames(null);
     const loadGeneration=++baseLoadGeneration.current;
     if (!draft || !local.storage.current) return;
     let live = true;
@@ -967,28 +976,26 @@ function ProjectStudio({
       });
     const frames = draft.content.frames ?? [];
     if (frames.length) {
-      Promise.allSettled(frames.map(async frame => {
-        const file=await workingFrameImage(pieceId,baseVersion,frame,draft.content);
-        return {id:frame.id,file};
-      })).then(entries => {
+      const publishFrame=receiptKey ? (id:string,file:Blob) => {
         if(!live)return;
-        const map:Record<string,Blob>={};
-        for(const entry of entries){
-          if(entry.status==='fulfilled'&&entry.value.file)map[entry.value.id]=entry.value.file;
-        }
+        setCarouselFrames(current=>({
+          receiptKey,
+          blobs:{...(current?.receiptKey===receiptKey ? current.blobs : {}),[id]:file},
+        }));
+      } : undefined;
+      loadReviewFrames(frames, frame=>workingFrameImage(pieceId,baseVersion,frame,draft.content), publishFrame).then(({blobs,failed}) => {
+        if(!live)return;
         if(draft.content.carouselPlan){
-          setFrameBlobs(map);
-          setLoadedCarousel(receiptKey);
           const cover=frames.find(frame=>frame.position===1);
-          if(cover)setBase(map[cover.id]??null);
-        }else setFrameBlobs(current=>({...map,...current}));
-        if(entries.some(entry=>entry.status==='rejected'))setNotice('Não foi possível verificar todas as lâminas desta versão.');
+          if(cover)setBase(blobs[cover.id]??null);
+        }else setFrameBlobs(current=>({...blobs,...current}));
+        if(failed)setNotice('Não foi possível verificar todas as lâminas desta versão.');
       });
     }
     return () => {
       live = false;
     };
-  }, [draft?.pieceId, draft?.baseVersion, draftFrameIds, draftFrameAssets, draft?.content.carouselPlan!==undefined, receiptKey]);
+  }, [draft?.pieceId, draft?.baseVersion, draftFrameIds, draftFrameAssets, draft?.content.carouselPlan!==undefined, receiptKey, inPostCatalog]);
   async function useBase({ blob, pieceId, version, frameId, assetId, creationContext }:ImageSelection) {
     baseLoadGeneration.current++;
     try {
@@ -2271,11 +2278,9 @@ function ProjectStudio({
       const option=POST_FORMAT_OPTIONS.find(item=>item.id===event.target.value);
       if(option)changePreparation({format:option.id,targetFrameCount:option.defaultFrames});
     }}>{POST_FORMAT_OPTIONS.map(option=><option key={option.id} value={option.id}>{option.label} · {option.ratioLabel}</option>)}</select>
-    {activeFormatOption.multiFrame&&<label>{activeFormat==='carousel'?'Quantas lâminas no carrossel?':'Quantas fotos na coleção?'}
-      <input type="number" min={activeFormatOption.minFrames} max={activeFormatOption.maxFrames} value={postTargetFrameCountOf(s,draft.pieceId)} onChange={event=>{
-        if(Number.isSafeInteger(event.target.valueAsNumber))changePreparation({targetFrameCount:event.target.valueAsNumber});
-      }}/></label>}
+    {activeFormatOption.multiFrame&&<FrameCountField format={activeFormat} value={postTargetFrameCountOf(s,draft.pieceId)} onChange={targetFrameCount=>changePreparation({targetFrameCount})}/>}
     </div>}
+    previewRatio={activeFormatOption.ratioLabel}
     readOnly={ownAttempt}
     issue={composerIssue}
     question={dateChoices&&!composerIssue?{prompt:'Qual dia vai na arte?',choices:dateChoices.map(day=>({label:day,onClick:()=>{void generateFromComposer(day);}}))}:undefined}
@@ -2332,7 +2337,7 @@ function ProjectStudio({
       {onReturnToDraft&&!composer&&stage==='studio'&&<button type="button" className="studio-button-secondary" onClick={()=>{void returnToDraft();}}>Voltar ao rascunho</button>}
       {pendingTurn&&!preparing&&!composer&&!viewingPendingConversation&&<p className="studio-hint" role="status">Há um pedido ainda não confirmado. <button type="button" onClick={()=>{if(!pendingTurn.context.conversationId){setSettings('history');}else if(pendingTurn.context.conversationId==='references'){setReferenceScope('references');setSettings('references');}else{setChatMinimized(false);openPost(pendingTurn.context.pieceId);}}}>Abrir a conversa desse pedido</button></p>}
       {preparing&&s.workflow.phase!=='references'&&<><PreparationSteps phase={s.workflow.phase}/>{s.workflow.phase==='context'?<ProjectQuestions state={s} defaultAvailable={defaultAvailable} canSkipToPost={defaultAvailable||canUseAI} aiBadgeLabel={credentialSource==='byok'&&canUseAI?'✦ Sua chave OpenAI conectada':defaultAvailable?'✦ IA do Compor incluída':undefined} onChange={patch=>local.change(value=>updateWorkflow(updateBrief(value,patch),{contextStarted:true}))} onStep={contextStep=>local.change(value=>updateWorkflow(value,{contextStep}))} onContinue={()=>local.change(value=>updateWorkflow(value,{phase:'ai'}))} onSkipToPost={()=>prepareInitialComposer(credentialSource)}/>:aiPanel}</>}
-      {!preparing&&s.workflow.view==='posts'&&<ProjectPosts state={s} versions={versions} posts={postRecords} loadThumbnail={async(pieceId,version)=>await workingImage(pieceId,version)??(version>=1?await canonicalImage(pieceId,version).catch(()=>null):null)} onOpen={openPost} onNew={()=>newPost()} onDelete={(pieceId,name)=>{setPostDeleteError('');setPostDeleteTarget({pieceId,name});}}/>}
+      {!preparing&&inPostCatalog&&<ProjectPosts state={s} versions={versions} posts={postRecords} loadThumbnail={async(pieceId,version,signal)=>await workingImage(pieceId,version)??readPostThumbnail(project.id,pieceId,version,signal)} onOpen={openPost} onNew={()=>newPost()} onDelete={(pieceId,name)=>{setPostDeleteError('');setPostDeleteTarget({pieceId,name});}}/>}
       <div className="guided-post-host" hidden={preparing||s.workflow.view==='posts'} style={{height:'100%',minHeight:0,overflowY:preparingPost?'auto':undefined}}>{postPreparation}{composer}<div className="studio-workspace-view" data-active={!preparing&&!referencesOpen&&s.workflow.view!=='posts'&&!preparingPost&&!composer} hidden={preparingPost||Boolean(composer)} style={{height:'100%',minHeight:0}}><GuidedWorkspace chat={chats} artwork={artwork} intro={intro} chatMinimized={chatMinimized} onChatMinimizedChange={setChatMinimized} onManual={()=>local.change(value=>updateWorkflow(value,{view:'studio'}))}/></div></div>
     </div>
   </>;

@@ -5,7 +5,7 @@ import type {UsageStore} from './usage-store.js';
 import type {StudioStore} from './studio-chat-store.js';
 import type {StudioBindings} from './studio-chat-bindings.js';
 import type {StudioEventName,StudioEventMetadata} from './studio-telemetry.js';
-import type {ActionInputByName} from './studio-chat-tools.js';
+import type {ActionInputByName,ApprovedReferenceSearchQuery} from './studio-chat-tools.js';
 import type {VisualInputManifest} from './visual-input-contract.js';
 import type {PostFormat} from './creative-skills/index.js';
 export interface StudioOfferFact {id:string;label:string;value:string;status:'confirmed'|'pending'|'omitted'}
@@ -20,4 +20,7 @@ export type DurableAction=(ProjectScope & {name:'compor_renomear_projeto';args:A
 type StudioVisualAuthority={pieceId:string|null;manifestDigest:string;consentSecret:string|null};
 type StudioVisualScope=ProjectScope & {requestId:string;conversationId?:string};
 export interface StudioChatOptions {appOrigin:string;resolveActor:ResolveActor;ownsProject:OwnsProject;ownsVersion?:OwnsVersion;verifyDurableResult?:(input:DurableAction)=>Promise<boolean>;selectedVisualsEnabled?:boolean;selectedVisualsRequired?:boolean;authorizeVisualInput?:(input:ProjectScope & {conversationId?:string;context:StudioContext;visualInput:VisualInputManifest})=>Promise<boolean>;prepareVisualAuthority?:(input:StudioVisualScope & {visualInput:VisualInputManifest;consentHeader:string|null})=>Promise<StudioVisualAuthority|null>;checkVisualAuthority?:(input:StudioVisualScope & {visualAuthority:StudioVisualAuthority})=>Promise<boolean>;store:StudioStore;attempts:AttemptStore;usage?:UsageStore;bindings:SessionBindings;studioBindings:StudioBindings;onEvent?:(name:StudioEventName,metadata:StudioEventMetadata)=>void|Promise<void>;fetch?:typeof fetch;readPages?:(message:string)=>Promise<Array<{url:string;status:'available'|'unavailable'|'not_requested';content?:string}>>;now?:()=>number}
+export interface StudioChatOptions {
+ searchApprovedReferences?:(input:Pick<ProjectScope,'actor'> & {query:ApprovedReferenceSearchQuery})=>Promise<unknown>;
+}
 export function createStudioChatHandlers(options:StudioChatOptions):{chat:RequestHandler;action:RequestHandler};

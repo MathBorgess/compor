@@ -131,7 +131,6 @@ export default function StudioReview({
   const formatOption = postFormatOption(format);
   const caption = draft?.content.caption ?? '';
   const paragraphCount = caption ? caption.split(/\n\s*\n/).map(block => block.trim()).filter(Boolean).length : 0;
-  const filenameTitle = isCarousel ? downloadTitle : title;
   const isSaved = Boolean(draft && !draft.dirty && !hasLocalPreview && draft.baseVersion >= 1);
   const isApproved = Boolean(isSaved && draft?.approval?.status === 'approved');
   const canNativeShare = typeof navigator !== 'undefined' && typeof navigator.share === 'function';
@@ -145,7 +144,7 @@ export default function StudioReview({
     setLinkCopyStatus(null);
     setNotice("");
     return () => { generation.current++; };
-  }, [base, draft?.pieceId, draft?.baseVersion, filenameTitle, format, frames, frameBlobs, caption, postUrl]);
+  }, [base, draft?.pieceId, draft?.baseVersion, downloadTitle, format, frames, frameBlobs, caption, postUrl]);
 
   function triggerDownload(file: Blob, filename: string, current: number) {
     if (current !== generation.current) return false;
@@ -169,7 +168,7 @@ export default function StudioReview({
     setBusy(true);
     setNotice("");
     try {
-      if (await triggerPngDownload(base, `${sanitizeFileBase(filenameTitle)}-v${draft.baseVersion}.png`, current)) {
+      if (await triggerPngDownload(base, `${sanitizeFileBase(downloadTitle)}-v${draft.baseVersion}.png`, current)) {
         setDownloaded(true);
         setNotice("Arte baixada.");
       }
@@ -188,7 +187,7 @@ export default function StudioReview({
     setNotice("");
     try {
       const file = governed ? blob : await composeStudioPng({ base: blob });
-      triggerDownload(file, frameFilename(`${sanitizeFileBase(filenameTitle)}-v${draft.baseVersion}`, frame.position, extension), current);
+      triggerDownload(file, frameFilename(`${sanitizeFileBase(downloadTitle)}-v${draft.baseVersion}`, frame.position, extension), current);
     } catch (error) {
       if (current === generation.current) setNotice(errorMessage(error));
     } finally {
@@ -204,7 +203,7 @@ export default function StudioReview({
     setNotice("");
     try {
       for (const { frame, blob } of availableFrames) {
-        const ok = await triggerPngDownload(blob, frameFilename(`${sanitizeFileBase(filenameTitle)}-v${draft.baseVersion}`, frame.position), current);
+        const ok = await triggerPngDownload(blob, frameFilename(`${sanitizeFileBase(downloadTitle)}-v${draft.baseVersion}`, frame.position), current);
         if (!ok) return;
       }
       if (current === generation.current) {
@@ -222,7 +221,7 @@ export default function StudioReview({
     if (!draft || !completeCarousel || saving || locked.current) return;
     const current = generation.current;
     const isCurrent = () => current === generation.current;
-    const fileBase = `${sanitizeFileBase(filenameTitle)}-v${draft.baseVersion}`;
+    const fileBase = `${sanitizeFileBase(downloadTitle)}-v${draft.baseVersion}`;
     locked.current = true;
     setBusy(true);
     setNotice('Preparando ZIP…');
@@ -283,7 +282,7 @@ export default function StudioReview({
     if (!base || !draft || !canNativeShare) return;
     try {
       const png = await composeStudioPng({ base });
-      const file = new File([png], `${sanitizeFileBase(filenameTitle)}-v${draft.baseVersion}.png`, { type: 'image/png' });
+      const file = new File([png], `${sanitizeFileBase(downloadTitle)}-v${draft.baseVersion}.png`, { type: 'image/png' });
       if (navigator.canShare?.({ files: [file] })) {
         await navigator.share({ files: [file], title: downloadTitle, text: caption });
         setDownloaded(true);
