@@ -428,6 +428,52 @@ test('Enter na contagem de lâminas ou fotos confirma sem gerar o post', { skip,
   assert.equal(chats.length, 1, 'o botão continua iniciando a geração explicitamente');
 });
 
+for (const [label, value] of [
+  ['Nome do post', 'Oficina para iniciantes'],
+  ['Oferta', 'Oficina de encadernação'],
+  ['Público', 'Iniciantes'],
+]) {
+  test(`Enter em ${label} não gera o post`, { skip, timeout: 90000 }, async t => {
+    const { page, chats } = await fixture(t, { width: 1440, height: 960 });
+    await createProject(page, 'Ateliê da Rua');
+    await input(page).fill(requestText);
+    if (label !== 'Nome do post') await button(editor(page), 'Editar oferta e público').click();
+    await button(editor(page), 'Gerar post').and(page.locator(':enabled')).waitFor();
+    const form = editor(page).locator('form');
+    await form.evaluate(element => {
+      element.addEventListener('submit', () => element.setAttribute('data-test-submitted', 'true'));
+    });
+
+    const textField = field(page, label);
+    await textField.fill(value);
+    const canceled = await textField.evaluate(element => [
+      { isComposing: true },
+      { keyCode: 229 },
+    ].map(init => !element.dispatchEvent(new KeyboardEvent('keydown', {
+      key: 'Enter', bubbles: true, cancelable: true, ...init,
+    }))));
+    assert.deepEqual(canceled, [false, false], 'Enter da composição não deve ser cancelado');
+
+    await textField.press('Enter');
+    assert.equal(await form.getAttribute('data-test-submitted'), null, 'Enter no campo não deve enviar o formulário');
+    assert.equal(await textField.inputValue(), value);
+    assert.deepEqual(chats, []);
+  });
+}
+
+for (const key of ['Enter', 'Space']) {
+  test(`${key} no botão Gerar post inicia a geração`, { skip, timeout: 90000 }, async t => {
+    const { page, chats } = await fixture(t, { width: 1440, height: 960 });
+    await createProject(page, 'Ateliê da Rua');
+    await input(page).fill(requestText);
+    const generate = button(editor(page), 'Gerar post').and(page.locator(':enabled'));
+    await generate.focus();
+    await page.keyboard.press(key);
+    await page.getByText(reply, { exact: true }).waitFor({ state: 'attached' });
+    assert.equal(chats.length, 1);
+  });
+}
+
 async function openPinSelection(page) {
   await editor(page).getByRole('button', { name: 'Adicionar referências ao post', exact: true }).click();
   const panel = page.getByRole('dialog', { name: 'Referências deste post', exact: true });
