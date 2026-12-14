@@ -138,6 +138,7 @@ export default function StudioReview({
   const isSaved = Boolean(draft && !draft.dirty && !hasLocalPreview && draft.baseVersion >= 1);
   const isApproved = Boolean(isSaved && draft?.approval?.status === 'approved');
   const canNativeShare = typeof navigator !== 'undefined' && typeof navigator.share === 'function';
+  const showNativeShare = canNativeShare && !isMultiFrame && Boolean(base);
 
   useLayoutEffect(() => {
     setPostedLocal(false);
@@ -449,7 +450,7 @@ export default function StudioReview({
             {busy ? "Preparando…" : "Baixar PNG"}
           </button>
         )}
-        {canNativeShare && !isMultiFrame && base && (
+        {showNativeShare && (
           <button type="button" className="studio-button-secondary" disabled={busy || !base || !draft} onClick={() => { void shareNative(); }}>
             Compartilhar / Salvar nas Fotos
           </button>
@@ -479,7 +480,7 @@ export default function StudioReview({
           </button>
         )}
       </div>
-      {!canNativeShare && postUrl && (
+      {!showNativeShare && postUrl && (
         <details className="studio-review-handoff">
           <summary>Vai postar pelo celular? Abra este post no telefone</summary>
           <div className="studio-review-handoff-body">
