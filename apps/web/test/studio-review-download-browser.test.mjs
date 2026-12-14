@@ -191,3 +191,66 @@ for (const [change, evidence] of [['Trocar post', 'troca-post'], ['Trocar versã
     );
   });
 }
+
+for (const change of ['Trocar post', 'Sair da revisão']) {
+  test(`${change} cancela o compartilhamento nativo durante a preparação do PNG`, { skip: !existsSync(browserPath) }, async t => {
+    const { outputFiles } = await build({
+      stdin: {
+        resolveDir: process.cwd(),
+        loader: 'tsx',
+        contents: `
+          import { useState } from 'react';
+          import { createRoot } from 'react-dom/client';
+          import StudioReview from './studio/studio-review';
+
+          const canvas = document.createElement('canvas');
+          const base = await new Promise(resolve => canvas.toBlob(resolve, 'image/png'));
+          const pngBytes = await base.arrayBuffer();
+          const read = Blob.prototype.arrayBuffer;
+          Blob.prototype.arrayBuffer = function () {
+            Blob.prototype.arrayBuffer = read;
+            return new Promise(resolve => { window.finishPngRead = () => resolve(pngBytes); });
+          };
+          window.sharedFiles = [];
+          navigator.canShare = () => true;
+          navigator.share = async ({ files }) => { window.sharedFiles.push(files[0].name); };
+
+          function Fixture() {
+            const [post, setPost] = useState('Feira');
+            return <>
+              <button onClick={() => setPost('Bastidores')}>Trocar post</button>
+              <button onClick={() => setPost(null)}>Sair da revisão</button>
+              {post && <StudioReview title={post} draft={{ pieceId: post, baseVersion: 1, content: {} }} base={base} />}
+            </>;
+          }
+          createRoot(document.body).render(<Fixture />);
+        `,
+      },
+      jsx: 'automatic',
+      bundle: true,
+      format: 'esm',
+      write: false,
+    });
+    const browser = await chromium.launch({ executablePath: browserPath, headless: true });
+    t.after(() => browser.close());
+    const page = await browser.newPage();
+    await page.setContent('<!doctype html>');
+    await page.addScriptTag({ type: 'module', content: outputFiles[0].text });
+    const share = page.getByRole('button', { name: 'Compartilhar / Salvar nas Fotos', exact: true });
+    await share.click();
+    await page.waitForFunction(() => typeof window.finishPngRead === 'function');
+    await page.getByRole('button', { name: change, exact: true }).click();
+    await page.getByRole('heading', { name: 'Feira', exact: true }).waitFor({ state: 'detached' });
+    await page.evaluate(async () => {
+      window.finishPngRead();
+      await new Promise(resolve => setTimeout(resolve, 0));
+    });
+    assert.deepEqual(await page.evaluate(() => window.sharedFiles), []);
+
+    if (change === 'Trocar post') {
+      await share.click();
+      await page.getByText('Arte compartilhada.', { exact: true }).waitFor();
+      assert.deepEqual(await page.evaluate(() => window.sharedFiles), ['Bastidores-v1.png']);
+    }
+  });
+}
