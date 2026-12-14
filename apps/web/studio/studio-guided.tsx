@@ -5,6 +5,7 @@ import type {StudioState,Brief,StudioWorkflow} from '../lib/studio-domain';
 import type {PieceVersion} from './studio-ui-types';
 import type {PostRecord} from '../lib/post-catalog';
 import {postIds} from '../lib/studio-workflow';
+import {postVersionStatus} from '../lib/studio-post-readiness';
 import {useObjectUrl} from './use-object-url.ts';
 import {ReviewDisclosureBadge} from './image-review-disclosure';
 
@@ -64,22 +65,22 @@ function PostCardThumb({pieceId,version,loadThumbnail}:{pieceId:string;version:n
   return <span ref={slot} className="guided-post-card-thumb" aria-hidden="true">{url&&<img src={url} alt="" decoding="async" onError={()=>setBlob(null)}/>}</span>;
 }
 
-export function ProjectPosts({state,versions,posts,loadThumbnail,onOpen,onNew,onDelete}:{state:StudioState;versions:PieceVersion[];posts:PostRecord[];loadThumbnail?:LoadThumbnail;onOpen:(id:string)=>void;onNew:()=>void;onDelete:(id:string,name:string)=>void}) {
+export function ProjectPosts({state,versions,posts,hasPreview,loadThumbnail,onOpen,onNew,onDelete}:{state:StudioState;versions:PieceVersion[];posts:PostRecord[];hasPreview:(pieceId:string,version:number)=>boolean;loadThumbnail?:LoadThumbnail;onOpen:(id:string)=>void;onNew:()=>void;onDelete:(id:string,name:string)=>void}) {
   const [feedView,setFeedView]=useState(false);
   const ids=[...new Set([...postIds(state),...versions.map(item=>item.piece_id),...posts.map(item=>item.pieceId)])].filter(id=>!state.posts[id]?.deleted&&!posts.some(post=>post.pieceId===id&&post.deleted));
   const items=ids.map((id,index)=>{
     const local=state.drafts.filter(item=>item.pieceId===id),saved=versions.filter(item=>item.piece_id===id),current=local.find(item=>item.baseVersion===state.workflow.selections[id])??local.at(-1),last=saved.toSorted((a,b)=>b.version-a.version)[0];
     const name=state.posts[id]?.name||posts.find(post=>post.pieceId===id)?.name||current?.content.headline||last?.content.headline||`Post ${index+1}`;
     const pending=state.adjustments.some(turn=>turn.context.pieceId===id&&!['completed','failed'].includes(turn.status));
-    const approved=current?.approval.status==='approved'||last?.metadata?.approval.status==='approved';
-    const cleanSaved=Boolean(!current?.dirty&&last);
-    const statusLabel=state.posts[id]?.prepared===false?'Preparação em andamento':approved?'★ Pronto para postar':cleanSaved?`Salvo · v${last.version} (${saved.length} ${saved.length===1?'versão salva':'versões salvas'})`:'Em criação neste navegador';
-    return {id,name,pending,approved,cleanSaved,statusLabel,thumbVersion:current?.baseVersion??last?.version??0,prepared:state.posts[id]?.prepared!==false};
+    const prepared=state.posts[id]?.prepared!==false,version=current?.baseVersion??last?.version??0;
+    const status=prepared?postVersionStatus(current??last,hasPreview(id,version)):'draft';
+    const statusLabel=!prepared?'Preparação em andamento':status==='approved'?'★ Pronto para postar':status==='saved'?`Salvo · v${version} (${saved.length} ${saved.length===1?'versão salva':'versões salvas'})`:'Em criação neste navegador';
+    return {id,name,pending,status,statusLabel,thumbVersion:version,prepared};
   });
-  const readyCount=items.filter(item=>item.approved).length;
+  const readyCount=items.filter(item=>item.status==='approved').length;
   const inProgressCount=items.length-readyCount;
   return <section className="guided-posts"><div className="guided-heading"><div><h2>Posts do projeto</h2><p>Cada post tem seu nome, sua conversa e suas versões.</p>{items.length>0&&<p className="guided-posts-summary" role="status">{readyCount} {readyCount===1?'pronto para postar':'prontos para postar'} · {inProgressCount} em criação</p>}</div><div className="guided-actions">{items.length>1&&<div className="guided-view-toggle" role="group" aria-label="Visualização dos posts"><button type="button" className="studio-button-secondary guided-chip" aria-pressed={!feedView} onClick={()=>setFeedView(false)}>Cartões</button><button type="button" className="studio-button-secondary guided-chip" aria-pressed={feedView} onClick={()=>setFeedView(true)}>Grade do feed (3×)</button></div>}<button type="button" className="studio-button" onClick={onNew}>Criar novo post</button></div></div>{ids.length===0&&<p>Seu projeto está preparado e ainda não tem posts. Clique em Criar novo post para preparar a primeira peça.</p>}<div className="studio-project-grid" data-view={feedView?'feed':'cards'}>{items.map(item=>(
-    <div className="studio-project-entry" key={item.id}><button className="studio-project-card" onClick={()=>onOpen(item.id)} aria-current={state.selection?.pieceId===item.id?'true':undefined}>{loadThumbnail&&<PostCardThumb key={item.thumbVersion} pieceId={item.id} version={item.thumbVersion} loadThumbnail={loadThumbnail}/>}<strong id={`piece-title-${item.id}`} className="studio-truncate" title={item.name}>{item.name}</strong><span data-status={item.approved?'approved':item.cleanSaved?'saved':'draft'}>{item.statusLabel}</span><span>{!item.prepared?'Continuar preparação':'Abrir post e conversa'}</span></button><button type="button" className="studio-project-delete" aria-label="Excluir post" aria-describedby={`piece-title-${item.id}`} title={item.pending?'Conclua ou verifique o pedido pendente antes de excluir':'Excluir post'} disabled={item.pending} onClick={()=>onDelete(item.id,item.name)}><StudioIcon name="delete" size={20}/></button></div>
+    <div className="studio-project-entry" key={item.id}><button className="studio-project-card" onClick={()=>onOpen(item.id)} aria-current={state.selection?.pieceId===item.id?'true':undefined}>{loadThumbnail&&<PostCardThumb key={item.thumbVersion} pieceId={item.id} version={item.thumbVersion} loadThumbnail={loadThumbnail}/>}<strong id={`piece-title-${item.id}`} className="studio-truncate" title={item.name}>{item.name}</strong><span data-status={item.status}>{item.statusLabel}</span><span>{!item.prepared?'Continuar preparação':'Abrir post e conversa'}</span></button><button type="button" className="studio-project-delete" aria-label="Excluir post" aria-describedby={`piece-title-${item.id}`} title={item.pending?'Conclua ou verifique o pedido pendente antes de excluir':'Excluir post'} disabled={item.pending} onClick={()=>onDelete(item.id,item.name)}><StudioIcon name="delete" size={20}/></button></div>
   ))}</div></section>;
 }
 export function GuidedWorkspace({chat,artwork,intro,onManual,chatMinimized,onChatMinimizedChange}:{chat:ReactNode;artwork:ReactNode;intro:boolean;onManual:()=>void;chatMinimized:boolean;onChatMinimizedChange:(value:boolean)=>void}) {

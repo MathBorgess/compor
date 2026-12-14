@@ -43,7 +43,7 @@ async function fixture(t,base) {
       function Screen(){
         const [open,setOpen]=useState(false),[art,setArt]=useState(null);
         if(open)return art?<GuidedArtPreview image={art}/>:null;
-        return <ProjectPosts state={state} versions={versions} posts={posts} loadThumbnail={loadThumbnail}
+        return <ProjectPosts state={state} versions={versions} posts={posts} hasPreview={()=>false} loadThumbnail={loadThumbnail}
           onOpen={async pieceId=>{setOpen(true);setArt(await fullImage(pieceId,1));}} onNew={()=>{}} onDelete={()=>{}}/>;
       }
       createRoot(document.getElementById('root')).render(<Screen/>);`},

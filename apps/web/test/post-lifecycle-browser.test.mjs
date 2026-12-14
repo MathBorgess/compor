@@ -105,6 +105,29 @@ test('falhas não criam ou removem posts e a repetição usa a mesma identidade'
  await page.unroute('**/api/posts',rejectPending);
  await dialog.getByRole('button',{name:'Excluir post',exact:true}).click();await dialog.waitFor({state:'hidden'});assert.equal(await page.locator('.studio-project-entry').count(),0);assert.equal(catalog.calls[2].body.pieceId,catalog.calls[3].body.pieceId);assert.deepEqual(errors,[]);
 });
+test('catálogo deixa de contar um post aprovado após uma edição não salva',{timeout:90000},async t=>{
+ const versions=[{project_id:project,piece_id:id(8),version:1,
+  content:{headline:'Arte aprovada',price:'',date:'',caption:'Legenda original',captionOrigin:'user'},
+  metadata:{revision:1,baseVersion:null,approval:{status:'approved',kind:'explicit',sourceVersion:1,at:'2026-01-01T00:00:00.000Z'}}}];
+ const {page,button}=await harness(t,1440,{versions});
+ const card=page.getByRole('button',{name:/^Arte aprovada .*Abrir post e conversa$/});
+ const cardStatus=card.locator('[data-status]');
+ const summary=page.locator('.guided-posts-summary');
+ await card.waitFor();
+ assert.equal(await cardStatus.textContent(),'★ Pronto para postar');
+ assert.equal(await summary.textContent(),'1 pronto para postar · 0 em criação');
+
+ await card.click();await openPostEditor(page);
+ const postStatus=page.locator('.studio-post-identity [data-status]');
+ assert.equal(await postStatus.textContent(),'★ Pronto para postar');
+ await page.getByLabel(/^Legenda/).fill('Legenda editada sem salvar');
+ assert.equal(await postStatus.textContent(),'Em criação');
+
+ await button('Posts do projeto').click();await card.waitFor();
+ assert.deepEqual([await cardStatus.textContent(),await cardStatus.getAttribute('data-status'),await summary.textContent()],
+  ['Em criação neste navegador','draft','0 prontos para postar · 1 em criação']);
+});
+
 test('post legado com versões salvas também pode ser excluído sem apagar a versão',{timeout:90000},async t=>{
  const versions=[{project_id:project,piece_id:id(8),version:1,content:{headline:'Arte anterior',price:'',date:'',caption:'Legenda',captionOrigin:'user'}}];
  const {page,catalog,button,errors}=await harness(t,1440,{versions});await page.getByRole('button',{name:/^Arte anterior .*Abrir post e conversa$/}).waitFor();await button('Excluir post').click();await page.getByRole('dialog',{name:'Excluir post?',exact:true}).getByRole('button',{name:'Excluir post',exact:true}).click();await page.getByRole('dialog',{name:'Excluir post?',exact:true}).waitFor({state:'hidden'});
