@@ -6,6 +6,7 @@ import { createStudioZip } from '../lib/studio-zip';
 import { composeStudioPng } from "../lib/studio-compose";
 import { postFormatOption } from "../lib/studio-post-formats";
 import ReviewArtPreview from "./review-art-preview";
+import StudioCaptionCount from './studio-caption-count';
 import { errorMessage } from "./studio-ui-types";
 import { useObjectUrl } from './use-object-url.ts';
 
@@ -64,7 +65,6 @@ function FrameReviewCard({
 
 export type ConfirmedFactItem = { id: string; label: string; value: string };
 const EMPTY_FACTS: readonly ConfirmedFactItem[] = [];
-const IG_CAPTION_LIMIT = 2200;
 
 export default function StudioReview({
   title,
@@ -138,6 +138,7 @@ export default function StudioReview({
   const isSaved = Boolean(draft && !draft.dirty && !hasLocalPreview && draft.baseVersion >= 1);
   const isApproved = Boolean(isSaved && draft?.approval?.status === 'approved');
   const canNativeShare = typeof navigator !== 'undefined' && typeof navigator.share === 'function';
+  const showNativeShare = canNativeShare && !isMultiFrame && Boolean(base);
 
   useLayoutEffect(() => {
     setPostedLocal(false);
@@ -288,9 +289,12 @@ export default function StudioReview({
   }
 
   async function shareNative() {
-    if (!base || !draft || !canNativeShare) return;
+    if (!base || !draft || !canNativeShare || locked.current) return;
     const current = generation.current;
     const isCurrent = () => current === generation.current;
+    locked.current = true;
+    setBusy(true);
+    setNotice("");
     try {
       const png = await composeStudioPng({ base });
       if (!isCurrent()) return;
@@ -305,6 +309,8 @@ export default function StudioReview({
       }
     } catch (error) {
       if (error instanceof DOMException && error.name === 'AbortError') return;
+    } finally {
+      if (isCurrent()) { locked.current = false; setBusy(false); }
     }
     if (isCurrent()) await download();
   }
@@ -397,8 +403,8 @@ export default function StudioReview({
       )}
       {(caption||onCaptionChange) && (
         <div className="studio-review-caption-block">
-          <p className="studio-hint">
-            {paragraphCount} {paragraphCount === 1 ? 'parágrafo' : 'parágrafos'} · {caption.length} / {IG_CAPTION_LIMIT} caracteres
+          <p>
+            <StudioCaptionCount length={caption.length} prefix={`${paragraphCount} ${paragraphCount === 1 ? 'parágrafo' : 'parágrafos'} · `} />
           </p>
           {onCaptionChange&&editingCaption
             ? <label>Legenda<textarea autoFocus rows={5} maxLength={4000} value={caption} onChange={event=>onCaptionChange(event.target.value)} /></label>
@@ -449,7 +455,7 @@ export default function StudioReview({
             {busy ? "Preparando…" : "Baixar PNG"}
           </button>
         )}
-        {canNativeShare && !isMultiFrame && base && (
+        {showNativeShare && (
           <button type="button" className="studio-button-secondary" disabled={busy || !base || !draft} onClick={() => { void shareNative(); }}>
             Compartilhar / Salvar nas Fotos
           </button>
@@ -479,7 +485,7 @@ export default function StudioReview({
           </button>
         )}
       </div>
-      {!canNativeShare && postUrl && (
+      {!showNativeShare && postUrl && (
         <details className="studio-review-handoff">
           <summary>Vai postar pelo celular? Abra este post no telefone</summary>
           <div className="studio-review-handoff-body">

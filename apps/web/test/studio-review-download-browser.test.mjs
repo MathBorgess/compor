@@ -51,6 +51,71 @@ test('Revisão usa o título do post nos nomes dos PNGs de um mesmo projeto', { 
   assert.deepEqual(downloadNames, ['Feira - Sábado-v1.png', 'Bastidores-v1.png', 'Vitrine-v1-01.png', 'Ateliê da Rua-v1.png']);
 });
 
+test('Revisão oferece o link quando o compartilhamento nativo de imagem não aparece', { skip: !existsSync(browserPath) }, async t => {
+  const { outputFiles } = await build({
+    stdin: {
+      resolveDir: process.cwd(),
+      loader: 'tsx',
+      contents: `
+        import { createRoot } from 'react-dom/client';
+        import StudioReview from './studio/studio-review';
+
+        const base = await new Promise(resolve => document.createElement('canvas').toBlob(resolve, 'image/png'));
+        const draft = { baseVersion: 1, content: {} };
+        const frames = [{ id: 'cover', position: 1 }, { id: 'second', position: 2 }];
+        const frameBlobs = { second: base };
+        const post = slug => location.origin + '/posts/' + slug;
+        createRoot(document.body).render(<>
+          <StudioReview title="Carrossel" postUrl={post('carousel')} draft={draft} base={base}
+            format="carousel" frames={frames} frameBlobs={frameBlobs} />
+          <StudioReview title="Coleção" postUrl={post('collection')} draft={draft} base={base}
+            format="collection" frames={frames} frameBlobs={frameBlobs} />
+          <StudioReview title="Post sem imagem" postUrl={post('sem-imagem')} draft={draft} base={null} />
+          <StudioReview title="Post com imagem" postUrl={post('com-imagem')} draft={draft} base={base} />
+        </>);
+      `,
+    },
+    jsx: 'automatic',
+    bundle: true,
+    format: 'esm',
+    write: false,
+  });
+  const browser = await chromium.launch({ executablePath: browserPath, headless: true });
+  t.after(() => browser.close());
+  const page = await browser.newPage({ permissions: ['clipboard-read', 'clipboard-write'] });
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'share', { value: async () => {} });
+  });
+  const origin = 'http://localhost';
+  await page.route(`${origin}/review`, route => route.fulfill({ contentType: 'text/html', body: '<!doctype html><body></body>' }));
+  await page.goto(`${origin}/review`);
+  assert.equal(await page.evaluate(() => typeof navigator.share), 'function');
+  await page.addScriptTag({ type: 'module', content: outputFiles[0].text });
+
+  const review = title => page.getByRole('region', { name: 'Arte e legenda do projeto' })
+    .filter({ has: page.getByRole('heading', { name: title, exact: true }) });
+  const nativeShare = kit => kit.getByRole('button', { name: 'Compartilhar / Salvar nas Fotos', exact: true });
+  const handoff = kit => kit.getByText('Vai postar pelo celular? Abra este post no telefone', { exact: true });
+  for (const [title, slug] of [['Carrossel', 'carousel'], ['Coleção', 'collection'], ['Post sem imagem', 'sem-imagem']]) {
+    await t.test(title, async () => {
+      const kit = review(title);
+      await kit.waitFor();
+      assert.equal(await nativeShare(kit).count(), 0);
+      assert.equal(await handoff(kit).isVisible(), true, 'a opção de copiar o link está disponível');
+      await handoff(kit).click();
+      await kit.getByRole('button', { name: 'Copiar link deste post', exact: true }).click();
+      await kit.getByRole('button', { name: 'Link copiado ✓', exact: true }).waitFor();
+      assert.equal(await page.evaluate(() => navigator.clipboard.readText()), `${origin}/posts/${slug}`);
+    });
+  }
+  await t.test('Post com imagem', async () => {
+    const kit = review('Post com imagem');
+    await kit.waitFor();
+    assert.equal(await nativeShare(kit).isEnabled(), true);
+    assert.equal(await handoff(kit).count(), 0);
+  });
+});
+
 async function openCaptionReview(t, initialCaption) {
   const { outputFiles } = await build({
     stdin: {
@@ -290,5 +355,73 @@ for (const change of ['Trocar post', 'Sair da revisão']) {
       await page.getByText('Arte compartilhada.', { exact: true }).waitFor();
       assert.deepEqual(await page.evaluate(() => window.sharedFiles), ['Bastidores-v1.png']);
     }
+  });
+}
+
+for (const action of ['Compartilhar / Salvar nas Fotos', 'Baixar PNG']) {
+  test(`A revisão ignora "${action}" durante o compartilhamento nativo`, { skip: !existsSync(browserPath) }, async t => {
+    const { outputFiles } = await build({
+      stdin: {
+        resolveDir: process.cwd(),
+        loader: 'tsx',
+        contents: `
+          import { createRoot } from 'react-dom/client';
+          import StudioReview from './studio/studio-review';
+
+          const canvas = document.createElement('canvas');
+          const base = await new Promise(resolve => canvas.toBlob(resolve, 'image/png'));
+          const pngBytes = await base.arrayBuffer();
+          Blob.prototype.arrayBuffer = async () => pngBytes;
+          window.shareCalls = 0;
+          window.downloadNames = [];
+          const click = HTMLAnchorElement.prototype.click;
+          HTMLAnchorElement.prototype.click = function () {
+            if (this.download) window.downloadNames.push(this.download);
+            click.call(this);
+          };
+          navigator.canShare = () => true;
+          navigator.share = async () => {
+            window.shareCalls++;
+            if (window.finishShare) throw new DOMException('Compartilhamento pendente', 'InvalidStateError');
+            await new Promise(resolve => {
+              window.finishShare = () => {
+                delete window.finishShare;
+                resolve();
+              };
+            });
+          };
+
+          createRoot(document.body).render(<StudioReview title="Feira" draft={{ baseVersion: 1, content: {} }} base={base} />);
+        `,
+      },
+      jsx: 'automatic',
+      bundle: true,
+      format: 'esm',
+      write: false,
+    });
+    const browser = await chromium.launch({ executablePath: browserPath, headless: true });
+    t.after(() => browser.close());
+    const page = await browser.newPage();
+    await page.setContent('<!doctype html>');
+    await page.addScriptTag({ type: 'module', content: outputFiles[0].text });
+    const share = page.getByRole('button', { name: 'Compartilhar / Salvar nas Fotos', exact: true });
+    const download = page.getByRole('button', { name: /^(Baixar PNG|Preparando…)$/ });
+    await share.click();
+    await page.waitForFunction(() => typeof window.finishShare === 'function');
+    await (action === 'Baixar PNG' ? download : share).evaluate(element => element.click());
+    assert.deepEqual(await page.evaluate(() => window.downloadNames), [], 'não inicia download atrás da folha de compartilhamento');
+    assert.equal(await page.evaluate(() => window.shareCalls), 1);
+    assert.equal(await share.isDisabled(), true);
+    assert.equal(await download.isDisabled(), true);
+
+    await page.evaluate(() => window.finishShare());
+    await page.getByText('Arte compartilhada.', { exact: true }).waitFor();
+    await page.evaluate(() => {
+      navigator.share = async () => { throw new DOMException('Compartilhamento indisponível', 'NotAllowedError'); };
+    });
+    const [exported] = await Promise.all([page.waitForEvent('download'), share.click()]);
+    assert.equal(exported.suggestedFilename(), 'Feira-v1.png');
+    await page.getByText('Arte baixada.', { exact: true }).waitFor();
+    assert.equal(await download.isEnabled(), true);
   });
 }

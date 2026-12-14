@@ -4,6 +4,7 @@ import { useEffect, useId, useRef, useState, type PointerEvent, type ReactNode }
 import { creativeFieldSchema, type Brief, type StudioDraft, type StudioMark, type CreativeField, type PieceFrame, type PostFormat } from "../lib/studio-domain";
 import { suggestedArtworkFields, type OptionalArtworkField } from "../lib/studio-editor-fields.ts";
 import { postFormatOption } from "../lib/studio-post-formats.ts";
+import StudioCaptionCount from './studio-caption-count';
 import { useObjectUrl } from './use-object-url.ts';
 
 type Region = { x: number; y: number; width: number; height: number };
@@ -170,7 +171,7 @@ export default function StudioEditor({
   const artRatio = artSize?.url === url ? artSize.ratio : null;
   const start = useRef<{ x: number; y: number } | null>(null);
   const areaToggle = useRef<HTMLButtonElement>(null);
-  const approvalHint = useId(), panelId = useId();
+  const approvalHint = useId(), panelId = useId(), captionCountId = useId();
   const visibleMarks = activeFrame
     ? marks.filter(mark => !mark.frameId || mark.frameId === activeFrame.id)
     : marks;
@@ -576,16 +577,20 @@ export default function StudioEditor({
             }}>Adicionar campo</button>
           </div>
         </details>}
-        <label className="studio-caption-editor">
-          Legenda
-          <textarea
-            value={draft.content.caption}
-            maxLength={4000}
-            rows={3}
-            placeholder="Escreva ou peça na conversa a legenda para copiar e colar na rede social…"
-            onChange={(e) => onEdit?.("caption", e.target.value)}
-          />
-        </label>
+        <div className="studio-caption-editor">
+          <label>
+            Legenda
+            <textarea
+              aria-describedby={captionCountId}
+              value={draft.content.caption}
+              maxLength={4000}
+              rows={3}
+              placeholder="Escreva ou peça na conversa a legenda para copiar e colar na rede social…"
+              onChange={(e) => onEdit?.("caption", e.target.value)}
+            />
+          </label>
+          <StudioCaptionCount id={captionCountId} length={draft.content.caption.length} />
+        </div>
         {region && (
           <div className="studio-adjustment-note">
             <div className="studio-area-coordinates">
