@@ -333,10 +333,11 @@ test('formatos, Voz da marca e download completo do carrossel funcionam sem gera
       await input.setInputFiles({name:`lamina-${position}.png`, mimeType:'image/png', buffer:Buffer.from(assets[position - 1], 'base64')});
       await frame.getByText('Gerada', {exact:true}).waitFor();
     }
-    async function assertSecondFramePreview() {
+    async function assertSecondFramePreview(dismiss) {
+      const trigger = button('Ver arte');
       const editorImage = page.getByRole('img', {name:'Arte integral da lâmina 2', exact:true});
       await editorImage.waitFor({timeout:6000});
-      await button('Ver arte').click();
+      await trigger.click();
       const preview = page.getByRole('dialog', {name:'Arte do post', exact:true});
       const image = preview.getByRole('img', {name:'Arte integral do post', exact:true});
       try {
@@ -347,6 +348,9 @@ test('formatos, Voz da marca e download completo do carrossel funcionam sem gera
         }
         const bytes = await image.evaluate(async element => Array.from(new Uint8Array(await (await fetch(element.src)).arrayBuffer())));
         assert.ok(Buffer.from(bytes).equals(Buffer.from(assets[1], 'base64')), 'a prévia deve usar o PNG da lâmina 2 selecionada');
+        await dismiss(preview);
+        await preview.waitFor({state:'hidden'});
+        assert.equal(await trigger.evaluate(element => element === document.activeElement), true, 'o foco volta a Ver arte');
       } finally {
         if (await preview.isVisible()) await page.keyboard.press('Escape');
       }
@@ -376,7 +380,7 @@ test('formatos, Voz da marca e download completo do carrossel funcionam sem gera
     for (const position of [5, 2, 4, 3]) await uploadFrame(position);
     await t.test('Ver arte amplia a segunda lâmina do carrossel, não a capa', async () => {
       await page.locator('.studio-frame-chip').nth(1).click();
-      await assertSecondFramePreview();
+      await assertSecondFramePreview(preview => preview.getByRole('button', {name:'Fechar visualização', exact:true}).click({timeout:6000}));
     });
     await button('Revisar post').click();
     await page.setViewportSize({width:390, height:844});
@@ -478,7 +482,7 @@ test('formatos, Voz da marca e download completo do carrossel funcionam sem gera
       await button('Abrir no editor').click();
       await page.locator('.studio-badge-format', {hasText:'Coleção · 4:5'}).waitFor();
       await uploadFrame(2);
-      await assertSecondFramePreview();
+      await assertSecondFramePreview(() => page.keyboard.press('Escape'));
     });
     assert.equal(calls.some(path => path === '/api/studio/chat' || path === '/api/agent/image'), false, 'trocar formato e editar não gera imagem automaticamente');
     assert.deepEqual(errors, []);
