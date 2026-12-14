@@ -31,6 +31,7 @@ import { recordReferenceSelection } from "../lib/reference-selection";
 import {recordExternalReferenceSelection,recordGeneratedReferenceSelection} from '../lib/studio-reference-client';
 import { StudioStorageError } from '../lib/studio-storage.ts';
 import {readSavedFrameImage,prepareSavedFrameImages,publishSavedFrameImage} from '../lib/piece-version-frame-assets';
+import {unkeyedDraftBase} from '../lib/studio-review-frames.ts';
 import {carouselPreviewId} from '../lib/studio-carousel-client';
 import {sha256Hex} from '../lib/browser-bytes.ts';
 import {bindVersionImage, lookupVersionImage, publishVersionPng, readVersionImage} from '../lib/piece-version-image.ts';
@@ -798,7 +799,9 @@ function ProjectStudio({
         return preview.file;
       }
     }
-    return (await storage.getDraftAsset(scope,{pieceId, baseVersion, kind:'base'}))?.file??null;
+    const file=(await storage.getDraftAsset(scope,{pieceId,baseVersion,kind:'base'}))?.file??null;
+    const frames=baseVersion===0&&local.get().drafts.find(item=>item.pieceId===pieceId&&item.baseVersion===0)?.content.frames;
+    return file&&frames ? unkeyedDraftBase(file,frames,frame=>workingFrameImage(pieceId,baseVersion,frame)) : file;
   }
   async function cacheSavedImage(pieceId:string, version:number, file:Blob, frameId?:string) {
     const storage=local.storage.current;
@@ -845,7 +848,7 @@ function ProjectStudio({
     draft,storage:local.storage,inPostCatalog,workingImage,canonicalImage,workingFrameImage,setBase,setNotice,
   });
   async function useBase({ blob, pieceId, version, frameId, assetId, creationContext }:ImageSelection) {
-    invalidateBaseLoad();
+    if (!frameId || version >= 1) invalidateBaseLoad();
     try {
       if(!local.storage.current)throw Error("Armazenamento indisponível.");
       const storage=local.storage.current;
@@ -864,8 +867,8 @@ function ProjectStudio({
         });
         const targetDraft = local.get().drafts.find(item => item.pieceId === pieceId && item.baseVersion === version);
         const targetFrame = targetDraft?.content.frames?.find(item => item.id === frameId);
-        if (targetFrame?.position === 1) {
-          if (assetId && version >= 1) {
+        if (targetFrame?.position === 1 && version >= 1) {
+          if (assetId) {
             const bound = await bindVersionImage({ projectId: project.id, pieceId, version, assetId });
             if (bound === 'unknown') throw Error('vínculo indisponível');
             if (bound === 'conflict') {
@@ -874,8 +877,8 @@ function ProjectStudio({
               shown = existing.file;
             } else await cacheSavedImage(pieceId, version, blob);
           } else {
-            await storage.putDraftAsset({ ...scope, pieceId, baseVersion: version, kind: version >= 1 ? 'preview' : 'base', file: blob });
-            if(version>=1)setPreviewVersions(current=>({...current,[`${pieceId}:${version}`]:true}));
+            await storage.putDraftAsset({ ...scope, pieceId, baseVersion: version, kind: 'preview', file: blob });
+            setPreviewVersions(current=>({...current,[`${pieceId}:${version}`]:true}));
           }
         }
         if (targetDraft && targetFrame && assetId) {
@@ -905,7 +908,7 @@ function ProjectStudio({
       ) {
         if (frameId) {
           setFrameBlobs(prev => ({ ...prev, [frameId]: blob }));
-          if (current.content.frames?.find(item => item.id === frameId)?.position === 1) setBase(shown);
+          if (version >= 1 && current.content.frames?.find(item => item.id === frameId)?.position === 1) setBase(shown);
         } else {
           setBase(shown);
         }
@@ -1075,12 +1078,14 @@ function ProjectStudio({
           const scope={userId:input.userId, projectId:input.projectId};
           const {projectId,pieceId,version}=input;
           const governed=input.content.carouselPlan!==undefined;
-          const frameLookup=(!args||governed)&&input.content.format==='carousel'&&input.content.frames?.length
+          const frames=input.content.frames ?? [];
+          const baseVersion=input.source.baseVersion;
+          const frameLookup=(!args||governed)&&frames.length
+            && (input.content.format==='carousel'||input.content.format==='collection')
             ? await lookupVersionImage({projectId,pieceId,version})
             : null;
           if(frameLookup?.status==='unknown'||(governed&&frameLookup?.status!=='enabled'))return {status:'unknown'};
           if(frameLookup?.status==='enabled'){
-            const baseVersion=input.source.baseVersion;
             const prepared=await prepareSavedFrameImages({
               version:{projectId,pieceId,version},
               content:input.content,
@@ -1111,13 +1116,16 @@ function ProjectStudio({
             }};
           }
           const preview=input.source.baseVersion>=1?await storage.getDraftAsset(scope,{...input.source, kind:'preview'}):null;
-          const source=preview??await storage.getDraftAsset(scope, input.source);
+          const cover=frames.find(frame=>frame.position===1);
+          const source=frameLookup&&baseVersion===0&&cover
+            ? await workingFrameImage(pieceId,baseVersion,cover) ?? await workingImage(pieceId,baseVersion)
+            : (preview??await storage.getDraftAsset(scope, input.source))?.file;
           if(!source)return {status:'absent'};
           const link=frameLookup??await lookupVersionImage({projectId,pieceId,version});
           if(link.status==='unknown')return {status:'unknown'};
           if(link.status==='disabled')return {status:'ready',publish:async savedVersion=>{
             if(!isStudioActive())return 'unknown';
-            await cacheSavedImage(pieceId,savedVersion,source.file);
+            await cacheSavedImage(pieceId,savedVersion,source);
             return 'published';
           }};
           if(link.status==='enabled'&&link.assetId){
@@ -1131,8 +1139,8 @@ function ProjectStudio({
           }
           let png:Blob;
           try{
-            await studioImageDimensions(source.file,{maxDimension:2048,maxPixels:2048**2});
-            png=await composeStudioPng({base:source.file});
+            await studioImageDimensions(source,{maxDimension:2048,maxPixels:2048**2});
+            png=await composeStudioPng({base:source});
           }catch{return {status:'image_unsupported'};}
           if(png.size>4*1024*1024)return {status:'image_unsupported'};
           return {status:'ready',publish:async savedVersion=>{

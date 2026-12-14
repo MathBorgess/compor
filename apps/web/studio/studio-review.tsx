@@ -5,6 +5,7 @@ import type { PieceFrame, PostFormat, StudioDraft } from "../lib/studio-domain";
 import { createStudioZip } from '../lib/studio-zip';
 import { composeStudioPng } from "../lib/studio-compose";
 import { postFormatOption } from "../lib/studio-post-formats";
+import { frameImage } from "../lib/studio-review-frames.ts";
 import ReviewArtPreview from "./review-art-preview";
 import StudioCaptionCount from './studio-caption-count';
 import { errorMessage } from "./studio-ui-types";
@@ -126,7 +127,7 @@ export default function StudioReview({
   const reviewFrames = orderedFrames.map(frame => ({
     frame,
     blob: governed ? render && frameBlobs[frame.id]?.type === 'image/jpeg' ? frameBlobs[frame.id] : null
-      : frameBlobs[frame.id] ?? (frame.position === 1 ? base : null),
+      : frameImage(frame, frameBlobs, base),
   }));
   const availableFrames = reviewFrames.filter((entry): entry is { frame: PieceFrame; blob: Blob } => entry.blob !== null);
   const missingPositions = reviewFrames.filter(({blob}) => !blob).map(({frame}) => frame.position);

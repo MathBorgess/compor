@@ -4,6 +4,7 @@ import { useEffect, useId, useRef, useState, type PointerEvent, type ReactNode }
 import { creativeFieldSchema, type Brief, type StudioDraft, type StudioMark, type CreativeField, type PieceFrame, type PostFormat } from "../lib/studio-domain";
 import { suggestedArtworkFields, type OptionalArtworkField } from "../lib/studio-editor-fields.ts";
 import { postFormatOption } from "../lib/studio-post-formats.ts";
+import { frameImage } from "../lib/studio-review-frames.ts";
 import StudioCaptionCount from './studio-caption-count';
 import { useObjectUrl } from './use-object-url.ts';
 
@@ -164,9 +165,7 @@ export default function StudioEditor({
   const formatOption = postFormatOption(format);
   const isMultiFrame = formatOption.multiFrame && orderedFrames.length > 0;
   const activeFrame = isMultiFrame ? (orderedFrames.find(frame => frame.id === activeFrameId) ?? orderedFrames[0]) : null;
-  const displayedBlob = activeFrame
-    ? (frameBlobs[activeFrame.id] ?? (activeFrame.position === 1 ? base : null))
-    : base;
+  const displayedBlob = activeFrame ? frameImage(activeFrame, frameBlobs, base) : base;
   const url = useObjectUrl(displayedBlob);
   const artRatio = artSize?.url === url ? artSize.ratio : null;
   const start = useRef<{ x: number; y: number } | null>(null);
@@ -176,7 +175,7 @@ export default function StudioEditor({
     ? marks.filter(mark => !mark.frameId || mark.frameId === activeFrame.id)
     : marks;
   const anchorFrame = isMultiFrame ? orderedFrames[0] : null;
-  const anchorBlob = anchorFrame ? (frameBlobs[anchorFrame.id] ?? base) : null;
+  const anchorBlob = anchorFrame ? frameImage(anchorFrame, frameBlobs, base) : null;
   const remainingPendingCount = isMultiFrame
     ? orderedFrames.slice(1).filter(item => !frameBlobs[item.id]).length
     : 0;
@@ -340,7 +339,7 @@ export default function StudioEditor({
                   index={index}
                   total={orderedFrames.length}
                   minFrames={formatOption.minFrames}
-                  blob={frameBlobs[item.id] ?? (item.position === 1 ? base : null)}
+                  blob={frameImage(item, frameBlobs, base)}
                   active={item.id === activeFrame?.id}
                   onSelect={() => {
                     onSelectFrame?.(item.id);
@@ -431,7 +430,7 @@ export default function StudioEditor({
                   <FrameThumb
                     key={item.id}
                     frame={item}
-                    blob={frameBlobs[item.id] ?? (item.position === 1 ? base : null)}
+                    blob={frameImage(item, frameBlobs, base)}
                     active={item.id === activeFrame?.id}
                     onSelect={() => {
                       onSelectFrame?.(item.id);

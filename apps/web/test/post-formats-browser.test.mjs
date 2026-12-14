@@ -484,6 +484,60 @@ test('formatos, Voz da marca e download completo do carrossel funcionam sem gera
       await uploadFrame(2);
       await assertSecondFramePreview(() => page.keyboard.press('Escape'));
     });
+
+    for (const format of ['carousel', 'collection']) {
+      await t.test(`Mover a capa não duplica sua arte no formato ${format}`, async t => {
+        await button('Posts do projeto').click();
+        await button('Criar novo post').click();
+        await page.getByLabel('Nome do post', {exact:true}).fill(`Capa movida · ${format}`);
+        await page.getByRole('combobox', {name:'Formato', exact:true}).selectOption(format);
+        if (format === 'carousel') await page.getByLabel('Quantas lâminas no carrossel?', {exact:true}).fill('3');
+        await button('Abrir no editor').click();
+        await uploadFrame(1);
+        await button('Ver grade (3)').click();
+        await button('Mover lâmina 1 para depois').click();
+        const grid = page.locator('.studio-frame-grid-card');
+        const strip = page.locator('.studio-frame-chip');
+        const coverPng = Buffer.from(assets[0], 'base64');
+
+        await t.test('editor deixa a nova capa vazia na grade, na faixa e na prévia', async () => {
+          await grid.nth(1).locator('img').waitFor();
+          assert.equal(await grid.nth(0).locator('img').count(), 0, 'a nova capa não herda o PNG na grade');
+          assert.equal(await strip.nth(0).getByText('Planejada', {exact:true}).count(), 1);
+          assert.equal(await strip.nth(1).getByText('Gerada', {exact:true}).count(), 1);
+          await strip.nth(0).click();
+          assert.equal(await page.getByRole('img', {name:'Arte integral da lâmina 1', exact:true}).count(), 0);
+          await strip.nth(1).click();
+          const art = page.getByRole('img', {name:'Arte integral da lâmina 2', exact:true});
+          const bytes = await art.evaluate(async image => Array.from(new Uint8Array(await (await fetch(image.src)).arrayBuffer())));
+          assert.deepEqual(Buffer.from(bytes), coverPng);
+        });
+
+        await button('Revisar post').click();
+        await t.test('revisão disponibiliza apenas o PNG da lâmina movida', async () => {
+          await button('Baixar lâmina 2').and(page.locator(':enabled')).waitFor();
+          assert.equal(await button('Baixar lâmina 1').isDisabled(), true);
+          const download = page.waitForEvent('download');
+          await button('Baixar lâmina 2').click();
+          assert.deepEqual(await readFile(await (await download).path()), coverPng);
+        });
+
+        await t.test('salvamento grava uma única imagem, na lâmina movida', async () => {
+          const storedCount = privateImages.size;
+          await button('Salvar versão').click();
+          await page.getByRole('status').filter({hasText:'Nova versão salva.'}).waitFor();
+          const saved = versions.at(-1);
+          assert.equal(saved.content.carouselPlan, undefined);
+          const [first, moved] = saved.content.frames;
+          assert.equal(first.assetId, null, 'a nova capa não recebe assetId');
+          assert.ok(moved.assetId, 'a imagem pertence à lâmina movida');
+          const key = [saved.piece_id, saved.version].join('/');
+          assert.equal(coverBindings.has(key), false, 'não vincula uma capa vazia');
+          assert.equal(privateImages.size, storedCount + 1);
+          assert.deepEqual(privateImages.get(`${key}/${moved.assetId}`), coverPng);
+        });
+      });
+    }
     assert.equal(calls.some(path => path === '/api/studio/chat' || path === '/api/agent/image'), false, 'trocar formato e editar não gera imagem automaticamente');
     assert.deepEqual(errors, []);
   } finally {
