@@ -69,6 +69,10 @@ async function openCaptionReview(t, initialCaption) {
         context.fillRect(0, 0, 80, 100);
         const base = await new Promise(resolve => canvas.toBlob(resolve, 'image/png'));
         const frameBlobs = { second: base };
+        const confirmedFacts = [
+          { id: 'date', label: 'Data', value: 'Sábado' },
+          { id: 'location', label: 'Local', value: 'Praça Central' },
+        ];
 
         function Fixture() {
           const [draft, setDraft] = useState({
@@ -77,10 +81,11 @@ async function openCaptionReview(t, initialCaption) {
           return <>
             <button onClick={() => setDraft({ ...draft, pieceId: 'bastidores' })}>Trocar post</button>
             <button onClick={() => setDraft({ ...draft, baseVersion: 2 })}>Trocar versão</button>
-            <StudioReview title="Ateliê da Rua" downloadTitle="Feira de sábado" draft={draft}
+            <StudioReview title="Ateliê da Rua" downloadTitle="Feira de sábado" draft={draft} confirmedFacts={confirmedFacts}
               base={base} format="carousel" frameBlobs={frameBlobs}
               frames={[{ id: 'cover', position: 1 }, { id: 'second', position: 2 }]}
-              onCaptionChange={caption => setDraft({ ...draft, dirty: true, content: { caption } })} />
+              onCaptionChange={caption => setDraft({ ...draft, dirty: true, content: { caption } })}
+              onSave={() => setDraft({ ...draft, baseVersion: draft.baseVersion + 1, dirty: false })} />
           </>;
         }
         createRoot(document.getElementById('review')).render(<Fixture />);
@@ -178,9 +183,30 @@ test('Editar a legenda não cancela um ZIP em preparação', { skip: !existsSync
   await capture('zip-concluido');
 });
 
+test('Salvar a legenda como nova versão desmarca a conferência de fatos', { skip: !existsSync(browserPath) }, async t => {
+  const { page, button, caption, capture } = await openCaptionReview(t, 'Legenda original');
+  const facts = page.getByRole('group', { name: 'Conferência de fatos confirmados' });
+  const date = facts.getByRole('checkbox', { name: 'Data: Sábado' });
+  const location = facts.getByRole('checkbox', { name: 'Local: Praça Central' });
+  assert.deepEqual([await date.isChecked(), await location.isChecked()], [false, false]);
+  await date.check();
+  await location.check();
+  await button('Editar legenda').click();
+  await caption.fill('Nos vemos no sábado!');
+  await button('Concluir edição').click();
+  assert.deepEqual([await date.isChecked(), await location.isChecked()], [true, true]);
+  await button('Salvar versão').click();
+  await page.getByText('Salvo · v2', { exact: true }).waitFor();
+  await page.getByText('Nos vemos no sábado!', { exact: true }).waitFor();
+  await capture('conferencia-apos-salvar');
+  assert.deepEqual([await date.isChecked(), await location.isChecked()], [false, false]);
+});
+
 for (const [change, evidence] of [['Trocar post', 'troca-post'], ['Trocar versão', 'troca-versao']]) {
   test(`${change} fecha a edição e limpa a marca de postado`, { skip: !existsSync(browserPath) }, async t => {
     const { page, button, caption, capture } = await openCaptionReview(t, 'Legenda original');
+    const date = page.getByRole('checkbox', { name: 'Data: Sábado' });
+    await date.check();
     await button('Editar legenda').click();
     await button('Marcar como postado').click();
     await button(change).click();
@@ -189,5 +215,6 @@ for (const [change, evidence] of [['Trocar post', 'troca-post'], ['Trocar versã
       [await caption.count(), await page.getByRole('button', { name: 'Marcar como postado', exact: true, pressed: false }).count()],
       [0, 1],
     );
+    assert.equal(await date.isChecked(), false);
   });
 }

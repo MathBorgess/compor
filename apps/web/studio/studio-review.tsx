@@ -339,7 +339,7 @@ export default function StudioReview({
         </p>
       )}
       {confirmedFacts.length > 0 && (
-        <div className="studio-review-facts" role="group" aria-label="Conferência de fatos confirmados">
+        <div key={draft ? `${draft.pieceId}:${draft.baseVersion}` : undefined} className="studio-review-facts" role="group" aria-label="Conferência de fatos confirmados">
           <p className="studio-hint">Confira estes dados na arte antes de postar:</p>
           <ul className="studio-review-facts-list">
             {confirmedFacts.map(fact => (
