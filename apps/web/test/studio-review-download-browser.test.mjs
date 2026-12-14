@@ -357,3 +357,71 @@ for (const change of ['Trocar post', 'Sair da revisão']) {
     }
   });
 }
+
+for (const action of ['Compartilhar / Salvar nas Fotos', 'Baixar PNG']) {
+  test(`A revisão ignora "${action}" durante o compartilhamento nativo`, { skip: !existsSync(browserPath) }, async t => {
+    const { outputFiles } = await build({
+      stdin: {
+        resolveDir: process.cwd(),
+        loader: 'tsx',
+        contents: `
+          import { createRoot } from 'react-dom/client';
+          import StudioReview from './studio/studio-review';
+
+          const canvas = document.createElement('canvas');
+          const base = await new Promise(resolve => canvas.toBlob(resolve, 'image/png'));
+          const pngBytes = await base.arrayBuffer();
+          Blob.prototype.arrayBuffer = async () => pngBytes;
+          window.shareCalls = 0;
+          window.downloadNames = [];
+          const click = HTMLAnchorElement.prototype.click;
+          HTMLAnchorElement.prototype.click = function () {
+            if (this.download) window.downloadNames.push(this.download);
+            click.call(this);
+          };
+          navigator.canShare = () => true;
+          navigator.share = async () => {
+            window.shareCalls++;
+            if (window.finishShare) throw new DOMException('Compartilhamento pendente', 'InvalidStateError');
+            await new Promise(resolve => {
+              window.finishShare = () => {
+                delete window.finishShare;
+                resolve();
+              };
+            });
+          };
+
+          createRoot(document.body).render(<StudioReview title="Feira" draft={{ baseVersion: 1, content: {} }} base={base} />);
+        `,
+      },
+      jsx: 'automatic',
+      bundle: true,
+      format: 'esm',
+      write: false,
+    });
+    const browser = await chromium.launch({ executablePath: browserPath, headless: true });
+    t.after(() => browser.close());
+    const page = await browser.newPage();
+    await page.setContent('<!doctype html>');
+    await page.addScriptTag({ type: 'module', content: outputFiles[0].text });
+    const share = page.getByRole('button', { name: 'Compartilhar / Salvar nas Fotos', exact: true });
+    const download = page.getByRole('button', { name: /^(Baixar PNG|Preparando…)$/ });
+    await share.click();
+    await page.waitForFunction(() => typeof window.finishShare === 'function');
+    await (action === 'Baixar PNG' ? download : share).evaluate(element => element.click());
+    assert.deepEqual(await page.evaluate(() => window.downloadNames), [], 'não inicia download atrás da folha de compartilhamento');
+    assert.equal(await page.evaluate(() => window.shareCalls), 1);
+    assert.equal(await share.isDisabled(), true);
+    assert.equal(await download.isDisabled(), true);
+
+    await page.evaluate(() => window.finishShare());
+    await page.getByText('Arte compartilhada.', { exact: true }).waitFor();
+    await page.evaluate(() => {
+      navigator.share = async () => { throw new DOMException('Compartilhamento indisponível', 'NotAllowedError'); };
+    });
+    const [exported] = await Promise.all([page.waitForEvent('download'), share.click()]);
+    assert.equal(exported.suggestedFilename(), 'Feira-v1.png');
+    await page.getByText('Arte baixada.', { exact: true }).waitFor();
+    assert.equal(await download.isEnabled(), true);
+  });
+}
