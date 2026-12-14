@@ -32,6 +32,7 @@ import {recordExternalReferenceSelection,recordGeneratedReferenceSelection} from
 import { StudioStorageError } from '../lib/studio-storage.ts';
 import {readSavedFrameImage,prepareSavedFrameImages,publishSavedFrameImage} from '../lib/piece-version-frame-assets';
 import {carouselArtId,carouselCompositionNotice,carouselPreviewId,carouselPlanFor,composeCarousel} from '../lib/studio-carousel-client';
+import {loadReviewFrames} from '../lib/studio-review-frames.ts';
 import {sha256Hex} from '../lib/browser-bytes.ts';
 import {samePieceContent,setDraftCarouselArt,setDraftCarouselRender} from '../lib/studio-state.ts';
 import {bindVersionImage, lookupVersionImage, publishVersionPng, readVersionImage} from '../lib/piece-version-image.ts';
@@ -533,7 +534,7 @@ function ProjectStudio({
   const [uploadingCarouselArt,setUploadingCarouselArt]=useState(false);
   const [composingCarousel,setComposingCarousel]=useState(false);
   const versionBusy=saving||composingCarousel||uploadingCarouselArt;
-  const [loadedCarousel,setLoadedCarousel]=useState<string|null>(null);
+  const [carouselFrames,setCarouselFrames]=useState<{receiptKey:string;blobs:Record<string,Blob>}|null>(null);
   const referenceMetadata=s?[...s.references,...Object.values(s.posts).flatMap(post=>{
     const staged=post.composer?.pendingReference;
     return staged&&!s.references.some(reference=>reference.id===staged.id)?[staged]:[];
@@ -933,12 +934,15 @@ function ProjectStudio({
     }
   }
   useEffect(()=>()=>carouselRequest.current?.abort(),[draft?.pieceId,draft?.baseVersion]);
-  const receiptKey=draft?.content.carouselRender
-    ? [draft.pieceId,draft.baseVersion,draft.content.carouselRender.planSha256,...draft.content.carouselRender.frames.map(frame=>frame.sha256)].join(':')
-    : null;
-  const visibleFrameBlobs=!draft?.content.carouselPlan || (receiptKey&&loadedCarousel===receiptKey) ? frameBlobs : {};
   const draftFrameIds = (draft?.content.frames ?? []).map(frame => frame.id).join(',');
   const draftFrameAssets = (draft?.content.frames ?? []).map(frame => frame.assetId ?? '').join(',');
+  const receiptKey=draft?.content.carouselRender
+    ? [draft.pieceId,draft.baseVersion,draftFrameIds,draftFrameAssets,draft.content.carouselRender.planSha256,
+        ...draft.content.carouselRender.frames.map(frame=>frame.sha256)].join(':')
+    : null;
+  const visibleFrameBlobs=draft?.content.carouselPlan
+    ? carouselFrames?.receiptKey===receiptKey ? carouselFrames.blobs : {}
+    : frameBlobs;
   const inPostCatalog = s?.workflow.view==='posts';
   useEffect(() => {
     const frames = draft?.content.frames ?? [];
@@ -953,6 +957,7 @@ function ProjectStudio({
     if (inPostCatalog) return;
     setBase(null);
     setFrameBlobs({});
+    setCarouselFrames(null);
     const loadGeneration=++baseLoadGeneration.current;
     if (!draft || !local.storage.current) return;
     let live = true;
@@ -971,22 +976,20 @@ function ProjectStudio({
       });
     const frames = draft.content.frames ?? [];
     if (frames.length) {
-      Promise.allSettled(frames.map(async frame => {
-        const file=await workingFrameImage(pieceId,baseVersion,frame,draft.content);
-        return {id:frame.id,file};
-      })).then(entries => {
+      const publishFrame=receiptKey ? (id:string,file:Blob) => {
         if(!live)return;
-        const map:Record<string,Blob>={};
-        for(const entry of entries){
-          if(entry.status==='fulfilled'&&entry.value.file)map[entry.value.id]=entry.value.file;
-        }
+        setCarouselFrames(current=>({
+          receiptKey,
+          blobs:{...(current?.receiptKey===receiptKey ? current.blobs : {}),[id]:file},
+        }));
+      } : undefined;
+      loadReviewFrames(frames, frame=>workingFrameImage(pieceId,baseVersion,frame,draft.content), publishFrame).then(({blobs,failed}) => {
+        if(!live)return;
         if(draft.content.carouselPlan){
-          setFrameBlobs(map);
-          setLoadedCarousel(receiptKey);
           const cover=frames.find(frame=>frame.position===1);
-          if(cover)setBase(map[cover.id]??null);
-        }else setFrameBlobs(current=>({...map,...current}));
-        if(entries.some(entry=>entry.status==='rejected'))setNotice('Não foi possível verificar todas as lâminas desta versão.');
+          if(cover)setBase(blobs[cover.id]??null);
+        }else setFrameBlobs(current=>({...blobs,...current}));
+        if(failed)setNotice('Não foi possível verificar todas as lâminas desta versão.');
       });
     }
     return () => {
