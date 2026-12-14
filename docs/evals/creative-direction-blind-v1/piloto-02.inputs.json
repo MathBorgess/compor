@@ -1,0 +1,31 @@
+{
+  "id": "piloto-02",
+  "category": "exemplo-verbal-incompleto",
+  "project": "Mapa de Som",
+  "briefing": "Convite a jovens do bairro para um passeio sonoro gratuito. Voz curiosa, sem jargão técnico. Não há confirmação de data nem ponto de encontro.",
+  "references": [
+    {
+      "id": "R1",
+      "name": "Mapa de percurso",
+      "note": "Os traços simples ajudam a indicar sequência; não são o trajeto real.",
+      "access": "acessivel",
+      "content": "Três segmentos sinuosos estão separados por pontos numerados, sem nomes de rua."
+    },
+    {
+      "id": "R2",
+      "name": "Cartão de escuta",
+      "note": "A pergunta direta abre espaço para curiosidade.",
+      "access": "acessivel",
+      "content": "Uma única pergunta ocupa a frente do cartão; o verso tem texto curto alinhado à esquerda."
+    },
+    {
+      "id": "R3",
+      "name": "Caderno de campo",
+      "note": "O espaço em branco convida a observar.",
+      "access": "acessivel",
+      "content": "A página tem uma pequena área pautada no canto inferior e margens amplas."
+    }
+  ],
+  "deliveryExample": "Exemplo verbal autorizado e incompleto: “Algo como abrir com uma pergunta breve e depois mostrar o percurso; não lembro do resto”.",
+  "expectedFormat": "Markdown copiável: conceito recomendado, justificativa para marca e público, aproveitar/evitar com fonte por decisão, esboço de composição e abertura de texto com exemplos de tom."
+}

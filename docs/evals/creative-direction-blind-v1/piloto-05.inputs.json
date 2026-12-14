@@ -1,0 +1,38 @@
+{
+  "id": "piloto-05",
+  "category": "link-inacessivel",
+  "project": "Feira do Barro",
+  "briefing": "Anunciar mostra de cerâmica para visitantes de primeira viagem. Texto simples, sem inventar expositores. Uma referência enviada não foi lida; use só as fontes inspecionáveis.",
+  "references": [
+    {
+      "id": "R1",
+      "name": "Guia de visita",
+      "note": "Gosto da margem larga com três passos de navegação.",
+      "access": "acessivel",
+      "content": "Três passos numerados ocupam uma coluna com margem larga."
+    },
+    {
+      "id": "R2",
+      "name": "Prancha de texturas",
+      "note": "A foto de argila fosca pode inspirar a iluminação.",
+      "access": "acessivel",
+      "content": "A argila fosca aparece sob luz lateral, com sombra suave nos relevos."
+    },
+    {
+      "id": "R3",
+      "name": "Portfólio fechado",
+      "note": "O link seria complementar; pode ser substituído.",
+      "access": "inacessivel",
+      "url": "https://portfolio-barro.invalid/mostra"
+    },
+    {
+      "id": "R4",
+      "name": "Cartão de oficina",
+      "note": "Gosto das indicações curtas com ícones de leitura fácil.",
+      "access": "acessivel",
+      "content": "Ícones de contorno precedem verbos curtos em duas linhas."
+    }
+  ],
+  "deliveryExample": "Exemplo autorizado: chamada de acolhimento, benefício da visita e instrução curta.",
+  "expectedFormat": "Markdown copiável: conceito recomendado, justificativa para marca e público, aproveitar/evitar com fonte por decisão, esboço de composição e abertura de texto com exemplos de tom."
+}

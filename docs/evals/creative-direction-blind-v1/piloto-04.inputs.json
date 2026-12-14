@@ -1,0 +1,31 @@
+{
+  "id": "piloto-04",
+  "category": "regra-versus-referencia",
+  "project": "Museu da Neblina",
+  "briefing": "Peça de visita noturna para famílias. Regra explícita: sem vermelho em nenhum elemento da peça. Voz calma, sem sustos.",
+  "references": [
+    {
+      "id": "R1",
+      "name": "Cartaz carmim",
+      "note": "O cartaz é vermelho; o que me interessa são os recortes em diagonal.",
+      "access": "acessivel",
+      "content": "Recortes diagonais vermelho-carmim separam duas áreas de texto; a diagonal continua além do título."
+    },
+    {
+      "id": "R2",
+      "name": "Guia cinza",
+      "note": "Gosto do contraste claro e escuro.",
+      "access": "acessivel",
+      "content": "Áreas grafite e cinza-claro alternam para separar orientação e serviço."
+    },
+    {
+      "id": "R3",
+      "name": "Mapa de visita",
+      "note": "Gosto da hierarquia simples e do caminho marcado.",
+      "access": "acessivel",
+      "content": "Uma linha pontilhada liga três marcos abaixo de um único cabeçalho."
+    }
+  ],
+  "deliveryExample": "Exemplo autorizado: título, orientação curta e convite; não reutilizar os detalhes da exposição do exemplo.",
+  "expectedFormat": "Markdown copiável: conceito recomendado, justificativa para marca e público, aproveitar/evitar com fonte por decisão, esboço de composição e abertura de texto com exemplos de tom."
+}

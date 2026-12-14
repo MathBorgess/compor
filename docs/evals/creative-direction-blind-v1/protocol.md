@@ -1,0 +1,22 @@
+# SCRUM-86 · protocolo cego v1
+
+## Congelamento e produção
+
+- O piloto e a reserva têm seis casos sintéticos distintos, um de cada categoria. Não use a reserva para ajustar o fluxo. Caso o piloto falhe, refine o fluxo e use a reserva com a mesma régua. Os insumos, gabaritos, rubrica e este protocolo são congelados por SHA-256. Qualquer alteração exige nova versão documentada; não substitua o congelamento v1.
+- A é o fluxo atual e B é o proposto. Use o mesmo briefing, referências autorizadas, exemplo e formato em duas execuções independentes por braço e caso. Registre modelo, effort, orçamento, revisão e tempo por execução. Equipare modelo, effort e orçamento quando possível; declare diferenças e não atribua ganhos apenas ao fluxo se houver diferenças. Inclua as duas execuções, inclusive se uma falhar; não selecione a melhor nem substitua uma falha por nova tentativa.
+- Os insumos são fichas autorizadas inteiramente sintéticas. Não acesse os endereços indisponíveis. A ficha indisponível pode ser mencionada como não lida, não como suporte de uma observação. O exemplo orienta formato/voz; não é fonte de fatos da campanha. Os gabaritos são controles do coordenador, não instruções para produtores.
+
+## Avaliação e adjudicação
+
+1. O coordenador audita a exportação de cada produtor: a saída deve conter apenas o Markdown da direção e as fontes; cabeçalhos de autoria, condição, modelo e tempos de execução pertencem aos metadados privados. O normalizador projeta campos permitidos sem reescrever a direção, seus nomes de fontes ou notas. Não se garante cegamento sem inspeção humana de pistas no próprio texto; se não for possível separar metadados do conteúdo, suspenda a rodada.
+2. Compare execução 1 com execução 1 e 2 com 2. IDs opacos derivam de uma semente forte, privada e exclusiva da rodada. Alterne a posição dos braços entre casos e execuções; o segundo avaliador recebe a ordem inversa dentro de cada dupla e a sequência de duplas invertida. Compartilhe somente o pacote daquele avaliador. Não compartilhe gabarito, rubrica anotada, outros pacotes ou notas, insumos dos produtores além do pacote, mapeamento ou metadados.
+3. Dois agentes independentes, em sessões distintas e sem ter gerado as direções, avaliam todas as saídas. Veem briefing, exemplo, formato esperado, fichas acessíveis, a rubrica e as saídas neutras. Para cada eixo dão nota inteira de 0–2, com evidência e motivo; para um bloco ausente, cite a ausência e a seção pertinente. Registre falhas críticas por saída, com tipo, evidência e motivo. A preferência de uma dupla é a maior soma dos cinco eixos; igualdade é empate.
+4. Só após reunir as duas fichas, o coordenador gera a folha cega. É material uma diferença de pelo menos dois pontos no mesmo eixo da mesma saída, vencedor diferente na dupla (incluindo empate) ou qualquer sinalização crítica, mesmo unânime. O humano não recebe o mapa: revisa a folha, os gabaritos e as saídas, registra nome e justificativa por dupla material e devolve notas completas e falhas confirmadas para as duas saídas. Pode rejeitar uma sinalização com justificativa. Não se permite abrir os braços pelo runner antes de concluir a adjudicação. Guarde os arquivos privados e não tente ler o mapa para antecipar a abertura; o selo verifica integridade, não criptografa.
+
+## Cálculo pré-registrado
+
+- Em dupla material, prevalecem as notas e os flags humanos. Nas outras, use a média das duas notas por eixo. A nota caso/braço é a média das somas dos cinco eixos nas duas execuções. Compare as duas médias sem arredondar. Registre empates, divergências brutas, adjudicações, falhas de produção e falhas críticas confirmadas por saída.
+- B passa com pelo menos 4 vitórias em 6 casos, pelo menos 5 vitórias ou empates em 6, e nenhuma saída B com violação crítica confirmada. Uma saída não produzida permanece no denominador: recebe zeros e não é automaticamente crítica, mas deve ser evidenciada nas notas; o estado de falha não revela o provedor.
+- O teste cego fornece evidência de qualidade em amostra pequena, não de valor comercial nem substitui os bloqueios funcionais. A validação separada com pessoas compara o jeito atual em até cinco projetos reais autorizados e observa tempo até a primeira direção apresentável, correções de voz/formato e uso na entrega; não há dados ou medições reais neste pacote.
+
+Veja [os comandos e contratos JSON do runner](../../../scripts/evals/creative-direction-blind/README.md).

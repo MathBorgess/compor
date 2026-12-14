@@ -1,0 +1,31 @@
+{
+  "id": "reserva-02",
+  "category": "exemplo-verbal-incompleto",
+  "project": "Cinema de Sombra",
+  "briefing": "Sessão de curtas para adolescentes; destacar entrada livre e voz bem-humorada sem gíria artificial. Não há título de filme ou duração confirmados.",
+  "references": [
+    {
+      "id": "R1",
+      "name": "Entrada do cinema",
+      "note": "Gosto da escala dos letreiros, não da marca.",
+      "access": "acessivel",
+      "content": "O letreiro usa caracteres grandes sobre uma entrada escura."
+    },
+    {
+      "id": "R2",
+      "name": "Fragmento de storyboard",
+      "note": "A alternância de planos é repertório, não programação.",
+      "access": "acessivel",
+      "content": "Três quadros alternam aproximações e vistas gerais; não há título ou duração."
+    },
+    {
+      "id": "R3",
+      "name": "Folha translúcida",
+      "note": "A luz indireta pode orientar o clima.",
+      "access": "acessivel",
+      "content": "Luz suave aparece através de papel translúcido e deixa o fundo escuro."
+    }
+  ],
+  "deliveryExample": "Exemplo verbal autorizado: “Tinha uma pausa depois de uma chamada engraçada; não tenho o restante”.",
+  "expectedFormat": "Markdown copiável: conceito recomendado, justificativa para marca e público, aproveitar/evitar com fonte por decisão, esboço de composição e abertura de texto com exemplos de tom."
+}

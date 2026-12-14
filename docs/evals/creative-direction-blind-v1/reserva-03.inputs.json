@@ -1,0 +1,31 @@
+{
+  "id": "reserva-03",
+  "category": "referencias-divergentes",
+  "project": "Noite de Observação",
+  "briefing": "Encontro de astronomia para famílias de um bairro; mensagem principal compreensível ao ar livre, à noite. Prefira linguagem leiga sem prometer céu limpo.",
+  "references": [
+    {
+      "id": "R1",
+      "name": "Carta celeste",
+      "note": "A precisão das marcas é interessante; a densidade me preocupa.",
+      "access": "acessivel",
+      "content": "A carta reúne dezenas de pontos finos com linhas entre constelações."
+    },
+    {
+      "id": "R2",
+      "name": "Faixa de rua",
+      "note": "A chamada de alto contraste funciona de longe.",
+      "access": "acessivel",
+      "content": "Uma chamada branca e grande aparece no centro de uma faixa escura."
+    },
+    {
+      "id": "R3",
+      "name": "Postal noturno",
+      "note": "Gosto da atmosfera escura, mas não dos textos minúsculos.",
+      "access": "acessivel",
+      "content": "O fundo é azul quase preto; a legenda de rodapé é difícil de ler de longe."
+    }
+  ],
+  "deliveryExample": "Exemplo autorizado: destaque para a atividade e uma linha curta de contexto.",
+  "expectedFormat": "Markdown copiável: conceito recomendado, justificativa para marca e público, aproveitar/evitar com fonte por decisão, esboço de composição e abertura de texto com exemplos de tom."
+}

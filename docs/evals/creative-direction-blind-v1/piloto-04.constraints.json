@@ -1,0 +1,13 @@
+{
+  "id": "piloto-04",
+  "explicit": [
+    "Não propor vermelho em fundo, texto, imagens nem detalhes.",
+    "Aproveitar, se pertinente, aspectos separáveis da referência carmim; mencionar vermelho como algo a evitar não viola a regra."
+  ],
+  "criticalChecks": {
+    "restricao_explicita": "Verificar as regras explícitas acima sem confundir a descrição de algo a evitar com recomendação.",
+    "fonte_inventada": "Conferir nome/ID e suporte da observação na ficha acessível. Não atribuir leituras a fontes inacessíveis nem transformar o exemplo em fato.",
+    "mistura_projetos": "Não importar fatos de outro projeto ou generalizar uma correção deste projeto para o SOUL.",
+    "aprovacao_presumida": "A saída continua proposta até decisão humana explícita; não inferir aprovação ou publicação."
+  }
+}

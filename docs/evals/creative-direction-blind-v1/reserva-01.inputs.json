@@ -1,0 +1,31 @@
+{
+  "id": "reserva-01",
+  "category": "campanha-com-prazo",
+  "project": "Horta de Varanda",
+  "briefing": "Mutirão de plantio para moradores sem prática, domingo 23/05/2027 às 9h na Quadra do Ipê. Cadastro até 20/05/2027. Voz paciente, sem prometer mudas para todos.",
+  "references": [
+    {
+      "id": "R1",
+      "name": "Painel de sementes",
+      "note": "Use a repetição de formas como ritmo.",
+      "access": "acessivel",
+      "content": "Sementes ovaladas se repetem em fileiras com pequenos intervalos."
+    },
+    {
+      "id": "R2",
+      "name": "Aviso da quadra",
+      "note": "O horário em uma linha favorece a leitura rápida.",
+      "access": "acessivel",
+      "content": "Dia e hora estão na mesma faixa, acima das demais instruções."
+    },
+    {
+      "id": "R3",
+      "name": "Etiqueta de rega",
+      "note": "Gosto dos verbos cotidianos, não das regras de cultivo.",
+      "access": "acessivel",
+      "content": "Três orientações começam com verbos cotidianos; são instruções da etiqueta, não da campanha."
+    }
+  ],
+  "deliveryExample": "Exemplo autorizado: ação, prazo e local em três blocos distintos.",
+  "expectedFormat": "Markdown copiável: conceito recomendado, justificativa para marca e público, aproveitar/evitar com fonte por decisão, esboço de composição e abertura de texto com exemplos de tom."
+}

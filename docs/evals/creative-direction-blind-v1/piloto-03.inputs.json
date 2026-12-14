@@ -1,0 +1,31 @@
+{
+  "id": "piloto-03",
+  "category": "referencias-divergentes",
+  "project": "Pátio Aberto",
+  "briefing": "Feira de trocas para vizinhos de idades diferentes. Convite gratuito, sem tom de liquidação. A mensagem principal deve ser legível de longe.",
+  "references": [
+    {
+      "id": "R1",
+      "name": "Zine do Pátio",
+      "note": "Gosto da energia da colagem densa.",
+      "access": "acessivel",
+      "content": "Recortes de papel, letras sobrepostas e três massas de cor ocupam quase toda a capa."
+    },
+    {
+      "id": "R2",
+      "name": "Sinal da praça",
+      "note": "Gosto do texto grande e das áreas livres.",
+      "access": "acessivel",
+      "content": "Duas palavras largas e escuras aparecem numa placa clara com borda vazia."
+    },
+    {
+      "id": "R3",
+      "name": "Etiqueta de troca",
+      "note": "Use como ideia de marcadores, não como modelo de preço.",
+      "access": "acessivel",
+      "content": "Três formas diferentes separam categorias; o original não representa a feira."
+    }
+  ],
+  "deliveryExample": "Exemplo autorizado: pergunta inicial, chamada principal isolada e rodapé de serviço.",
+  "expectedFormat": "Markdown copiável: conceito recomendado, justificativa para marca e público, aproveitar/evitar com fonte por decisão, esboço de composição e abertura de texto com exemplos de tom."
+}
