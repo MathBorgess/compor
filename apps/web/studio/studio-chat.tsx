@@ -2,7 +2,7 @@
 import type {InitialPostRequest} from "./use-first-post-request";
 import {conversationContext,postContext,postFormatOf} from '../lib/studio-post-context';
 import {scheduleSelectionReading} from '../lib/selection-reading-timer';
-import { useEffect, useImperativeHandle, useRef, useState, type Ref, type RefObject, type ReactNode, type FormEvent } from "react";
+import { useEffect, useImperativeHandle, useMemo, useRef, useState, type Ref, type RefObject, type ReactNode, type FormEvent } from "react";
 import {sendStudioChatRequest} from '../lib/studio-chat-client';
 import type {TurnEvent} from '@compor/agents-api/interaction-quality-contract';
 import {readStudioImageHold,type ActiveStudioImageHold,type PostAttemptInspection,type StudioAttemptOrigin,type StudioImageHold,type StudioPostRecovery} from '../lib/studio-image-hold';
@@ -200,7 +200,7 @@ export default function StudioChat({
 }: { state:StudioState;projectRevision?:number;getState:()=>StudioState;change:(update:(state:StudioState)=>StudioState)=>StudioState|null;flush:()=>Promise<unknown>;tools:RefObject<ReturnType<typeof createStudioTools>|null>;hasApiKey:boolean;getApiKey:()=>string;credentialSource?:CredentialSource;credentialEpoch?:number;canUseAI?:boolean;onUseAI?:()=>void;onUseImage:(image:ImageSelection)=>Promise<boolean>;prepareImageVersion?:(context:SaveDraftInput)=>Promise<ActionResult>;loadReference:(id:string)=>Promise<StoredImage|null|undefined>;loadBase?:(context:ImageContext&{frameId?:string})=>Promise<StoredImage|null|undefined>;loadAnchor?:(context:ImageContext,anchorFrameId:string)=>Promise<StoredImage|null|undefined>;activeFrameId?:string|null;externalPrompt?:{text:string;nonce:number}|null;initialMessage?:string;initialPostRequest?:InitialPostRequest;messageDraft?:string;onMessageDraftChange?:(value:string)=>void;connection?:ReactNode;explorationRecovery?:ReactNode;developerMode?:boolean;conversationId?:string;readOnly?:boolean;allowReferenceAnalysis?:boolean;onReferenceWait?:(conversationId:string,waiting:boolean)=>void;onRevealArt?:()=>void;intro?:boolean;referenceWorkbench?:boolean;selectedVisualsAvailable?:boolean;selectedVisualsRequired?:boolean;referenceAuthorityBlocked?:boolean;checkReferenceAuthority?:()=>Promise<boolean>;createVisualAuthoritySnapshot?:(scope:VisualAuthorityScope,manifest:VisualInputManifest)=>Promise<void>;visualAuthorityHeaders?:(scope:VisualAuthorityScope,manifest:VisualInputManifest)=>Promise<Record<string,string>>;portalTarget?:HTMLElement|null;recoveryRef?:Ref<StudioPostRecovery>;onOpenAttempt?:(origin:StudioAttemptOrigin)=>void }) {
   const developerMode=process.env.NODE_ENV==='development'&&requestedDeveloperMode;
   const visualUnavailable=selectedVisualsRequired&&!selectedVisualsAvailable;
-  const state=conversationContext(sourceState,conversationId);
+  const state=useMemo(()=>conversationContext(sourceState,conversationId),[sourceState,conversationId]);
   const getState=()=>conversationContext(readState(),conversationId);
   const change=(reducer:(value:StudioState)=>StudioState)=>{const next=writeState(reducer);return next?conversationContext(next,conversationId):null;};
   const ownedDraft=useConversationDraft(state.userId,state.projectId,conversationId??'legacy');
@@ -289,7 +289,10 @@ export default function StudioChat({
   const availability=useRef({message,busy,pending,localBlocked,hasApiKey,readOnly,allowReferenceAnalysis,visualUnavailable,selectedVisualsAvailable,analysisEpoch:0});
   const analysisEpoch=availability.current.analysisEpoch+(availability.current.readOnly!==readOnly||availability.current.allowReferenceAnalysis!==allowReferenceAnalysis||availability.current.visualUnavailable!==visualUnavailable||availability.current.selectedVisualsAvailable!==selectedVisualsAvailable?1:0);
   availability.current={message,busy,pending,localBlocked,hasApiKey,readOnly,allowReferenceAnalysis,visualUnavailable,selectedVisualsAvailable,analysisEpoch};
-  const referenceSet=referenceFingerprint(state), referenceContextValue=referenceContext(state);
+  const hasQuickReplies=quickReplies.length>0;
+  const referenceSet=useMemo(()=>referenceFingerprint(state),[state]);
+  const needsReferenceContext=hasQuickReplies||(allowReferenceAnalysis&&referenceSet!=='[]');
+  const referenceContextValue=useMemo(()=>needsReferenceContext?referenceContext(state):null,[needsReferenceContext,state]);
   const quickReplyStorage=quickReplyKey(state.userId,state.projectId,conversationId);
   function refreshQuickReplies(){try{setQuickReplies(readQuickReplies(localStorage,quickReplyStorage));}catch{setQuickReplies([]);}}
   useEffect(()=>{
@@ -299,10 +302,11 @@ export default function StudioChat({
     return ()=>window.removeEventListener('storage',stored);
   },[quickReplyStorage]);
   useEffect(()=>{
+    if(!hasQuickReplies||referenceContextValue===null)return;
     let active=true;
-    void contextDigest(state).then(digest=>{if(active)setCurrentContext({value:referenceContextValue,digest});}).catch(()=>{if(active)setCurrentContext(null);});
+    void sha256Hex(referenceContextValue).then(digest=>{if(active)setCurrentContext(current=>current?.value===referenceContextValue&&current.digest===digest?current:{value:referenceContextValue,digest});}).catch(()=>{if(active)setCurrentContext(null);});
     return ()=>{active=false;};
-  },[referenceContextValue]);
+  },[hasQuickReplies,referenceContextValue]);
   useEffect(()=>{
     const id=focusAnswer.current;if(!id)return;
     const target=document.getElementById(`studio-quick-reply-status-${id}`);
@@ -884,7 +888,7 @@ export default function StudioChat({
     }
   }
   useEffect(()=>{
-    if(referenceAuthorityBlocked||visualUnavailable||readOnly||!allowReferenceAnalysis||!hasApiKey||busy||pending||localBlocked||message.trim()||referenceSet==='[]'||!navigator.locks) return;
+    if(referenceAuthorityBlocked||visualUnavailable||readOnly||!allowReferenceAnalysis||!hasApiKey||busy||pending||localBlocked||message.trim()||referenceSet==='[]'||referenceContextValue===null||!navigator.locks) return;
     const epoch=availability.current.analysisEpoch;
     const allowed=(ownRequestId?:string)=>availability.current.analysisEpoch===epoch&&mounted.current&&credentialIsCurrent()&&!availability.current.visualUnavailable&&!availability.current.readOnly&&availability.current.allowReferenceAnalysis&&availability.current.hasApiKey&&(ownRequestId===undefined?!availability.current.localBlocked:getState().adjustments.every(item=>['completed','failed'].includes(item.status)||item.id===ownRequestId))&&!availability.current.message.trim();
     const reportWait=(waiting:boolean)=>{if(conversationId)referenceWaitListener.current?.(conversationId,waiting);};
@@ -906,7 +910,7 @@ export default function StudioChat({
       try {
         if(checkReferenceAuthority&&!await checkReferenceAuthority())return;
         if(!allowed())return;
-        const digest=await contextDigest(before);
+        const digest=await sha256Hex(referenceContextValue);
         if(!allowed())return;
         if(!canStartReferenceRound({record:existing,round,fingerprint:referenceSet,context:digest,failed:failedAutomatic.current===identity}))return;
         const feedback=await loadReadinessFeedback(before.projectId,before.references,fetch,conversationId==='references'?undefined:conversationId);
@@ -1634,11 +1638,11 @@ export default function StudioChat({
       }
     }
   }
-  const currentDraft=getCurrentDraft(state);
+  const currentDraft=useMemo(()=>getCurrentDraft(state),[state]);
   const carouselPlanAction=Boolean(imageAction?.carouselPlan||(imageAction&&currentDraft?.pieceId===imageAction.context.pieceId&&currentDraft?.content.carouselPlan));
   const undispatched=imageScreen?.undispatched;
-  const visibleMessages=conversationMessages(state,conversationId);
-  const readingContext={fingerprint:referenceSet,epoch:readReferenceRound(state)?.epoch,context:currentContext?.value===referenceContextValue?currentContext.digest:null};
+  const visibleMessages=useMemo(()=>conversationMessages(state,conversationId),[state,conversationId]);
+  const readingContext={fingerprint:referenceSet,epoch:readReferenceRound(state)?.epoch,context:referenceContextValue!==null&&currentContext?.value===referenceContextValue?currentContext.digest:null};
   const activeReading=referenceWorkbench?[...quickReplies].reverse().find(entry=>['active','checking'].includes(quickReplyStatus(entry,visibleMessages,readingContext).kind)):undefined;
   const readingDisabled=referenceAuthorityBlocked||visualUnavailable||readOnly||!canUseAI||busy||Boolean(pending)||localBlocked||inspecting||sourceMismatch;
   const lastReferenceTitle=latestReference?.source&&'originUrl' in latestReference.source?latestReference.source.title??latestReference.name:latestReference?.source&&'kind' in latestReference.source&&latestReference.source.kind==='generated'?`Imagem ${latestReference.source.ordinal??'do Compor'}`:latestReference?.name;
