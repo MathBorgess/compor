@@ -169,6 +169,7 @@ export default function StudioEditor({
   const url = useObjectUrl(displayedBlob);
   const artRatio = artSize?.url === url ? artSize.ratio : null;
   const start = useRef<{ x: number; y: number } | null>(null);
+  const areaToggle = useRef<HTMLButtonElement>(null);
   const approvalHint = useId(), panelId = useId();
   const visibleMarks = activeFrame
     ? marks.filter(mark => !mark.frameId || mark.frameId === activeFrame.id)
@@ -210,6 +211,12 @@ export default function StudioEditor({
       </div>
     );
   const visibleFields = new Set([...suggestedArtworkFields(brief, draft.content), ...addedFields]);
+  function exitAreaMode() {
+    start.current = null;
+    setMode("select");
+    setRegion(null);
+    setNote("");
+  }
   function point(event: PointerEvent<HTMLDivElement>) {
     const rect = event.currentTarget.getBoundingClientRect();
     return {
@@ -262,9 +269,8 @@ export default function StudioEditor({
           type="button"
           aria-pressed={mode === "select" && !gridView}
           onClick={() => {
-            setMode("select");
+            exitAreaMode();
             setGridView(false);
-            setRegion(null);
             if (displayedBlob) onViewArt?.(displayedBlob);
           }}
         >
@@ -272,9 +278,14 @@ export default function StudioEditor({
         </button>
         <button
           type="button"
+          ref={areaToggle}
           disabled={!displayedBlob || gridView}
           aria-pressed={mode === "area"}
           onClick={() => {
+            if (mode === "area") {
+              exitAreaMode();
+              return;
+            }
             setMode("area");
             setRegion({ x: 0.25, y: 0.25, width: 0.5, height: 0.5 });
           }}
@@ -295,8 +306,7 @@ export default function StudioEditor({
             type="button"
             aria-pressed={gridView}
             onClick={() => {
-              setMode("select");
-              setRegion(null);
+              exitAreaMode();
               setGridView(value => !value);
             }}
           >
@@ -619,25 +629,33 @@ export default function StudioEditor({
                 onChange={(e) => setNote(e.target.value)}
               />
             </label>
-            <button
-              type="button"
-              disabled={
-                !note.trim() ||
-                region.width < 0.01 || region.height < 0.01
-              }
-              onClick={() => {
-                onMark?.({
-                  ...region,
-                  kind: "area",
-                  note,
-                  ...(activeFrame ? { frameId: activeFrame.id } : {}),
-                });
-                setRegion(null);
-                setNote("");
-              }}
-            >
-              Adicionar ao pedido
-            </button>
+            <div className="studio-editor-actions">
+              <button
+                type="button"
+                disabled={
+                  !note.trim() ||
+                  region.width < 0.01 || region.height < 0.01
+                }
+                onClick={() => {
+                  onMark?.({
+                    ...region,
+                    kind: "area",
+                    note,
+                    ...(activeFrame ? { frameId: activeFrame.id } : {}),
+                  });
+                  setRegion(null);
+                  setNote("");
+                }}
+              >
+                Adicionar ao pedido
+              </button>
+              <button type="button" onClick={() => {
+                exitAreaMode();
+                areaToggle.current?.focus();
+              }}>
+                Cancelar
+              </button>
+            </div>
           </div>
         )}
         {visibleMarks.length > 0 && (
