@@ -27,6 +27,7 @@ import {
 import { parseImageProposal, type ImageProposal } from "@compor/agents-api/image-proposal";
 import { prepareArtworkTransport, artworkSourceFingerprint, ArtworkTransportRequiredError } from "../lib/studio-artwork-input.ts";
 import { sameCreativeFields } from "../lib/studio-state.ts";
+import { postFormatSummary } from "../lib/studio-post-formats.ts";
 import {carouselCopyForChat} from '../lib/studio-carousel-client';
 import { loadReadinessFeedback } from '../lib/studio-readiness.ts';
 import { canStartReferenceRound, ensureReferenceRound, readReferenceRound, referenceFingerprint, referenceRoundKey } from '../lib/studio-reference-round.ts';
@@ -1790,7 +1791,7 @@ export default function StudioChat({
               <p>Apenas essas cópias serão enviadas. Os arquivos originais permanecem intactos. Transparências recebem fundo branco.</p>
             </div>}
             {imageAction.artworkInput && <>
-              <p>{imageAction.proposal.operation === "edit" ? "A imagem selecionada será enviada como origem. " : ""}{imageAction.proposal.referenceIds.length} referências visuais. Formato retrato 4:5.</p>
+              <p>{imageAction.proposal.operation === "edit" ? "A imagem selecionada será enviada como origem. " : ""}{imageAction.proposal.referenceIds.length} referências visuais. Formato {postFormatSummary(imageAction.artworkInput.format)}.</p>
               <dl className="studio-artwork-texts">{([['Título na arte',imageAction.artworkInput.literalText.headline],['Preço na arte',imageAction.artworkInput.literalText.price],['Data na arte',imageAction.artworkInput.literalText.date]] satisfies [string,string][]).filter(([,value])=>value).map(([label,value])=><div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}{imageAction.artworkInput.literalText.fields?.filter(field=>field.value).map(field=><div key={field.id}><dt>{field.label}</dt><dd>{field.value}</dd></div>)}</dl>
               <p>A arte inteira será gerada, incluindo esses textos. Confira grafia, fatos e legibilidade no resultado. A versão anterior permanece no histórico.</p>
             </>}
