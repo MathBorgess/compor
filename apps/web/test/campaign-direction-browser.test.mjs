@@ -12,7 +12,7 @@ import {sessionCookie, sessionCookieHeaders} from './session-cookie.mjs';
 const id = number => `00000000-0000-4000-8000-${String(number).padStart(12, '0')}`;
 const actor = {userId: id(1), token: 'fixture'};
 const project = id(2), other = id(3);
-const readable = 'https://referencias.example/grid', unreadable = 'https://referencias.example/fechado';
+const readable = 'https://referencias.example/grid', unreadable = 'https://referencias.example/fechado/' + 'referencia-inacessivel-'.repeat(12);
 const replacement = 'https://referencias.example/contraste';
 const example = 'Entrega em duas frases. O Festival Farol cobra 79 reais por ingresso.';
 const brief = 'Campanha do Clube do Livro Aurora. Inscrições abertas. Sem vermelho.';
@@ -141,7 +141,11 @@ test('SCRUM-86: curadoria, resumo fiel, recuperação, revisão, aprovação exp
   assert.match(await summary.innerText(), /Salvo neste navegador/);
   assert.deepEqual(await summary.getByText('Para quem é esta campanha?', {exact:true}).count(), 1);
   assert.ok(await button('Gerar direção').isDisabled());
-  await button(`Substituir ${unreadable}`).click();
+  await page.setViewportSize({width: 390, height: 844});
+  assert.ok(await summary.getByText(unreadable, {exact:true}).evaluate(link =>
+    getComputedStyle(link).textOverflow === 'ellipsis' && link.scrollWidth > link.clientWidth));
+  await button('Substituir link').click();
+  await page.setViewportSize({width: 1280, height: 900});
   assert.equal(await field('Link da referência 2').evaluate(element => document.activeElement === element), true);
   await field('Link da referência 2').fill(replacement);
   assert.equal(await field('Nota da referência 2').inputValue(), 'Confronte a preferência visual.');
@@ -153,7 +157,9 @@ test('SCRUM-86: curadoria, resumo fiel, recuperação, revisão, aprovação exp
   await field('Link da referência 2').fill(unreadable);
   await button('Conferir resumo').click();
   await summary.getByText(unreadable, {exact:true}).waitFor();
-  await field('Público da campanha').fill('Leitores retomando o hábito');
+  const audience = field('Público da campanha');
+  await audience.fill('Leitores retomando o hábito. '.repeat(10).trim());
+  assert.ok(await audience.evaluate(element => element instanceof HTMLTextAreaElement && element.scrollWidth <= element.clientWidth));
   await button('Gerar direção').click();
   for (let failure = 0; failure < 3; failure++) {
     await dialog.getByRole('alert').getByText(/Seu trabalho foi mantido/).waitFor();
@@ -184,7 +190,8 @@ test('SCRUM-86: curadoria, resumo fiel, recuperação, revisão, aprovação exp
   assert.match(approved, /hierarquia\.txt — Observe a tipografia\./);
   assert.doesNotMatch(approved, /fechado|Festival Farol|vermelh/);
   await button('Copiar Markdown aprovado').click();
-  await dialog.getByText('Markdown copiado.', {exact: true}).waitFor();
+  const copyNotice = dialog.getByRole('region', {name:'Exportação aprovada'}).getByRole('status');
+  await copyNotice.getByText('Markdown copiado.', {exact: true}).waitFor();
   assert.equal(await page.evaluate(() => navigator.clipboard.readText()), approved);
   await button('Editar direção').click();
   await field('Conceito recomendado').fill('Rascunho posterior que não deve sair');

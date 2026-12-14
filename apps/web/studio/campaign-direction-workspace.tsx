@@ -15,13 +15,14 @@ type Props = {
 };
 type Step = 'intake' | 'summary' | 'review';
 const title = 'Direção criativa de campanha';
+const copied = 'Markdown copiado.';
 const errorSaving = 'Não foi possível salvar neste navegador. Reabra a direção para tentar novamente.';
 const makeReference = () => ({id: crypto.randomUUID(), note: '', url: '', file: null});
 
-function TextField({label, value, onChange, ...input}: {
-  label: string; value: string; onChange: (value: string) => void; rows: number; maxLength: number;
+function TextField({label, value, onChange, required = true, rows = 2, maxLength}: {
+  label: string; value: string; onChange: (value: string) => void; rows?: number; maxLength: number; required?: boolean;
 }) {
-  return <label>{label}<textarea {...input} required aria-label={label} value={value} onChange={event => onChange(event.target.value)}/></label>;
+  return <label>{label}<textarea rows={rows} maxLength={maxLength} required={required} aria-label={label} value={value} onChange={event => onChange(event.target.value)}/></label>;
 }
 
 function Secondary(props: ComponentProps<'button'>) {
@@ -29,15 +30,14 @@ function Secondary(props: ComponentProps<'button'>) {
 }
 
 function CampaignIntake({input, onChange, onInspect, onFile}: {
-  input: CampaignInput; onChange: (value: CampaignInput) => void; onInspect: () => void; onFile: (id: string, file: File) => void;
+  input: CampaignInput; onChange: (patch: Partial<CampaignInput>) => void; onInspect: () => void; onFile: (id: string, file: File) => void;
 }) {
   function updateReference(id: string, patch: Partial<CampaignInput['references'][number]>) {
-    onChange({...input, references: input.references.map(ref => ref.id === id ? {...ref, ...patch} : ref)});
+    onChange({references: input.references.map(ref => ref.id === id ? {...ref, ...patch} : ref)});
   }
   return <form className={styles.flow} onSubmit={event => {event.preventDefault(); onInspect();}}>
-    <p>Reúna briefing, referências comentadas e um exemplo para orientar a entrega ao designer.</p>
-    <TextField label="Briefing da campanha" maxLength={8000} rows={5} value={input.brief} onChange={brief => onChange({...input, brief})}/>
-    <label>Público da campanha <small>(se já estiver definido)</small><input maxLength={1000} value={input.audience} onChange={event => onChange({...input, audience: event.target.value})}/></label>
+    <TextField label="Briefing da campanha" maxLength={8000} rows={5} value={input.brief} onChange={brief => onChange({brief})}/>
+    <TextField label="Público da campanha (se já estiver definido)" maxLength={1000} required={false} value={input.audience} onChange={audience => onChange({audience})}/>
     <section className={styles.flow}>
       <h3>Referências (3 a 5)</h3>
       <p>Adicione um link público HTTPS ou um arquivo PNG, JPEG, TXT ou Markdown de até 256 KB. Anote o que observar ou evitar em cada referência.</p>
@@ -52,14 +52,14 @@ function CampaignIntake({input, onChange, onInspect, onFile}: {
           onFile(ref.id, file);
         }}/></label>
         {ref.file && <p>Arquivo: {ref.file.name}</p>}
-        <TextField label={`Nota da referência ${index + 1}`} maxLength={1200} rows={2} value={ref.note} onChange={note => updateReference(ref.id, {note})}/>
-        <Secondary onClick={() => onChange({...input, references: input.references.filter(item => item.id !== ref.id)})}>Remover referência {index + 1}</Secondary>
+        <TextField label={`Nota da referência ${index + 1}`} maxLength={1200} value={ref.note} onChange={note => updateReference(ref.id, {note})}/>
+        <Secondary onClick={() => onChange({references: input.references.filter(item => item.id !== ref.id)})}>Remover referência {index + 1}</Secondary>
       </fieldset>)}
       <Secondary disabled={input.references.length === 5}
-        onClick={() => onChange({...input, references: [...input.references, makeReference()]})}>Adicionar referência</Secondary>
+        onClick={() => onChange({references: [...input.references, makeReference()]})}>Adicionar referência</Secondary>
     </section>
-    <TextField label="Exemplo de entrega" maxLength={6000} rows={4} value={input.example} onChange={example => onChange({...input, example})}/>
-    <label className={styles.check}><input type="checkbox" checked={input.exampleAuthorized} onChange={event => onChange({...input, exampleAuthorized: event.target.checked})}/> O exemplo é meu ou tenho autorização para usá-lo.</label>
+    <TextField label="Exemplo de entrega" maxLength={6000} rows={4} value={input.example} onChange={example => onChange({example})}/>
+    <label className={styles.check}><input type="checkbox" checked={input.exampleAuthorized} onChange={event => onChange({exampleAuthorized: event.target.checked})}/> O exemplo é meu ou tenho autorização para usá-lo.</label>
     <p>O exemplo orienta formato e tom, não fornece fatos da campanha.</p>
     <button type="submit" className="studio-button" disabled={!campaignIntakeSchema.safeParse(input).success}>Conferir resumo</button>
   </form>;
@@ -79,7 +79,7 @@ function DirectionFields({version, edit, onChange}: {
         const label = `Decisão ${index + 1}`;
         const update = (patch: Partial<typeof decision>) => onChange({...direction, [key]: direction[key].map((item, i) => i === index ? {...item, ...patch} : item)});
         return edit ? <div key={index} className={styles.flow}>
-          <TextField label={label} maxLength={1200} rows={2} value={decision.text} onChange={text => update({text})}/>
+          <TextField label={label} maxLength={1200} value={decision.text} onChange={text => update({text})}/>
           <label>Fonte — {label}<select aria-label={`Fonte — ${label}`} value={decision.sourceId ?? ''} onChange={event => update({sourceId: event.target.value || null})}>
             <option value="">Briefing da campanha</option>
             {version.sources.map(source => <option key={source.id} value={source.id}>{source.label}</option>)}
@@ -93,7 +93,7 @@ function DirectionFields({version, edit, onChange}: {
 }
 
 export default function CampaignDirectionWorkspace({scope, storage, brief, audience, getApiKey, canGenerate, onClose}: Props) {
-  const [record, setRecord] = useState<CampaignRecord | null>(null), current = useRef<CampaignRecord | null>(null);
+  const [record, setRecord] = useState<CampaignRecord | null>(null), current = useRef(record);
   const queue = useRef<Promise<unknown>>(Promise.resolve()), savedRevision = useRef<number | null>(null);
   const [step, setStep] = useState<Step>('intake');
   const [selectedId, setSelectedId] = useState('');
@@ -101,7 +101,7 @@ export default function CampaignDirectionWorkspace({scope, storage, brief, audie
   const [busy, setBusy] = useState(false), running = useRef(false);
   const [notice, setNotice] = useState(''), [error, setError] = useState('');
   const [storageFailed, setStorageFailed] = useState(false);
-  const [replaceId, setReplaceId] = useState('');
+  const replaceId = useRef('');
   const controller = useRef<AbortController | null>(null);
   const initial = useRef({brief, audience});
   const {userId, projectId} = scope;
@@ -118,8 +118,8 @@ export default function CampaignDirectionWorkspace({scope, storage, brief, audie
     return () => lifecycle.abort();
   }, [storage, userId, projectId]);
   useEffect(() => {
-    if (step === 'intake' && replaceId) document.getElementById(`campaign-link-${replaceId}`)?.focus();
-  }, [step, replaceId]);
+    if (step === 'intake' && replaceId.current) document.getElementById(`campaign-link-${replaceId.current}`)?.focus();
+  }, [step]);
 
   function persist(change: (record: CampaignRecord) => CampaignRecord, optimistic = false) {
     const previous = current.current;
@@ -201,7 +201,7 @@ export default function CampaignDirectionWorkspace({scope, storage, brief, audie
   const close = () => { if (!running.current) void queue.current.then(onClose, onClose); };
 
   return <StudioDialog title={title} className={styles.workspace} closeLabel="Fechar direção de campanha" closeDisabled={busy} onClose={close}>
-    {notice && <p role="status">{notice}</p>}
+    {notice && notice !== copied && <p role="status">{notice}</p>}
     {error && <p role="alert">{error}</p>}
     {!record && !error && <p role="status">Carregando histórico…</p>}
     {record && <fieldset className={styles.flow} disabled={busy || storageFailed}>
@@ -210,17 +210,16 @@ export default function CampaignDirectionWorkspace({scope, storage, brief, audie
         {record.summary && <Secondary aria-current={step === 'summary' ? 'step' : undefined} onClick={() => {setStep('summary'); setEdit(null);}}>Resumo</Secondary>}
         {selected && <Secondary aria-current={step === 'review' ? 'step' : undefined} onClick={() => setStep('review')}>Direção e histórico</Secondary>}
       </nav>
-      {step === 'intake' && <CampaignIntake input={record.input} onChange={input => updateInputs(input)} onInspect={inspect} onFile={loadFile}/>}
+      {step === 'intake' && <CampaignIntake input={record.input} onChange={updateInputs} onInspect={inspect} onFile={loadFile}/>}
       {step === 'summary' && record.summary && <section className={styles.flow} aria-label="Resumo antes de gerar">
         <h3>Resumo antes de gerar</h3>
         <h4>Briefing</h4><p className={styles.prose}>{record.input.brief}</p>
         {!record.input.audience.trim() && <p>Para quem é esta campanha?</p>}
-        <label>Público da campanha
-          <input maxLength={1000} value={record.input.audience} onChange={event => updateInputs({audience: event.target.value}, true)}/></label>
+        <TextField label="Público da campanha" maxLength={1000} value={record.input.audience} onChange={audience => updateInputs({audience}, true)}/>
         <h4>Referências</h4>
         <ul>{record.summary.map(source => <li key={source.id}>
-          <strong>{source.label}</strong> — {source.note} — {source.content ? 'Será usada na leitura' : 'Não lido'}
-          {!source.content && <Secondary onClick={() => {setReplaceId(source.id); setStep('intake');}}>Substituir {source.label}</Secondary>}
+          <strong title={source.url ?? undefined}>{source.label}</strong> — {source.note} — {source.content ? 'Será usada na leitura' : 'Não lido'}
+          {!source.content && <Secondary onClick={() => {replaceId.current = source.id; setStep('intake');}}>Substituir link</Secondary>}
         </li>)}</ul>
         <h4>Exemplo autorizado de formato e tom</h4><p className={styles.prose}>{record.input.example}</p>
         <p><strong>Formato:</strong> página editável com conceito, justificativa para marca e público, decisões com fontes, esboço de composição, abertura e exemplos de tom. Após aprovar, copie a versão em Markdown.</p>
@@ -260,9 +259,10 @@ export default function CampaignDirectionWorkspace({scope, storage, brief, audie
         <h3>Exportar versão aprovada</h3>
         <label>Markdown aprovado<textarea aria-label="Markdown aprovado" readOnly rows={8} value={markdown} onFocus={event => event.target.select()}/></label>
         <Secondary onClick={() => {
-          void navigator.clipboard.writeText(markdown).then(() => setNotice('Markdown copiado.'))
+          void navigator.clipboard.writeText(markdown).then(() => setNotice(copied))
             .catch(() => setError('Não foi possível copiar automaticamente. Selecione o Markdown e copie manualmente.'));
         }}>Copiar Markdown aprovado</Secondary>
+        <p role="status">{notice === copied ? copied : ''}</p>
       </section>}
     </fieldset>}
     {busy && <p role="status">Processando a direção…</p>}

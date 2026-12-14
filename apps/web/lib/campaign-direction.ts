@@ -21,10 +21,10 @@ const fileSchema = z.strictObject({name: required(255), content: campaignContent
 const referenceSchema = z.strictObject({
   id: z.uuid(), note: text(1200), url: text(2048), file: z.nullable(fileSchema),
 });
-const uniqueIds = (items: {id: string}[]) => new Set(items.map(item => item.id)).size === items.length;
+const uniqueIds = z.refine<{id: string}[]>(items => new Set(items.map(item => item.id)).size === items.length);
 export const campaignInputSchema = z.strictObject({
   brief: text(8000), audience: text(1000), example: text(6000), exampleAuthorized: z.boolean(),
-  references: z.array(referenceSchema).check(z.maxLength(5), z.refine(uniqueIds)),
+  references: z.array(referenceSchema).check(z.maxLength(5), uniqueIds),
 });
 export const campaignIntakeSchema = campaignInputSchema.check(z.refine(input =>
   Boolean(input.brief.trim() && input.example.trim() && input.exampleAuthorized &&
@@ -34,38 +34,40 @@ const creditFields = {
   id: z.uuid(), label: required(2048), note: required(1200),
   url: z.nullable(campaignLinkSchema),
 };
+const optionalContent = z.nullable(campaignContentSchema);
 export const campaignSourceSchema = z.strictObject({
-  ...creditFields, content: z.nullable(campaignContentSchema),
+  ...creditFields, content: optionalContent,
 });
-export const campaignSourcesSchema = z.array(campaignSourceSchema).check(z.minLength(3), z.maxLength(5), z.refine(uniqueIds));
+export const campaignSourcesSchema = z.array(campaignSourceSchema).check(z.minLength(3), z.maxLength(5), uniqueIds);
 export const campaignReviewedSchema = z.strictObject({
   brief: required(8000), audience: required(1000), example: required(6000), sources: campaignSourcesSchema,
 });
 export const campaignReadRequestSchema = z.strictObject({
-  projectId: z.uuid(), links: z.array(z.strictObject({id: z.uuid(), url: campaignLinkSchema})).check(z.minLength(1), z.maxLength(5), z.refine(uniqueIds)),
+  projectId: z.uuid(), links: z.array(z.strictObject({id: z.uuid(), url: campaignLinkSchema})).check(z.minLength(1), z.maxLength(5), uniqueIds),
 });
 export const campaignReadResponseSchema = z.array(z.strictObject({
-  id: z.uuid(), content: z.nullable(campaignContentSchema),
-})).check(z.maxLength(5), z.refine(uniqueIds));
+  id: z.uuid(), content: optionalContent,
+})).check(z.maxLength(5), uniqueIds);
 export const campaignGenerationRequestSchema = z.strictObject({
   projectId: z.uuid(), requestId: z.uuid(), reviewed: campaignReviewedSchema,
 });
 const sourceCredit = z.strictObject(creditFields);
 const decisionSchema = z.strictObject({text: required(1200), sourceId: z.nullable(z.uuid())});
+const decisionsSchema = z.array(decisionSchema).check(z.minLength(1), z.maxLength(5));
 export const campaignDirectionSchema = z.strictObject({
   concept: required(1200), rationale: required(2200),
-  use: z.array(decisionSchema).check(z.minLength(1), z.maxLength(5)), avoid: z.array(decisionSchema).check(z.minLength(1), z.maxLength(5)),
+  use: decisionsSchema, avoid: decisionsSchema,
   composition: required(2200), opening: required(1600), tone: required(1600),
 });
 const versionSchema = z.strictObject({
-  id: z.uuid(), direction: campaignDirectionSchema, sources: z.array(sourceCredit).check(z.maxLength(5), z.refine(uniqueIds)),
+  id: z.uuid(), direction: campaignDirectionSchema, sources: z.array(sourceCredit).check(z.maxLength(5), uniqueIds),
 });
 export const campaignRecordSchema = z.strictObject({
   revision: z.int().check(z.nonnegative()),
   input: campaignInputSchema,
   summary: z.nullable(campaignSourcesSchema),
   attemptId: z.nullable(z.uuid()),
-  versions: z.array(versionSchema).check(z.refine(uniqueIds)),
+  versions: z.array(versionSchema).check(uniqueIds),
   approvedIds: z.array(z.uuid()), refusedIds: z.array(z.uuid()),
 }).check(z.refine(record => {
   const ids = new Set(record.versions.map(item => item.id));

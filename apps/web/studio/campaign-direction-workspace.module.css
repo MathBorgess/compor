@@ -20,7 +20,7 @@ fieldset.flow {
   margin: 0;
 }
 
-.flow label {
+.flow :is(label, ul) {
   min-width: 0;
 }
 
@@ -37,6 +37,13 @@ fieldset.flow {
 .flow li {
   margin-block: 8px;
   overflow-wrap: anywhere;
+}
+
+.flow li strong[title] {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .flow [aria-current='step'] {
