@@ -321,7 +321,11 @@ test('submit SSE vincula a sessão antes dos deltas, oculta a chave dividida e c
  assert.equal(response.headers.get('x-accel-buffering'),'no');
  const reader=response.body.getReader();
  const next=async()=>JSON.parse(new TextDecoder().decode((await reader.read()).value).slice(6));
- const queued=await next(),working=await next();await send.promise;
+ const queued=await next();await send.promise;
+ stream.enqueue(frame({type:'agent.session.in_progress',session:{id:'sess_one'}}));
+ stream.enqueue(frame({type:'agent.session.turn.in_progress',turn:{id:'turn_one',session_id:'sess_one',subagent_id:null}}));
+ const working=await next();
+ assert.equal(working.phase,'working');
  const delta=text=>frame({type:'agent.session.turn.output_text.delta',turn_id:'turn_one',session_id:'sess_one',delta:text});
  stream.enqueue(delta('Prévia '+apiKey.slice(0,12)));
  const first=await next();
@@ -336,6 +340,58 @@ test('submit SSE vincula a sessão antes dos deltas, oculta a chave dividida e c
  assert.equal(events[4].response.text,'Resposta confirmada');
  assert.equal(posts,1);
  assert.equal((await reader.read()).done,true);
+});
+
+test('SSE prefetch do item do turno concluído sobrepõe os três GETs sem mudar a validação',async()=>{
+ for(const failure of [null,'session_validate','turn_list','answer_items','wrong_turn']){
+  const started=Promise.withResolvers(),unblock=Promise.withResolvers(),reads=[];
+  const turn=failure==='wrong_turn'?'turn_other':'turn_one';
+  const answer=()=>Response.json({has_more:false,data:[{type:'message',role:'assistant',status:'completed',phase:'final_answer',turn_id:turn,content:[{type:'output_text',text:'Resposta confirmada'}]}]});
+  const f=fixture({fetch:async(url,init)=>{
+   if(init.method==='POST'){
+    const frames=[{type:'agent.session.created',session:{id:'sess_one'}},{type:'agent.session.turn.completed',turn:{id:'turn_one',subagent_id:null}}];
+    return new Response(frames.map(event=>'data: '+JSON.stringify(event)+'\n\n').join(''),{headers:{'content-type':'text/event-stream'}});
+   }
+   reads.push(url);if(reads.length===3)started.resolve();
+   await unblock.promise;
+   if(url.endsWith('/sess_one'))return Response.json({id:failure==='session_validate'?'sess_other':'sess_one',status:'idle',required_actions:[]});
+   if(url.includes('/turns?'))return ['session_validate','turn_list'].includes(failure)?new Response(null,{status:503}):
+    Response.json({has_more:false,data:[{id:turn,session_id:'sess_one',subagent_id:null,status:'completed'}]});
+   if(url.includes('/turn_other/items?'))return answer();
+   assert.ok(url.endsWith('/sess_one/turns/turn_one/items?limit=100&order=asc'));
+   return failure?new Response(null,{status:502}):answer();
+  }});
+  const response=await f.chat(request({...body,stream:true}));
+  const text=response.text();
+  try{
+   const overlapping=await Promise.race([started.promise.then(()=>true),text.then(()=>false),new Promise(resolve=>setImmediate(()=>resolve(false)))]);
+   assert.equal(overlapping,true,'os três GETs começam antes de qualquer resposta');
+  }finally{unblock.resolve();}
+  const result=(await text).trim().split('\n\n').map(frame=>JSON.parse(frame.slice(6))).at(-1).response;
+  if(!failure||failure==='wrong_turn'){
+   assert.equal(result.status,'completed');assert.equal(result.turnId,turn);assert.equal(result.text,'Resposta confirmada');
+   assert.equal(reads.length,failure?4:3);
+  }else{
+   assert.equal(result.status,'unknown');assert.equal(result.phase,failure);
+   assert.equal(result.errorCode,({session_validate:'provider_session_invalid',turn_list:'provider_http_503',answer_items:'provider_http_502'})[failure]);
+  }
+ }
+});
+
+test('SSE emite waiting_action e não antecipa itens quando o provedor solicita uma ação',async()=>{
+ const f=fixture({fetch:async(url,init)=>{
+  if(init.method==='POST'){
+   const frames=[{type:'agent.session.created',session:{id:'sess_one'}},{type:'agent.session.requires_action',session:{id:'sess_one'}}];
+   return new Response(frames.map(event=>'data: '+JSON.stringify(event)+'\n\n').join(''),{headers:{'content-type':'text/event-stream'}});
+  }
+  assert.doesNotMatch(url,/\/items\?/);
+  if(url.includes('/turns?'))return Response.json({has_more:false,data:[]});
+  return Response.json({id:'sess_one',status:'requires_action',required_actions:[]});
+ }});
+ const response=await f.chat(request({...body,stream:true}));
+ const events=(await response.text()).trim().split('\n\n').map(frame=>JSON.parse(frame.slice(6)));
+ assert.deepEqual(events.map(event=>[event.seq,event.kind,event.phase]),[[1,'progress','queued'],[2,'progress','working'],[3,'progress','waiting_action'],[4,'state',undefined]]);
+ assert.equal(events.at(-1).response.status,'running');
 });
 
 test('submit SSE interrompido depois do vínculo recupera a mesma tentativa sem novo POST',async()=>{

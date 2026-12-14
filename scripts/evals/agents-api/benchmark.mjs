@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { setImmediate as yieldToConsumer } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
 import { AGENT_MODEL } from '../../../packages/agents-api/src/agent-model.mjs';
 import { summarizeInteractionBenchmark, validateEvalCase, validateInteractionSample, validateTurnEvent } from '../../../packages/agents-api/src/interaction-quality-contract.mjs';
@@ -87,14 +88,16 @@ function harness() {
       if (body.stream) {
         const encoder = new TextEncoder(), events = [
           [0, { type: 'agent.session.created', session: { id: sessionId } }],
+          [0, { type: 'agent.session.in_progress', session: { id: sessionId } }],
           [35, { type: 'agent.session.turn.output_text.delta', session_id: sessionId, turn_id: turnId(active), delta: active.answer }],
           [65, { type: 'agent.session.turn.completed', turn: turn(active) }],
         ];
         return fakeResponse('create', 120, () => new Response(new ReadableStream({
-          pull(controller) {
+          async pull(controller) {
             const event = events.shift();
             if (!event) { controller.close(); return; }
             const [delay, value] = event;
+            await yieldToConsumer();
             advance(delay);
             controller.enqueue(encoder.encode('data: '+JSON.stringify(value)+'\n\n'));
           },
@@ -259,7 +262,28 @@ export async function runInteractionBenchmark() {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const { summary } = await runInteractionBenchmark();
-  process.stdout.write(`${JSON.stringify(summary, null, 2)}\n`);
-  if (summary.contractPassRate !== 1) process.exitCode = 1;
+  const args = process.argv.slice(2);
+  if (!args.length) {
+    const { summary } = await runInteractionBenchmark();
+    process.stdout.write(`${JSON.stringify(summary, null, 2)}\n`);
+    if (summary.contractPassRate !== 1) process.exitCode = 1;
+  } else if (args.includes('--live')) {
+    const { runLiveInteractionBenchmark, liveBenchmarkKey } = await import('./live-benchmark.mjs');
+    try { liveBenchmarkKey(args, process.env); }
+    catch (error) { process.stderr.write(`${error.message}\n`); process.exitCode = 1; }
+    if (!process.exitCode) {
+      console.info = console.error;
+      try {
+        const summary = await runLiveInteractionBenchmark({ args, env: process.env });
+        process.stdout.write(`${JSON.stringify(summary, null, 2)}\n`);
+        if (summary.successfulCases !== summary.caseCount) process.exitCode = 1;
+      } catch {
+        process.stdout.write('{"mode":"live","error":"benchmark_unavailable"}\n');
+        process.exitCode = 1;
+      }
+    }
+  } else {
+    process.stderr.write('Usage: node scripts/evals/agents-api/benchmark.mjs [--live]\n');
+    process.exitCode = 1;
+  }
 }
