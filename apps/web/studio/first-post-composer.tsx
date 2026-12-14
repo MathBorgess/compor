@@ -4,6 +4,7 @@ import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import type { PostFormatOption } from '../lib/studio-post-formats';
 import styles from './first-post-composer.module.css';
 import StudioIcon from './studio-icon';
+import { useFirstPostReferencePanel } from './use-first-post-reference-panel';
 
 export type FirstPostUploadRole = 'reference' | 'product';
 
@@ -56,7 +57,6 @@ export type FirstPostComposerProps = {
   previewStatus?: string;
 };
 
-const DOCK_MIN_WIDTH = 700;
 const noMaterials: readonly FirstPostMaterial[] = [];
 const materialKinds = [
   { kind: 'upload', singular: 'envio', plural: 'envios' },
@@ -96,16 +96,13 @@ export default function FirstPostComposer({
   heading = 'Crie seu primeiro post', postName, onPostNameChange, format,
   message, onMessageChange, offer, onOfferChange, audience, onAudienceChange, onSuggestContext,
   details, materials = noMaterials, referenceSelectionPending = false, onRemoveMaterial, onMaterialRoleChange,
-  referencesOpen = false, onOpenReferences, onCloseReferences, references,
+  referencesOpen, onOpenReferences, onCloseReferences, references,
   primaryAction, secondaryActions, status, issue, question, chatDetails, readOnly = false,
   notice, previewRatio, previewStatus,
 }: FirstPostComposerProps) {
   const headingId = useId(), messageId = useId(), nameId = useId(), contextId = useId(), dialogId = useId(), previewId = useId();
   const contextHeadingId = useId(), contextDescriptionId = useId();
-  const rootRef = useRef<HTMLDivElement>(null);
   const addRef = useRef<HTMLButtonElement>(null);
-  const dialogRef = useRef<HTMLDialogElement>(null);
-  const dialogHeading = useRef<HTMLHeadingElement>(null);
   const removedMaterial = useRef<string | null>(null);
   const [editingContext, setEditingContext] = useState(false);
   const locked = readOnly;
@@ -116,9 +113,6 @@ export default function FirstPostComposer({
     : summarizeMaterials(materials);
   const selectionCount = waiting ? materialSummary : materials.length + (materials.length === 1 ? ' escolhida' : ' escolhidas');
   const submit = issue || question ? undefined : primaryAction;
-  const panelAction = referencesOpen && issue?.inReferences ? issue.action : undefined;
-
-
   useEffect(() => {
     const id = removedMaterial.current;
     if (!id || materials.some(item => item.id === id)) return;
@@ -126,43 +120,11 @@ export default function FirstPostComposer({
     if (document.activeElement === document.body) addRef.current?.focus();
   }, [materials]);
 
-  useEffect(() => {
-    const root = rootRef.current, dialog = dialogRef.current, trigger = addRef.current;
-    if (!referencesOpen || !root || !dialog) return;
-    const main = root.closest('#studio-main');
-    const originalScroll = main?.scrollTop;
-    const windowScroll = window.scrollY;
-
-    function displayReferences(container: HTMLDivElement, region: HTMLDialogElement) {
-      const layout = container.clientWidth >= DOCK_MIN_WIDTH ? 'docked' : 'sheet';
-      if (region.open && region.dataset.layout === layout) return;
-      const active = document.activeElement;
-      const focus = active instanceof HTMLElement && region.contains(active) ? active : dialogHeading.current;
-      if (region.open) region.close();
-      region.dataset.layout = layout;
-      if (layout === 'docked') region.show();
-      else region.showModal();
-      focus?.focus({ preventScroll: true });
-    }
-
-    const syncLayout = () => displayReferences(root, dialog);
-    syncLayout();
-    const resize = new ResizeObserver(syncLayout);
-    resize.observe(root);
-    return () => {
-      resize.disconnect();
-      dialog.close();
-      if (!trigger?.isConnected) return;
-      trigger.focus({ preventScroll: true });
-      if (dialog.dataset.layout === 'sheet') {
-        if (main && originalScroll !== undefined) main.scrollTop = originalScroll;
-        window.scrollTo({ top: windowScroll, behavior: 'instant' });
-      }
-    };
-  }, [referencesOpen]);
+  const panel = useFirstPostReferencePanel({ open: referencesOpen, onClose: onCloseReferences, triggerRef: addRef });
+  const panelAction = panel.open && issue?.inReferences ? issue.action : undefined;
 
   return (
-    <div ref={rootRef} className={styles.root} data-first-post-composer>
+    <div ref={panel.rootRef} className={styles.root} data-first-post-composer>
       <div className="first-post-composer__workspace">
         <section className="first-post-composer__composer" aria-labelledby={headingId}>
           <header className="first-post-composer__heading">
@@ -217,10 +179,10 @@ export default function FirstPostComposer({
             {(!locked || materials.length > 0) && <div className="first-post-composer__materials">
               <div className="first-post-composer__materials-header">
                 {!locked && <button ref={addRef} type="button" className="studio-button-secondary" aria-label="Adicionar referências ao post" aria-haspopup="dialog"
-                  aria-controls={dialogId} aria-expanded={referencesOpen} onClick={onOpenReferences}>
+                  aria-controls={dialogId} aria-expanded={panel.open} onClick={onOpenReferences}>
                   <span aria-hidden="true">+</span>&nbsp; Referências
                 </button>}
-                {materialSummary && <p className="first-post-composer__count" aria-live={referencesOpen ? 'off' : 'polite'}>{materialSummary}</p>}
+                {materialSummary && <p className="first-post-composer__count" aria-live={panel.materialSummaryLive}>{materialSummary}</p>}
               </div>
               {materials.length > 0 ? (
                 <ul className="first-post-composer__material-list" aria-label="Materiais escolhidos">
@@ -284,16 +246,10 @@ export default function FirstPostComposer({
             </div>
           </section>
 
-          <dialog id={dialogId} ref={dialogRef} className="first-post-composer__reference-dialog" aria-label="Referências deste post"
-            onCancel={event => { if (event.target === event.currentTarget) { event.preventDefault(); onCloseReferences(); } }}
-            onKeyDown={event => {
-              if (event.defaultPrevented || event.key !== 'Escape' || event.currentTarget.dataset.layout !== 'docked') return;
-              if (event.target instanceof Element && event.target.closest('dialog') !== event.currentTarget) return;
-              event.preventDefault();
-              onCloseReferences();
-            }}>
+          <dialog id={dialogId} ref={panel.dialogRef} className="first-post-composer__reference-dialog" aria-label="Referências deste post"
+            onCancel={panel.onCancel} onKeyDown={panel.onKeyDown}>
             <header className="first-post-composer__dialog-header">
-              <h2 ref={dialogHeading} tabIndex={-1}>Referências deste post</h2>
+              <h2 ref={panel.dialogHeadingRef} tabIndex={-1}>Referências deste post</h2>
               <button type="button" className="first-post-composer__dialog-close" aria-label="Fechar referências do post" onClick={onCloseReferences}>×</button>
             </header>
             <div className="first-post-composer__dialog-body" data-first-post-reference-scroll>{references}</div>

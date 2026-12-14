@@ -256,6 +256,12 @@ for (const variant of [
   await add.click();
   const dialog = page.getByRole('dialog', { name: 'Referências deste post', exact: true });
   assert.equal(await dialog.evaluate(element => element.matches(':modal')), variant.modal);
+  const panelHeading = dialog.getByRole('heading', { name: 'Referências deste post', exact: true });
+  assert.equal(await panelHeading.evaluate(element => element === document.activeElement), true);
+  await page.keyboard.press('Escape');
+  await dialog.waitFor({ state: 'hidden' });
+  assert.equal(await add.evaluate(element => element === document.activeElement), true);
+  await add.click();
   assert.equal(await page.locator('.reference-step:visible').count(), 0);
   for (const label of ['Enviar imagem', 'Pinterest', 'Propostas do Compor']) {
     assert.equal(await dialog.getByRole('button', { name: label, exact: true }).isVisible(), true);
