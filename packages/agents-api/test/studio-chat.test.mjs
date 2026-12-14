@@ -27,6 +27,8 @@ const emptyVisualTurn={...body,visualInput:{...visualInput,entries:[]},visualIma
 const directionSkill=/Skill direcao-visual-de-campanha@1\.2\.0/;
 const promptSkill=/Skill preparar-prompt-de-arte@1\.1\.0/;
 const instagramSkill=/Skill formatos-instagram@1\.1\.0/;
+const frameToolNames=['compor_definir_plano_laminas','compor_editar_lamina'];
+const toolsWithoutFrames=AGENT_STUDIO_TOOLS.filter(tool=>!frameToolNames.includes(tool.name));
 
 test('sessão de análise preserva o formato de gosto e aplica às referências presentes a instrução do servidor',async()=>{
  const f=fixture(signedVisuals),note='Veja apenas a moldura vermelha escolhida por mim.';
@@ -70,7 +72,7 @@ test('criação e edição vinculam a leitura aos anexos atuais e conservam a ba
   assert.match(req.agent.instructions,promptSkill);
   assert.match(req.agent.instructions,/## Criação/);
   assert.match(req.agent.instructions,/## Edição/);
-  assert.deepEqual(req.agent.tools,AGENT_STUDIO_TOOLS);
+  assert.deepEqual(req.agent.tools,toolsWithoutFrames);
   const content=req.input[0].content;
   assert.deepEqual(content.filter(i=>i.type==='input_text').slice(1).map(i=>i.text),[
    ...(edit?['Imagem-base da versão selecionada '+projectId]:[]),'Referência selecionada '+request2]);
@@ -110,6 +112,40 @@ async function nextTurn(f,first,second){
  if(!result.sessionReused)assert.deepEqual(JSON.parse(messages[0].content[0].text).localConversation,history);
  return {reused:result.sessionReused,call,content:messages[0].content};
 }
+
+test('post único omite ferramentas de lâminas e reutiliza sessão com as mesmas ferramentas',async()=>{
+ const first={...body,context:{...body.context,pieceId:attemptId,postFormat:'single'}};
+ const f=fixture();
+ const next=await nextTurn(f,first,{...first,message:'Qual é o melhor enquadramento?'});
+ assert.equal(next.reused,true);
+ assert.deepEqual(f.calls.find(call=>call.method==='POST').body.agent.tools,toolsWithoutFrames);
+});
+
+test('carrossel, coleção e menções a lâminas exigem as ferramentas de plano e edição',async()=>{
+ const first={...body,context:{...body.context,pieceId:attemptId,postFormat:'single'}};
+ for(const input of [
+  {...first,context:{...first.context,postFormat:'carousel'}},
+  {...first,context:{...first.context,postFormat:'collection'}},
+  ...['Transforme em carrossel.', 'Use um carousel.', 'Planeje 4 slides.', 'Organize em lâminas.', 'Quero uma coleção.'].map(message=>({...first,message})),
+ ]){
+  const next=await nextTurn(fixture(),first,input);
+  assert.equal(next.reused,false);
+  assert.deepEqual(next.call.body.agent.tools,AGENT_STUDIO_TOOLS);
+ }
+ const carousel={...first,context:{...first.context,postFormat:'carousel'}};
+ assert.equal((await nextTurn(fixture(),carousel,carousel)).reused,true);
+});
+
+test('ferramenta de lâmina não declarada na sessão não chega à interface',async()=>{
+ const f=fixture();
+ assert.equal((await f.chat(request(body))).status,202);
+ f.set({status:'requires_action',turnState:'waiting',actions:[{type:'function_call',name:'compor_editar_lamina',turn_id:'turn_one',call_id:'call_frame',
+  arguments:{projectId,requestId,revision:1,pieceId:attemptId,baseVersion:0,frameId:request2,field:'headline',value:'Novo título'}}]});
+ const result=await(await f.chat(request({op:'poll',apiKey,projectId,requestId}))).json();
+ assert.equal(result.status,'unknown');
+ assert.equal(result.phase,'action_validate');
+ assert.equal(result.actionBinding,undefined);
+});
 
 test('continuação só reutiliza a mesma seleção assinada e as instruções verificadas pelo provedor',async()=>{
  const other='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
@@ -253,7 +289,7 @@ function fixture(options={}){
   if(url.includes('/turns?'))return Response.json({has_more:false,data:[{id:turn,session_id:'sess_one',subagent_id:null,status:turnState,error:turnError},...(turn==='turn_two'?[{id:'turn_one',session_id:'sess_one',subagent_id:null,status:'completed'}]:[])]});
   if(options.sessionLookup)return options.sessionLookup(url,init);
   const created=calls.findLast(c=>c.url?.endsWith('/sessions')&&c.method==='POST');
-  return Response.json({id:'sess_one',agent:{model,instructions:created?.body.agent.instructions,tools:options.sessionTools??AGENT_STUDIO_TOOLS},status,required_actions:actions,usage:{input_tokens:100,output_tokens:20,total_tokens:120}});
+  return Response.json({id:'sess_one',agent:{model,instructions:created?.body.agent.instructions,tools:options.sessionTools??created?.body.agent.tools},status,required_actions:actions,usage:{input_tokens:100,output_tokens:20,total_tokens:120}});
  };
  const deps={appOrigin:app,resolveActor:async()=>({userId,token:'jwt-synthetic'}),ownsProject:async()=>true,ownsVersion:async()=>true,store,bindings,studioBindings,prepareVisualAuthority:async input=>({pieceId:input.conversationId&&input.conversationId!=='references'?input.conversationId:null,manifestDigest:visualInputDigest(input.visualInput),consentSecret:null}),checkVisualAuthority:async()=>true,attempts:{async bindRecovery(){},async finish(){}},usage:{async start(){return true;},async finish(){}},fetch,...options};
  return{...createStudioChatHandlers(deps),calls,records,store,set:(v)=>{status=v.status??status;actions=v.actions??actions;turn=v.turn??turn;turnState=v.turnState??turnState;if(Object.hasOwn(v,'turnError'))turnError=v.turnError;if(Object.hasOwn(v,'model'))model=v.model;answer=v.answer??answer;}};
@@ -546,7 +582,7 @@ test('pedido explícito de resposta sem ferramentas dispensa só o pacote de pre
  assert.match(agent.instructions,/offerFacts distingue confirmed/);
  assert.match(agent.instructions,/essa chamada não inicia Images API/);
  assert.deepEqual(JSON.parse(messages[0].content[0].text).context.offerFacts,context.offerFacts);
- assert.deepEqual(agent.tools,AGENT_STUDIO_TOOLS);
+ assert.deepEqual(agent.tools,toolsWithoutFrames);
 
  const creation=await nextTurn(fixture(),input,{...input,message:'Faça uma arte para este post.'});
  assert.equal(creation.reused,false);
@@ -750,14 +786,14 @@ test('HTTP503 no poll mantém a prova da conversa e não inicia outro turno',asy
  assert.equal(calls.filter(call=>call.method==='POST').length,1);assert.doesNotMatch(JSON.stringify(result),/PRIVATE_PROVIDER_BODY|sk-synthetic/);
 });
 test('HTTP503 ao continuar sessão conserva a tentativa unknown e não repete o evento',async()=>{
- let sessionInstructions;
+ let agent;
  const calls=[],f=fixture({fetch:async(url,init={})=>{
   calls.push({url,method:init.method??'GET',headers:init.headers});
-  if(init.method==='POST'&&url.endsWith('/sessions')){sessionInstructions=JSON.parse(init.body).agent.instructions;return Response.json({id:'sess_one'},{status:201});}
+  if(init.method==='POST'&&url.endsWith('/sessions')){agent=JSON.parse(init.body).agent;return Response.json({id:'sess_one'},{status:201});}
   if(init.method==='POST'&&url.endsWith('/events'))return new Response(`PRIVATE_PROVIDER_BODY ${apiKey}`,{status:503});
   if(url.includes('/turns?'))return Response.json({has_more:false,data:[{id:'turn_one',session_id:'sess_one',subagent_id:null,status:'completed'}]});
   if(url.includes('/items?'))return Response.json({has_more:false,data:[{type:'message',role:'assistant',status:'completed',phase:'final_answer',turn_id:'turn_one',content:[{type:'output_text',text:'Resposta concluída.'}]}]});
-  return Response.json({id:'sess_one',agent:{model:AGENT_MODEL,instructions:sessionInstructions,tools:AGENT_STUDIO_TOOLS},status:'idle',required_actions:[],usage:{input_tokens:100,output_tokens:20,total_tokens:120}});
+  return Response.json({id:'sess_one',agent,status:'idle',required_actions:[],usage:{input_tokens:100,output_tokens:20,total_tokens:120}});
  }});
  await f.chat(request(body));assert.equal((await(await f.chat(request({op:'poll',apiKey,projectId,requestId}))).json()).status,'completed');
  const next={...body,requestId:request2,previousAttemptKey:requestId,message:'Outra mensagem'};
@@ -1100,7 +1136,7 @@ test('resposta rápida abre turno só de texto, sem ferramentas e com a intenç�
  }
  const plain=fixture();await plain.chat(request(body));
  const create=plain.calls.find(call=>call.url?.endsWith('/sessions'));
- assert.equal(create.body.agent.tools.length,AGENT_STUDIO_TOOLS.length,'mensagem livre mantém as ferramentas');
+ assert.deepEqual(create.body.agent.tools,toolsWithoutFrames,'mensagem livre mantém as ferramentas do formato ativo');
  assert.equal('quickReply' in JSON.parse(create.body.input[0].content[0].text),false);
  assert.doesNotMatch(create.body.agent.instructions,/resposta rápida/);
 });
@@ -1132,7 +1168,7 @@ test('sessão de resposta rápida concluída não é reutilizada por uma mensage
  assert.equal((await f.chat(request({...body,requestId:request2,previousAttemptKey:requestId}))).status,202);
  assert.equal(f.calls.filter(call=>call.url?.endsWith('/events')).length,0,'nenhuma mensagem foi enviada à sessão sem ferramentas');
  const create=f.calls.find(call=>call.method==='POST'&&call.url?.endsWith('/sessions'));
- assert.equal(create.body.agent.tools.length,AGENT_STUDIO_TOOLS.length);
+ assert.deepEqual(create.body.agent.tools,toolsWithoutFrames);
 });
 
 
