@@ -139,6 +139,7 @@ export default function StudioReview({
   const isApproved = Boolean(isSaved && draft?.approval?.status === 'approved');
   const canNativeShare = typeof navigator !== 'undefined' && typeof navigator.share === 'function';
   const showNativeShare = canNativeShare && !isMultiFrame && Boolean(base);
+  const fileBase = draft ? `${sanitizeFileBase(downloadTitle)}-v${draft.baseVersion}` : '';
 
   useLayoutEffect(() => {
     setPostedLocal(false);
@@ -167,18 +168,14 @@ export default function StudioReview({
     return true;
   }
 
-  async function triggerPngDownload(blob: Blob, filename: string, current: number) {
-    return triggerDownload(await composeStudioPng({ base: blob }), filename, current);
-  }
-
-  async function download() {
+  async function download(prepared?: Blob) {
     if (!base || !draft || locked.current) return;
     const current = generation.current;
     locked.current = true;
     setBusy(true);
     setNotice("");
     try {
-      if (await triggerPngDownload(base, `${sanitizeFileBase(downloadTitle)}-v${draft.baseVersion}.png`, current)) {
+      if (triggerDownload(prepared ?? await composeStudioPng({ base }), `${fileBase}.png`, current)) {
         setDownloaded(true);
         setNotice("Arte baixada.");
       }
@@ -197,7 +194,7 @@ export default function StudioReview({
     setNotice("");
     try {
       const file = governed ? blob : await composeStudioPng({ base: blob });
-      triggerDownload(file, frameFilename(`${sanitizeFileBase(downloadTitle)}-v${draft.baseVersion}`, frame.position, extension), current);
+      triggerDownload(file, frameFilename(fileBase, frame.position, extension), current);
     } catch (error) {
       if (current === generation.current) setNotice(errorMessage(error));
     } finally {
@@ -213,7 +210,7 @@ export default function StudioReview({
     setNotice("");
     try {
       for (const { frame, blob } of availableFrames) {
-        const ok = await triggerPngDownload(blob, frameFilename(`${sanitizeFileBase(downloadTitle)}-v${draft.baseVersion}`, frame.position), current);
+        const ok = triggerDownload(await composeStudioPng({ base: blob }), frameFilename(fileBase, frame.position), current);
         if (!ok) return;
       }
       if (current === generation.current) {
@@ -231,7 +228,6 @@ export default function StudioReview({
     if (!draft || !completeCarousel || saving || locked.current) return;
     const current = generation.current;
     const isCurrent = () => current === generation.current;
-    const fileBase = `${sanitizeFileBase(downloadTitle)}-v${draft.baseVersion}`;
     locked.current = true;
     setBusy(true);
     setNotice('Preparando ZIP…');
@@ -292,13 +288,14 @@ export default function StudioReview({
     if (!base || !draft || !canNativeShare || locked.current) return;
     const current = generation.current;
     const isCurrent = () => current === generation.current;
+    let prepared: Blob | undefined;
     locked.current = true;
     setBusy(true);
     setNotice("");
     try {
-      const png = await composeStudioPng({ base });
+      prepared = await composeStudioPng({ base });
       if (!isCurrent()) return;
-      const file = new File([png], `${sanitizeFileBase(downloadTitle)}-v${draft.baseVersion}.png`, { type: 'image/png' });
+      const file = new File([prepared], `${fileBase}.png`, { type: 'image/png' });
       if (navigator.canShare?.({ files: [file] })) {
         await navigator.share({ files: [file], title: downloadTitle, text: caption });
         if (!isCurrent()) return;
@@ -312,7 +309,7 @@ export default function StudioReview({
     } finally {
       if (isCurrent()) { locked.current = false; setBusy(false); }
     }
-    if (isCurrent()) await download();
+    if (isCurrent()) await download(prepared);
   }
 
   const statusBadge = postedLocal
@@ -450,7 +447,7 @@ export default function StudioReview({
             className="studio-button"
             data-downloaded={downloaded ? 'true' : undefined}
             disabled={busy || !base || !draft}
-            onClick={download}
+            onClick={() => { void download(); }}
           >
             {busy ? "Preparando…" : "Baixar PNG"}
           </button>
