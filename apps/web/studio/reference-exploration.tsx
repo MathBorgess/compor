@@ -29,7 +29,7 @@ export default function ReferenceExploration({userId,projectId,idea,postFormat,s
   const suggestedQuery=idea.trim().slice(0,1000);
   useEffect(()=>{
     scope.current=currentScope;
-    return()=>{scope.current='';searchRequest.current?.abort();};
+    return()=>{scope.current='';};
   },[currentScope]);
   useEffect(()=>{
     const cancel=new AbortController();setHistory(null);setHistoryUnavailable(false);
@@ -53,9 +53,9 @@ export default function ReferenceExploration({userId,projectId,idea,postFormat,s
     } catch {if(scope.current===requestedScope&&searchRequest.current===cancel)setSearch({status:cancel.signal.aborted?'idle':'unavailable',references:[]});}
     finally {if(searchRequest.current===cancel)searchRequest.current=null;}
   }
+  useEffect(()=>()=>searchRequest.current?.abort(),[active,currentScope,suggestedQuery,postFormat]);
   useEffect(()=>{
     if(active&&!query.trim()&&suggestedQuery)void searchFor(suggestedQuery);
-    return()=>{searchRequest.current?.abort();};
   },[active,userId,projectId,suggestedQuery,postFormat,query]);
   function searchNow(event:FormEvent<HTMLFormElement>) {
     event.preventDefault();if(!query.trim()||busy)return;
@@ -130,7 +130,7 @@ export default function ReferenceExploration({userId,projectId,idea,postFormat,s
     {limit===undefined&&<div className="reference-search-heading"><h2>Sugestões do Pinterest</h2></div>}
     <form onSubmit={searchNow}>
       {sourceControl}
-      <label>O que você quer explorar?<input value={query} onChange={event=>setQuery(event.target.value)} maxLength={1000} placeholder="Ex.: tipografia acolhedora para uma aula" /></label>
+      <label>O que você quer explorar?<input value={query} onChange={event=>{searchRequest.current?.abort();setQuery(event.target.value);}} maxLength={1000} placeholder="Ex.: tipografia acolhedora para uma aula" /></label>
       <button type="submit" className={limit===undefined?undefined:'studio-button-secondary'} aria-label="Buscar referências" disabled={!query.trim()||busy||search.status==='loading'}>{limit===undefined?'Buscar referências':'Buscar'}</button>
     </form>
     {limit===undefined?presets:<details><summary>Explorar por formato</summary>{presets}</details>}
