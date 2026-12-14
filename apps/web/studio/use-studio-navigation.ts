@@ -9,7 +9,7 @@ export function useStudioNavigation(userId: string, projectId: string, phase: St
   const [stage, setStage] = useState<StudioStage>('studio');
   const [stageRestored, setStageRestored] = useState(false);
   const [drawer, setDrawer] = useState<StudioDrawer>(null);
-  const [viewingArt, setViewingArt] = useState(false);
+  const [artPreview, setArtPreview] = useState<Blob | null>(null);
   const [settings, setSettingsTab] = useState<SettingsTab>(null);
   const [referenceSurface, setReferenceSurface] = useState<ReferenceSurface>(null);
   const loaded = phase !== undefined;
@@ -31,7 +31,7 @@ export function useStudioNavigation(userId: string, projectId: string, phase: St
   function nextStage(value: StudioStage) {
     setStage(value);
     clearNotice();
-    if (value !== 'studio') setViewingArt(false);
+    if (value !== 'studio') setArtPreview(null);
   }
   const setSettings = useCallback((value: SettingsTab, surface: ReferenceSurface = null) => {
     if (value === 'references') setStage('studio');
@@ -39,7 +39,7 @@ export function useStudioNavigation(userId: string, projectId: string, phase: St
     setSettingsTab(value);
   }, []);
   const closeSettings = useCallback(() => { setSettings(null); setDrawer(null); }, [setSettings]);
-  return { stage, stageRestored, setStage, nextStage, drawer, setDrawer, viewingArt, setViewingArt,
+  return { stage, stageRestored, setStage, nextStage, drawer, setDrawer, artPreview, setArtPreview,
     settings: settings ?? (drawer === 'marca' ? 'direction' : drawer === 'bases' ? 'materials' : null),
     referenceSurface, setSettings, closeSettings };
 }

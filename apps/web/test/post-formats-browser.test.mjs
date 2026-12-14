@@ -141,7 +141,7 @@ test('trocar de lâmina encerra a marcação de área da lâmina anterior', { ti
   }
 });
 
-test('formatos, Voz da marca e download completo do carrossel funcionam sem geração automática', { timeout: 90000 }, async () => {
+test('formatos, Voz da marca e download completo do carrossel funcionam sem geração automática', { timeout: 90000 }, async t => {
   const page = await browser.newPage({ viewport: { width: 1440, height: 950 } });
   await page.context().addCookies([sessionCookie(origin)]);
   const errors = [], calls = [];
@@ -255,12 +255,16 @@ test('formatos, Voz da marca e download completo do carrossel funcionam sem gera
 
     const assets = await page.evaluate(() => {
       const canvas = document.createElement('canvas');
-      canvas.width = 64;
-      canvas.height = 80;
+      canvas.width = 320;
+      canvas.height = 400;
       const context = canvas.getContext('2d');
-      return ['#b12f87', '#795611', '#32a36f', '#2147bd', '#ac3429'].map(color => {
+      return ['#b12f87', '#795611', '#32a36f', '#2147bd', '#ac3429'].map((color, index) => {
         context.fillStyle = color;
         context.fillRect(0, 0, canvas.width, canvas.height);
+        context.fillStyle = 'white';
+        context.font = 'bold 44px sans-serif';
+        context.textAlign = 'center';
+        context.fillText(`Lâmina ${index + 1}`, 160, 218);
         return canvas.toDataURL('image/png').split(',')[1];
       });
     });
@@ -271,6 +275,24 @@ test('formatos, Voz da marca e download completo do carrossel funcionam sem gera
       if (!await input.isVisible()) await button('Imagem-base').click();
       await input.setInputFiles({name:`lamina-${position}.png`, mimeType:'image/png', buffer:Buffer.from(assets[position - 1], 'base64')});
       await frame.getByText('Gerada', {exact:true}).waitFor();
+    }
+    async function assertSecondFramePreview() {
+      const editorImage = page.getByRole('img', {name:'Arte integral da lâmina 2', exact:true});
+      await editorImage.waitFor({timeout:6000});
+      await button('Ver arte').click();
+      const preview = page.getByRole('dialog', {name:'Arte do post', exact:true});
+      const image = preview.getByRole('img', {name:'Arte integral do post', exact:true});
+      try {
+        await image.waitFor({timeout:6000});
+        if (process.env.COMPOR_PREVIEW_CAPTURE) {
+          await image.evaluate(element => element.decode());
+          await page.screenshot({path:`${process.env.COMPOR_PREVIEW_CAPTURE}-${await page.locator('.studio-post-frame').getAttribute('data-format')}.png`});
+        }
+        const bytes = await image.evaluate(async element => Array.from(new Uint8Array(await (await fetch(element.src)).arrayBuffer())));
+        assert.ok(Buffer.from(bytes).equals(Buffer.from(assets[1], 'base64')), 'a prévia deve usar o PNG da lâmina 2 selecionada');
+      } finally {
+        if (await preview.isVisible()) await page.keyboard.press('Escape');
+      }
     }
     await uploadFrame(1);
     await button('Revisar post').click();
@@ -295,6 +317,10 @@ test('formatos, Voz da marca e download completo do carrossel funcionam sem gera
 
     await button('Pedir ajuste no estúdio').click();
     for (const position of [5, 2, 4, 3]) await uploadFrame(position);
+    await t.test('Ver arte amplia a segunda lâmina do carrossel, não a capa', async () => {
+      await page.locator('.studio-frame-chip').nth(1).click();
+      await assertSecondFramePreview();
+    });
     await button('Revisar post').click();
     await page.setViewportSize({width:390, height:844});
     assert.equal(await archiveButton.isEnabled(), true);
@@ -386,6 +412,17 @@ test('formatos, Voz da marca e download completo do carrossel funcionam sem gera
     assert.equal(await page.locator('.studio-safe-zones').count(), 0);
 
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'sem rolagem horizontal');
+
+    await t.test('Ver arte amplia a segunda lâmina da coleção mesmo sem imagem na primeira', async () => {
+      await button('Posts do projeto').click();
+      await button('Criar novo post').click();
+      await page.getByLabel('Nome do post', {exact:true}).fill('Coleção de luz natural');
+      await page.getByRole('combobox', {name:'Formato', exact:true}).selectOption('collection');
+      await button('Abrir no editor').click();
+      await page.locator('.studio-badge-format', {hasText:'Coleção · 4:5'}).waitFor();
+      await uploadFrame(2);
+      await assertSecondFramePreview();
+    });
     assert.equal(calls.some(path => path === '/api/studio/chat' || path === '/api/agent/image'), false, 'trocar formato e editar não gera imagem automaticamente');
     assert.deepEqual(errors, []);
   } finally {

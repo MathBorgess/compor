@@ -144,7 +144,7 @@ export default function StudioEditor({
   onMark?: (mark: NewMark) => void;
   onRemoveMark?: (id: string) => void;
   onApprove?: () => void;
-  onViewArt?: () => void;
+  onViewArt?: (image: Blob) => void;
   panels?: EditorPanel[];
   panelRequest?: { id: string; nonce: number } | null;
 }) {
@@ -265,7 +265,7 @@ export default function StudioEditor({
             setMode("select");
             setGridView(false);
             setRegion(null);
-            onViewArt?.();
+            if (displayedBlob) onViewArt?.(displayedBlob);
           }}
         >
           Ver arte

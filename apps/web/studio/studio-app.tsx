@@ -520,7 +520,7 @@ function ProjectStudio({
     [dialog, setDialog] = useState<Confirmation|null>(null),
     [projectDetails, setProjectDetails] = useState(project),
     [panelRequest, setPanelRequest] = useState<{id:string;nonce:number}|null>(null);
-  const {stage, stageRestored, setStage, nextStage, setDrawer, viewingArt, setViewingArt,
+  const {stage, stageRestored, setStage, nextStage, setDrawer, artPreview, setArtPreview,
     settings: currentSettings, referenceSurface: referencesModalKind, setSettings, closeSettings} =
     useStudioNavigation(userId, project.id, s?.workflow.phase, () => setNotice(''));
   const carouselRequest=useRef<AbortController|null>(null);
@@ -1055,7 +1055,7 @@ function ProjectStudio({
     if(value.workflow.referenceHandoff||fromAgent&&referencesOpen&&value.workflow.latestExplorations?.[referenceScope]){
       journey.preparePost(pieceId,{fromAgent,...(referencesOpen?{referenceScope}:{})});
     }else local.change(state=>startComposerDraft(state,pieceId));
-    setBase(null);setViewingArt(false);setStage('studio');
+    setBase(null);setArtPreview(null);setStage('studio');
   }
   function rememberCatalogPost(post:PostRecord) {
     ++versionsReadSequence.current;
@@ -1128,7 +1128,7 @@ function ProjectStudio({
   }
   function openVersion(version:PieceVersion) {
     if(!journey.openVersion(version,versionRef.current))return;
-    setSettings(null);setDrawer(null);setViewingArt(false);setStage("studio");
+    setSettings(null);setDrawer(null);setArtPreview(null);setStage("studio");
   }
   function confirmAction(action:Confirmation) {
     return new Promise<boolean>((resolve) => {
@@ -1715,7 +1715,7 @@ function ProjectStudio({
       draft={draft}
       brief={s.brief}
       base={base}
-      onViewArt={() => {setDrawer(null);setViewingArt(true);}}
+      onViewArt={image => {setDrawer(null);setArtPreview(image);}}
       marks={s.marks.filter(
         (m) =>
           m.pieceId === draft?.pieceId && m.baseVersion === draft?.baseVersion,
@@ -2156,7 +2156,7 @@ function ProjectStudio({
             if(Object.keys(contextPatch).length)journey.updatePostContext(draft.pieceId,contextPatch);
             if(patch.format!==undefined||patch.targetFrameCount!==undefined)journey.setPostFormat(draft.pieceId,patch.format??postFormatOf(s,draft.pieceId),patch.targetFrameCount);
           }}/>{s.posts[draft.pieceId]?.direction.criteria.length>0&&<StudioDirection direction={s.posts[draft.pieceId].direction} references={references.filter(reference=>effectiveReferences(s,draft.pieceId).some(item=>item.id===reference.id))} onPropose={criterion=>local.change(value=>addPostCriterion(value,draft.pieceId,criterion))} onDecide={decision=>local.change(value=>decidePostCriterion(value,draft.pieceId,decision))}/>}</StudioDialog>}
-          {viewingArt&&base&&<StudioDialog title="Arte do post" onClose={()=>setViewingArt(false)}><GuidedArtPreview image={base}/></StudioDialog>}
+          {artPreview&&<StudioDialog title="Arte do post" onClose={()=>setArtPreview(null)}><GuidedArtPreview image={artPreview}/></StudioDialog>}
           {dialog && (
             <StudioDialog
               title="Confirmar alteração no projeto?"
