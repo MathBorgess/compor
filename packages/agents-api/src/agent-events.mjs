@@ -1,6 +1,6 @@
 const MAX_STREAM = 1024 * 1024;
 
-export async function readAgentEvents(stream, stopForAction, onSession, { expectedSession, onDelta, onAction, stopAtTerminal, priorTurnId } = {}) {
+export async function readAgentEvents(stream, stopForAction, onSession, { expectedSession, onDelta, onWorking, onAction, stopAtTerminal, priorTurnId } = {}) {
   if (!stream) throw new Error('missing stream');
   const reader = stream.getReader(), decoder = new TextDecoder('utf-8', { fatal: true });
   let buffer = '', size = 0, sessionId = expectedSession ?? null, created = false, completed = false, rootTurnId = null, terminal = false;
@@ -22,6 +22,12 @@ export async function readAgentEvents(stream, stopForAction, onSession, { expect
     }
     if (event.session_id != null && sessionId && event.session_id !== sessionId) throw new Error('invalid event session');
     const turnId = typeof event.turn_id === 'string' ? event.turn_id : null;
+    if (sessionId && (event.type === 'agent.session.in_progress' || event.type === 'agent.session.turn.in_progress')) {
+      const eventSession = event.session?.id ?? event.turn?.session_id;
+      const activeTurn = event.turn?.id ?? turnId;
+      if (eventSession != null && eventSession !== sessionId) throw new Error('invalid event session');
+      if ((activeTurn == null || activeTurn !== priorTurnId) && event.turn?.subagent_id == null) onWorking?.();
+    }
     const part = JSON.stringify([turnId, event.item_id ?? '', event.output_index ?? 0, event.content_index ?? 0]);
     if (event.type === 'agent.session.turn.output_text.delta' && typeof event.delta === 'string') {
       parts.set(part, {turnId, text:(parts.get(part)?.text ?? '') + event.delta});
@@ -48,11 +54,11 @@ export async function readAgentEvents(stream, stopForAction, onSession, { expect
         buffer = buffer.slice(boundary.index + boundary[0].length);
         const stop = await processBlock(block);
         if (stop === 'action') return { action: true, sessionId };
-        if (stop === 'terminal') return { action: false, sessionId, terminal };
+        if (stop === 'terminal') return { action: false, sessionId, terminal, completed, rootTurnId };
       }
     }
     if (buffer.trim() && await processBlock(buffer) === 'action') return { action: true, sessionId };
-    return { action: false, sessionId, completed, terminal, output: [...parts.values()].filter(part => rootTurnId && part.turnId === rootTurnId).map(part => part.text).join('') };
+    return { action: false, sessionId, completed, terminal, rootTurnId, output: [...parts.values()].filter(part => rootTurnId && part.turnId === rootTurnId).map(part => part.text).join('') };
   } finally {
     // Some transports never settle cancel(); initiate it without blocking the action.
     try { Promise.resolve(reader.cancel()).catch(() => {}); } catch { /* Cleanup is best-effort. */ }

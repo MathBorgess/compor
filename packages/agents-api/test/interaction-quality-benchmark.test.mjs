@@ -16,7 +16,7 @@ test('replay usa transporte sintético e mantém respostas, qualidade e latênci
     ['reused-text', 'completed', undefined, 830, 830, 63],
     ['image-proposal', 'consent_required', undefined, 750, null, null],
     ['failed-turn', 'failed', false, 750, null, null],
-    ['streamed-text', 'completed', undefined, 400, 155, 57],
+    ['streamed-text', 'completed', undefined, 350, 155, 57],
   ]);
   for (const { id, evalCase, sample } of first.cases) {
     assert.equal(validateEvalCase(evalCase).id, sample.judgeResult.caseId);

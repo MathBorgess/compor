@@ -27,11 +27,15 @@ function acceptsEvents(header){
 }
 function streamTurn(requestId,submit){
  const encoder=new TextEncoder();
- let seq=0,cancelled=false;
+ let seq=0,cancelled=false,working=false;
  const stream=new ReadableStream({
   async start(controller){
    function emit(fields){
     if(cancelled)return;
+    if(fields.kind==='progress'&&fields.phase==='working'){
+     if(working)return;
+     working=true;
+    }else if(!working&&(fields.kind!=='progress'||fields.phase!=='queued'))emit({kind:'progress',phase:'working'});
     const event=validateTurnEvent({v:1,requestId,seq:seq+1,...fields});
     controller.enqueue(encoder.encode(`data: ${JSON.stringify(event)}\n\n`));
     seq++;
@@ -254,17 +258,20 @@ export function createStudioChatHandlers({appOrigin,resolveActor,ownsProject,own
   if(usage)try{await usage.finish({...measurement(scope,record),state:status==='completed'?'completed':'unknown',usage:delta});}catch{}
   try{await attempts.finish({actor:scope.actor,projectId:scope.projectId,attemptId:record.attemptId,state:status==='completed'?'completed':'unknown'});}catch{}
  }
- async function readPollSnapshot(sessionId,key,record,d,validateSession){
+ const readAnswerItems=(sessionId,turnId,key)=>get(`${sessionId}/turns/${turnId}/items?limit=100&order=asc`,key);
+ const captureRead=promise=>promise.then(page=>({page}),error=>({error}));
+ async function readPollSnapshot(sessionId,key,record,d,validateSession,completedTurnId){
   d.phase='session_lookup';
-  const [session,turns]=await Promise.all([
+  const [session,turns,answerItems]=await Promise.all([
    get(sessionId,key).then(value=>{
     d.phase='session_validate';
     validateSession(value);
     return value;
    }),
-   get(`${sessionId}/turns?limit=100&order=desc`,key).then(page=>({page}),error=>({error})),
+   captureRead(get(`${sessionId}/turns?limit=100&order=desc`,key)),
+   completedTurnId&&captureRead(readAnswerItems(sessionId,completedTurnId,key)),
   ]);
-  return {session,turn:rootTurn(sessionId,turns,record,d)};
+  return {session,turn:rootTurn(sessionId,turns,record,d),answerItems};
  }
  function rootTurn(sessionId,turns,record,d){
   d.phase='turn_list';
@@ -301,16 +308,16 @@ export function createStudioChatHandlers({appOrigin,resolveActor,ownsProject,own
    return result('running');
   }catch{return result('unknown');}
  }
- async function poll(scope,record,key,d){
+ async function poll(scope,record,key,d,completedTurnId){
   rememberRecord(d,scope,record);
   if(record.state==='failed')return reply({status:'failed',retryAutomatically:false});
   if(!record.binding){d.phase='binding_missing';return unknownReply(d);}
   d.phase='binding_verify';
   const verified=proof(scope,record),sessionId=verified.sessionId;d.sessionId=sessionId;
-  const {session,turn}=await readPollSnapshot(sessionId,key,record,d,value=>{
+  const {session,turn,answerItems}=await readPollSnapshot(sessionId,key,record,d,value=>{
    if(value.id!==sessionId||!Array.isArray(value.required_actions))throw Error('invalid session');
    d.model=value.agent?.model;d.inputTokens=count(value.usage?.input_tokens);d.outputTokens=count(value.usage?.output_tokens);
-  });
+  },completedTurnId);
   if(!turn)return reply({status:'running',requestId:record.requestId,attemptId:record.attemptId},202);
   d.phase='turn_status';
   if(!['queued','in_progress','waiting','completed','failed','cancelled'].includes(turn.status))throw Error('invalid turn');
@@ -369,7 +376,9 @@ export function createStudioChatHandlers({appOrigin,resolveActor,ownsProject,own
    d.phase='answer_validate';
    if(session.required_actions.some(action=>action?.turn_id===turn.id))throw Error('pending actions');
    d.phase='answer_items';
-   const page=await get(`${sessionId}/turns/${turn.id}/items?limit=100&order=asc`,key);
+   const prefetched=turn.id===completedTurnId?answerItems:null;
+   if(prefetched&&Object.hasOwn(prefetched,'error'))throw prefetched.error;
+   const page=prefetched?prefetched.page:await readAnswerItems(sessionId,turn.id,key);
    d.phase='answer_validate';
    if(!Array.isArray(page.data)||page.has_more!==false)throw Error('incomplete items');
    const messages=page.data.filter(i=>i?.type==='message'&&i.role==='assistant'&&i.status==='completed'&&i.phase==='final_answer'&&i.turn_id===turn.id);
@@ -475,12 +484,18 @@ export function createStudioChatHandlers({appOrigin,resolveActor,ownsProject,own
   const running=()=>reply({status:'running',requestId:scope.requestId,attemptId:record.attemptId},202);
   try{
    let previous=null,sessionId,expiresAt,priorTurnId=null,initialInput=0,initialOutput=0;
+   let completedTurnId;
    const onDelta=emit&&redactDeltas(key,emit);
-   const observe=(r,onSession)=>readAgentEvents(r.body,true,onSession,{
-    expectedSession:sessionId,stopAtTerminal:true,priorTurnId,
-    onDelta:(text,turnId)=>{if(identifier(turnId,'turn')&&turnId!==priorTurnId)onDelta(text);},
-    onAction:()=>emit({kind:'progress',phase:'waiting_action'}),
-   });
+   async function observe(r,onSession){
+    const observed=await readAgentEvents(r.body,true,onSession,{
+     expectedSession:sessionId,stopAtTerminal:true,priorTurnId,
+     onDelta:(text,turnId)=>{if(identifier(turnId,'turn')&&turnId!==priorTurnId)onDelta(text);},
+     onWorking:()=>emit({kind:'progress',phase:'working'}),
+     onAction:()=>emit({kind:'progress',phase:'waiting_action'}),
+    });
+    if(observed.completed&&!observed.action&&identifier(observed.rootTurnId,'turn'))completedTurnId=observed.rootTurnId;
+    return observed;
+   }
    async function bind(){
     d.phase='session_sign';
     const binding=bindings.issueRecovery({userId:actor.userId,projectId:scope.projectId,attemptId:record.attemptId,sessionId,...(scope.conversationId?{conversationId:scope.conversationId}:{}),...(automatic?{origin:'reference_selection'}:{}),...visualClaim});
@@ -490,7 +505,6 @@ export function createStudioChatHandlers({appOrigin,resolveActor,ownsProject,own
     if(emit)record={...record,binding,expiresAt,priorTurnId,initialInput,initialOutput,state:'running'};
     recoveryReady=true;
    }
-   emit?.({kind:'progress',phase:'working'});
    const postFormat=normalizePostFormat(body.context.postFormat);
    const skillBundle=resolveCreativeSkillBundle({format:postFormat,surface:'chat'});
    d.postFormat=postFormat;d.skillVersion=skillBundle.catalogVersion;
@@ -543,7 +557,7 @@ export function createStudioChatHandlers({appOrigin,resolveActor,ownsProject,own
      }else{const session=await limitedJson(r.body,256000);await bindCreated(session?.id);}
    }
    d.model=AGENT_MODEL;d.emit(previous?'session_reused':'session_created');
-   if(emit){try{return await poll(scope,record,key,d);}catch(error){return unknownReply(d,error);}}
+   if(emit){try{return await poll(scope,record,key,d,completedTurnId);}catch(error){return unknownReply(d,error);}}
    return reply({status:'running',requestId:scope.requestId,attemptId:record.attemptId,sessionReused:Boolean(previous)},202);
   }catch(error){
    if(!dispatched){try{await finish(scope,record,'failed',null);}catch{}return reply({status:'failed',error:'unavailable',failurePhase:'before_submission',requestId:scope.requestId,attemptId:record.attemptId,retryAutomatically:false},503);}
