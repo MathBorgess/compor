@@ -204,7 +204,7 @@ test('Workspace preserva conversa, marcações e referências e exporta a arte i
  await page.getByText('Legenda copiada.',{exact:true}).waitFor();
  assert.equal(await page.evaluate(()=>navigator.clipboard.readText()),'Legenda pronta para copiar.');
  const download=page.waitForEvent('download');await page.getByRole('button',{name:'Baixar PNG',exact:true}).click();const result=await download;const bytes=await readFile(await result.path());
- assert.equal(result.suggestedFilename(),'Projeto sintético-v0.png');
+ assert.equal(result.suggestedFilename(),'Post 3-v0.png');
  assert.deepEqual(bytes,Buffer.from(files.png,'base64'),'export preserves every pixel and PNG byte despite title, price and date instructions');
  await page.getByRole('button',{name:'Pedir ajuste no estúdio',exact:true}).click();await openEditor(page);
  await chooseFiles(page,'Imagem-base PNG ou JPEG',{name:'base.jpg',mimeType:'image/jpeg',buffer:Buffer.from(files.jpeg,'base64')});
