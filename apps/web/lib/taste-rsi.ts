@@ -1,8 +1,8 @@
 import {createHash} from 'node:crypto';
 import {
-  judgeResultSchema, rsiStepInputSchema, soulPatchProposalSchema, soulRecordSchema,
+  judgeResultSchema, rsiStepInputSchema, soulPatchProposalSchema, soulRecordSchema, soulDocumentSchema,
   type Change, type Claim, type Coverage, type EvalCase, type Evidence, type Feedback, type JudgeResult,
-  type RsiStepInput, type SoulDocument, type SoulPatchProposal, type SoulRecord, type TasteDescriptor,
+  type RsiStepInput, type SoulDocument, type SoulPatchProposal, type SoulRecord, type TasteDescriptor, type TriageInput,
 } from './taste-rsi-contract.ts';
 import {order, triageProfile} from './taste-triage.ts';
 
@@ -37,6 +37,36 @@ export function createEmptySoul(ownerId:string, policyVersion:string, createdAt:
     coverage:{eligible:null, sampled:0, analyzed:0, clusters:0}, claims:[], markdownDigest:'0'.repeat(64),
   });
   return renderSoul(record, 1, []);
+}
+
+export function bootstrapSoulDraft(ownerId:string, createdAt:string, inputs:TriageInput[]):SoulDocument|null {
+  const coverage:Coverage = {eligible:0,sampled:0,analyzed:0,clusters:0};
+  const attributes = new Map<string,Claim>();
+  for (const input of [...inputs].sort((a,b)=>order(a.job.connectionId,b.job.connectionId))) {
+    if (input.job.ownerId !== ownerId) throw Error('invalid_bootstrap_owner');
+    const {job,descriptors} = triageProfile({...input,items:input.items.filter(item=>item.selection!=='counterexample')});
+    coverage.eligible = (coverage.eligible ?? 0) + (job.coverage.eligible ?? 0);
+    coverage.sampled += job.coverage.sampled;
+    coverage.analyzed += job.coverage.analyzed;
+    for (const descriptor of descriptors.sort(byId)) {
+      if (descriptor.evidence.polarity !== 'support') continue;
+      for (const {dimension,value,confidence} of descriptor.attributes) {
+        const id = 'attr-' + hash(JSON.stringify([dimension,value])).slice(0,32);
+        const existing = attributes.get(id);
+        if (existing) {
+          if (existing.evidence.length < 32 && !existing.evidence.some(item=>item.id===descriptor.evidence.id)) existing.evidence.push(descriptor.evidence);
+          existing.confidence = Math.max(existing.confidence,confidence);
+        } else {
+          attributes.set(id,{id,state:'hypothesis',statement:value,subject:'creator',facet:'visual',context:dimension,
+            confidence,evidence:[descriptor.evidence],rationale:'Atributo de referência aprovada; ainda não confirmado como preferência.'});
+        }
+      }
+    }
+  }
+  const claims = [...attributes.values()].sort(byId).slice(0,100);
+  if (!claims.length) return null;
+  return soulDocumentSchema.parse(renderSoul({v:1,ownerId,createdAt,version:'soul-bootstrap-001',policyVersion:'bootstrap-v1',
+    status:'draft',coverage,claims},1,claims.map(claim=>({op:'add',claim}))));
 }
 
 type DraftInput = {

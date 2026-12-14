@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
+import {referenceOnboardingOptions} from '../dist/tools/reference_onboarding.js';
 
 async function connect(t, env = {}) {
   const client = new Client({ name: 'fixture-agent', version: '0' });
@@ -27,7 +28,8 @@ test('discovers the isolated connector and curates explicitly selected fixture a
   const client = await connect(t);
   const { tools } = await client.listTools();
   assert.deepEqual(tools.map(tool => tool.name).sort(), [
-    'add_hint', 'add_reference', 'get_prototype_status', 'list_references', 'preview_reference_source', 'request_prototype',
+    'add_hint', 'add_reference', 'get_prototype_status', 'get_reference_onboarding_status', 'list_references',
+    'preview_reference_source', 'request_prototype', 'start_soul_draft',
   ]);
   assert.ok(tools.find(tool => tool.name === 'preview_reference_source').inputSchema.properties.request);
   const selected = [];
@@ -59,6 +61,30 @@ test('discovers the isolated connector and curates explicitly selected fixture a
   assert.equal(references.length, 5);
   assert.equal(references[0].value, 'https://www.pinterest.com/pin/4711/');
   assert.equal(references.every(ref => ref.hints.length === 1), true);
+});
+
+test('local onboarding keeps credentials in the host transport and reports missing setup',async t=>{
+  const client = await connect(t,{COMPOR_REFERENCE_ONBOARDING_ORIGIN:'',COMPOR_REFERENCE_ONBOARDING_TOKEN:''});
+  const unavailable = await client.callTool({name:'get_reference_onboarding_status',arguments:{}});
+  assert.equal(unavailable.isError,true);
+  assert.deepEqual(unavailable.structuredContent,{status:'unavailable'});
+  const status = {needsOnboarding:true,nextStep:'connect_provider',connectUrl:'https://compor.example/?reference-onboarding=1',soulDraft:null};
+  const run = referenceOnboardingOptions({COMPOR_REFERENCE_ONBOARDING_ORIGIN:'https://compor.example',
+    COMPOR_REFERENCE_ONBOARDING_TOKEN:'fixture-token'},async(input,init)=>{
+    const request = new Request(input,init);
+    assert.equal(request.url,'https://compor.example/api/mcp');
+    assert.equal(request.headers.get('authorization'),'Bearer fixture-token');
+    if (request.method!=='POST') return new Response(null,{status:405});
+    const rpc = await request.json();
+    if (rpc.id===undefined) return new Response(null,{status:202});
+    if (rpc.method==='initialize') return Response.json({jsonrpc:'2.0',id:rpc.id,result:{
+      protocolVersion:rpc.params.protocolVersion,capabilities:{tools:{}},serverInfo:{name:'fixture',version:'0'},
+    }});
+    assert.equal(rpc.params.name,'get_reference_onboarding_status');
+    assert.deepEqual(rpc.params.arguments,{});
+    return Response.json({jsonrpc:'2.0',id:rpc.id,result:{content:[],structuredContent:status}});
+  });
+  assert.deepEqual(await run('get_reference_onboarding_status'),status);
 });
 
 test('requires consent and fails explicitly when a source is not available in fixture mode', async t => {

@@ -18,3 +18,8 @@
 .studio-profile button:not(.studio-modal-close) { padding:10px 16px; border:1px solid var(--studio-line); border-radius:8px; background:white; color:var(--studio-cobalt); font:inherit; }
 .studio-profile :focus-visible { outline:3px solid var(--studio-cobalt); outline-offset:3px; }
 @media(max-width:640px) { .studio-modal.studio-profile { padding:24px 16px; } }
+.reference-onboarding { max-width:72ch; margin:16px auto; padding:20px; border:1px solid #123EAB; border-radius:12px; background:#F4F0E5; color:#2C2D2F; }
+.reference-onboarding h2 { color:#123EAB; }
+.reference-onboarding button, .studio-profile .reference-onboarding button { min-height:44px; margin:4px 8px 4px 0; padding:8px 12px; border:1px solid #123EAB; border-radius:8px; background:#F4F0E5; color:#123EAB; font:inherit; }
+.reference-onboarding button.reference-onboarding-primary { background:#F6D550; color:#2C2D2F; }
+.reference-onboarding pre { max-height:24rem; overflow:auto; white-space:pre-wrap; overflow-wrap:anywhere; }
