@@ -28,7 +28,11 @@ export default function FrameCountField({format,value,onChange}:{format:PostForm
           if(text!==''&&frameCountInRange(format,count))commit(count);else setTyped(text);
         }}
         onBlur={confirm}
-        onKeyDown={event=>{if(event.key==='Enter')confirm();}}
+        onKeyDown={event=>{
+          if(event.key!=='Enter')return;
+          event.preventDefault();
+          confirm();
+        }}
       />
     </label>
   );
