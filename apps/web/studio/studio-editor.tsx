@@ -350,6 +350,7 @@ export default function StudioEditor({
                 <img
                   className="studio-post-base"
                   src={url}
+                  draggable={mode === "area" ? false : undefined}
                   alt={activeFrame ? `Arte integral da lâmina ${activeFrame.position}` : "Arte integral da versão selecionada"}
                   onLoad={({ currentTarget: { naturalWidth, naturalHeight } }) => {
                     if (naturalWidth && naturalHeight) setArtSize({ url, ratio: naturalWidth / naturalHeight });

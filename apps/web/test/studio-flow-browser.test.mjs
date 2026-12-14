@@ -127,10 +127,13 @@ test('Marcar área usa os pixels da imagem 16:9 dentro do post 4:5', {skip:!exis
  assert.ok(Math.abs(saved.y-top)<1,'a marca salva começa na borda da imagem');
 
  await page.getByRole('button',{name:'Marcar área',exact:true}).click();
+ await art.evaluate(image=>image.addEventListener('dragstart',()=>{image.dataset.nativeDrag='true';}));
  await page.mouse.move(box.x+box.width*0.2,marginY);
  await page.mouse.down();
+ await page.mouse.move(box.x+box.width*0.4,marginY,{steps:4});
  await page.mouse.move(box.x+box.width*0.8,top+imageHeight*0.75);
  await page.mouse.up();
+ assert.equal(await art.getAttribute('data-native-drag'),null,'um arrasto na margem não inicia o arrasto nativo da imagem');
  assert.equal(Number(await page.getByLabel('Posição vertical',{exact:true}).inputValue()),0.25,'um arrasto iniciado na margem não substitui a seleção');
 });
 
