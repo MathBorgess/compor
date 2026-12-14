@@ -51,6 +51,71 @@ test('Revisão usa o título do post nos nomes dos PNGs de um mesmo projeto', { 
   assert.deepEqual(downloadNames, ['Feira - Sábado-v1.png', 'Bastidores-v1.png', 'Vitrine-v1-01.png', 'Ateliê da Rua-v1.png']);
 });
 
+test('Revisão oferece o link quando o compartilhamento nativo de imagem não aparece', { skip: !existsSync(browserPath) }, async t => {
+  const { outputFiles } = await build({
+    stdin: {
+      resolveDir: process.cwd(),
+      loader: 'tsx',
+      contents: `
+        import { createRoot } from 'react-dom/client';
+        import StudioReview from './studio/studio-review';
+
+        const base = await new Promise(resolve => document.createElement('canvas').toBlob(resolve, 'image/png'));
+        const draft = { baseVersion: 1, content: {} };
+        const frames = [{ id: 'cover', position: 1 }, { id: 'second', position: 2 }];
+        const frameBlobs = { second: base };
+        const post = slug => location.origin + '/posts/' + slug;
+        createRoot(document.body).render(<>
+          <StudioReview title="Carrossel" postUrl={post('carousel')} draft={draft} base={base}
+            format="carousel" frames={frames} frameBlobs={frameBlobs} />
+          <StudioReview title="Coleção" postUrl={post('collection')} draft={draft} base={base}
+            format="collection" frames={frames} frameBlobs={frameBlobs} />
+          <StudioReview title="Post sem imagem" postUrl={post('sem-imagem')} draft={draft} base={null} />
+          <StudioReview title="Post com imagem" postUrl={post('com-imagem')} draft={draft} base={base} />
+        </>);
+      `,
+    },
+    jsx: 'automatic',
+    bundle: true,
+    format: 'esm',
+    write: false,
+  });
+  const browser = await chromium.launch({ executablePath: browserPath, headless: true });
+  t.after(() => browser.close());
+  const page = await browser.newPage({ permissions: ['clipboard-read', 'clipboard-write'] });
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'share', { value: async () => {} });
+  });
+  const origin = 'http://localhost';
+  await page.route(`${origin}/review`, route => route.fulfill({ contentType: 'text/html', body: '<!doctype html><body></body>' }));
+  await page.goto(`${origin}/review`);
+  assert.equal(await page.evaluate(() => typeof navigator.share), 'function');
+  await page.addScriptTag({ type: 'module', content: outputFiles[0].text });
+
+  const review = title => page.getByRole('region', { name: 'Arte e legenda do projeto' })
+    .filter({ has: page.getByRole('heading', { name: title, exact: true }) });
+  const nativeShare = kit => kit.getByRole('button', { name: 'Compartilhar / Salvar nas Fotos', exact: true });
+  const handoff = kit => kit.getByText('Vai postar pelo celular? Abra este post no telefone', { exact: true });
+  for (const [title, slug] of [['Carrossel', 'carousel'], ['Coleção', 'collection'], ['Post sem imagem', 'sem-imagem']]) {
+    await t.test(title, async () => {
+      const kit = review(title);
+      await kit.waitFor();
+      assert.equal(await nativeShare(kit).count(), 0);
+      assert.equal(await handoff(kit).isVisible(), true, 'a opção de copiar o link está disponível');
+      await handoff(kit).click();
+      await kit.getByRole('button', { name: 'Copiar link deste post', exact: true }).click();
+      await kit.getByRole('button', { name: 'Link copiado ✓', exact: true }).waitFor();
+      assert.equal(await page.evaluate(() => navigator.clipboard.readText()), `${origin}/posts/${slug}`);
+    });
+  }
+  await t.test('Post com imagem', async () => {
+    const kit = review('Post com imagem');
+    await kit.waitFor();
+    assert.equal(await nativeShare(kit).isEnabled(), true);
+    assert.equal(await handoff(kit).count(), 0);
+  });
+});
+
 async function openCaptionReview(t, initialCaption) {
   const { outputFiles } = await build({
     stdin: {
