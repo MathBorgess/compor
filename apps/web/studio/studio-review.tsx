@@ -6,6 +6,7 @@ import { createStudioZip } from '../lib/studio-zip';
 import { composeStudioPng } from "../lib/studio-compose";
 import { postFormatOption } from "../lib/studio-post-formats";
 import ReviewArtPreview from "./review-art-preview";
+import StudioCaptionCount from './studio-caption-count';
 import { errorMessage } from "./studio-ui-types";
 import { useObjectUrl } from './use-object-url.ts';
 
@@ -64,7 +65,6 @@ function FrameReviewCard({
 
 export type ConfirmedFactItem = { id: string; label: string; value: string };
 const EMPTY_FACTS: readonly ConfirmedFactItem[] = [];
-const IG_CAPTION_LIMIT = 2200;
 
 export default function StudioReview({
   title,
@@ -397,8 +397,8 @@ export default function StudioReview({
       )}
       {(caption||onCaptionChange) && (
         <div className="studio-review-caption-block">
-          <p className="studio-hint">
-            {paragraphCount} {paragraphCount === 1 ? 'parágrafo' : 'parágrafos'} · {caption.length} / {IG_CAPTION_LIMIT} caracteres
+          <p>
+            <StudioCaptionCount length={caption.length} prefix={`${paragraphCount} ${paragraphCount === 1 ? 'parágrafo' : 'parágrafos'} · `} />
           </p>
           {onCaptionChange&&editingCaption
             ? <label>Legenda<textarea autoFocus rows={5} maxLength={4000} value={caption} onChange={event=>onCaptionChange(event.target.value)} /></label>

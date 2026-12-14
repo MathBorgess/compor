@@ -78,7 +78,9 @@
 .studio-post-identity .studio-badge[data-status='saved'] { background:#e7f4ec;color:#165c36;font-weight:600; }
 .studio-post-actions button[data-save-state='saved']:disabled { opacity:.9;border-color:#165c36;background:#e7f4ec;color:#165c36; }
 .studio-caption-editor { padding:6px 10px;border:1px solid var(--studio-line);border-radius:10px;background:#faf8f2; }
-.studio-caption-editor p.studio-hint { margin-top:4px; }
+.studio-caption-editor .studio-caption-count { display:block;margin-top:4px; }
+.studio-caption-count[data-status='near'] { color:#755500; }
+.studio-caption-count[data-status='over'] { color:#9b2929; }
 .studio-image-receipt { display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px; }
 .studio-reveal-art-button { display:none; }
 .studio-frame-stage { display:grid;place-items:center;min-width:0;min-height:0;container-type:size; }
