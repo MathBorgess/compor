@@ -163,6 +163,7 @@ test('Marcar área usa os pixels da imagem 16:9 dentro do post 4:5', {skip:!exis
  const saved=await page.locator('.studio-area-mark.saved').boundingBox();
  assert.ok(Math.abs(saved.y-top)<1,'a marca salva começa na borda da imagem');
 
+ await page.getByRole('button',{name:'Marcar área',exact:true,pressed:true}).click();
  await page.getByRole('button',{name:'Marcar área',exact:true}).click();
  await art.evaluate(image=>image.addEventListener('dragstart',()=>{image.dataset.nativeDrag='true';}));
  await page.mouse.move(box.x+box.width*0.2,marginY);
@@ -173,6 +174,61 @@ test('Marcar área usa os pixels da imagem 16:9 dentro do post 4:5', {skip:!exis
  assert.equal(await art.getAttribute('data-native-drag'),null,'um arrasto na margem não inicia o arrasto nativo da imagem');
  assert.equal(Number(await page.getByLabel('Posição vertical',{exact:true}).inputValue()),0.25,'um arrasto iniciado na margem não substitui a seleção');
 });
+
+for (const [action, label] of [['toggle', 'Marcar área'], ['cancel', 'Cancelar']]) {
+ test(`Seleção de área descarta o rascunho via ${label}, sem remover marcações salvas`, {skip:!existsSync(browserPath), timeout:90000}, async t => {
+  const {page,origin}=await app(t);
+  await page.goto(origin);
+  await page.getByRole('button',{name:'Projeto sintético Abrir projeto',exact:true}).click();
+  await page.getByRole('button',{name:'Criar novo post',exact:true}).click();
+  await openEditor(page);
+  const png=await page.evaluate(()=>{
+   const canvas=document.createElement('canvas');
+   canvas.width=320;canvas.height=400;
+   return canvas.toDataURL('image/png').split(',')[1];
+  });
+  await chooseFiles(page,'Imagem-base PNG ou JPEG',{name:'post.png',mimeType:'image/png',buffer:Buffer.from(png,'base64')});
+  await page.getByRole('img',{name:'Arte integral da versão selecionada',exact:true}).evaluate(image=>image.decode());
+  const toggle=page.getByRole('button',{name:'Marcar área',exact:true});
+  const note=page.getByLabel('O que deve mudar nesta área?',{exact:true});
+  const submit=page.getByRole('button',{name:'Adicionar ao pedido',exact:true});
+  const pending=page.locator('.studio-area-mark:not(.saved)');
+  const saved=page.locator('.studio-area-mark.saved');
+  await toggle.click();
+  await note.fill('Observação salva');
+  await submit.click();
+  await saved.waitFor();
+
+  const viewport=await page.locator('.studio-area-image').boundingBox();
+  const draw=async()=>{
+   await page.mouse.move(viewport.x+viewport.width*0.1,viewport.y+viewport.height*0.2);
+   await page.mouse.down();
+   await page.mouse.move(viewport.x+viewport.width*0.4,viewport.y+viewport.height*0.6);
+   await page.mouse.up();
+  };
+  await draw();
+  await pending.waitFor();
+  await note.fill('Observação descartada');
+  assert.equal(await toggle.getAttribute('aria-pressed'),'true');
+
+  if(action==='toggle') await toggle.click();
+  else await page.locator('.studio-adjustment-note').getByRole('button',{name:label,exact:true}).click();
+  assert.equal(await toggle.getAttribute('aria-pressed'),'false');
+  assert.equal(await page.getByRole('button',{name:'Ver arte',exact:true}).getAttribute('aria-pressed'),'true');
+  assert.equal(await toggle.evaluate(button=>button===document.activeElement),true);
+  assert.equal(await note.count(),0);
+  assert.equal(await pending.count(),0);
+  assert.deepEqual(await saved.evaluateAll(marks=>marks.map(mark=>mark.title)),['Observação salva']);
+  await draw();
+  assert.equal(await pending.count(),0,'arrastar fora do modo não desenha uma seleção');
+
+  await toggle.click();
+  await pending.waitFor();
+  assert.equal(await note.inputValue(),'');
+  assert.equal(await submit.isEnabled(),false);
+  assert.equal(Number(await page.getByLabel('Posição horizontal',{exact:true}).inputValue()),0.25);
+ });
+}
 
 test('Workspace preserva conversa, marcações e referências e exporta a arte integral sem chamada paga', {skip:!existsSync(browserPath),timeout:90000},async t=>{
  const {page,origin,session,errors,external,calls,revokedImages}=await app(t);
@@ -200,8 +256,8 @@ test('Workspace preserva conversa, marcações e referências e exporta a arte i
  assert.equal(await page.getByRole('button',{name:'Aprovar esta versão',exact:true}).isEnabled(),true,'a saved clean version can be approved');
  assert.equal(await page.getByRole('button',{name:'Marcar elemento título',exact:true}).count(),0,'literal text is an instruction for the engine, without a local title overlay');
  const frame=page.getByLabel('Arte integral do post',{exact:true});
+ await page.getByRole('button',{name:'Marcar área',exact:true}).click();
  for(const [index,instruction] of ['Destacar esta região','Ajustar esta região'].entries()){
-  await page.getByRole('button',{name:'Marcar área',exact:true}).click();
   await frame.scrollIntoViewIfNeeded();const rect=await frame.boundingBox();
   await page.mouse.move(rect.x+40+index*10,rect.y+rect.height*0.2);await page.mouse.down();await page.mouse.move(rect.x+140,rect.y+150,{steps:4});await page.mouse.up();
   await page.getByLabel('O que deve mudar nesta área?',{exact:true}).fill(instruction);

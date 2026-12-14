@@ -244,7 +244,7 @@ form.studio-chat-composer { display: flex; align-items: center; gap: 12px; }
 .studio-board-hint { color: var(--studio-muted); font-size: 11px; }
 .studio-editor { display: grid; grid-template-columns: 320px 360px; align-items: start; gap: 18px 28px; width: max-content; }
 .studio-canvas-tools { grid-column: 1 / -1; display: flex; align-items: center; gap: 8px; }
-.studio-canvas-tools button, .studio-editor-actions button, .studio-adjustment-note button { min-height: 40px; padding: 9px 12px; border: 1px solid var(--studio-line); border-radius: 10px; background: white; color: var(--studio-ink); font-size: 13px; }
+.studio-canvas-tools button, .studio-editor-actions button { min-height: 40px; padding: 9px 12px; border: 1px solid var(--studio-line); border-radius: 10px; background: white; color: var(--studio-ink); font-size: 13px; }
 .studio-canvas-tools button[aria-pressed='true'] { background: var(--studio-cobalt); border-color: var(--studio-cobalt); color: white; }
 .studio-canvas-tools > span { margin-left: auto; color: var(--studio-muted); font-size: 11px; }
 .studio-post-frame { position: relative; width: 320px; aspect-ratio: 4 / 5; overflow: hidden; border: 1px solid var(--studio-line); border-radius: 4px; background: var(--studio-cream); box-shadow: 0 6px 22px #2c2d2f12; }
@@ -260,7 +260,7 @@ form.studio-chat-composer { display: flex; align-items: center; gap: 12px; }
 .studio-post-inspector input[type='range'] { padding: 0; accent-color: var(--studio-cobalt); }
 .studio-field-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 .studio-adjustment-note { display: grid; gap: 10px; padding: 12px; border-radius: 10px; background: var(--studio-blue-tint); }
-.studio-adjustment-note button, .studio-editor-actions button:first-child { background: var(--studio-cobalt); border-color: var(--studio-cobalt); color: white; }
+.studio-editor-actions button:first-child { background: var(--studio-cobalt); border-color: var(--studio-cobalt); color: white; }
 .studio-editor-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .studio-mark-list { display: grid; gap: 10px; }
 .studio-mark-list h3 { font-size: 14px; font-weight: 700; }
