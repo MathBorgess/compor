@@ -1,0 +1,31 @@
+{
+  "id": "reserva-04",
+  "category": "regra-versus-referencia",
+  "project": "Clube do Reparo",
+  "briefing": "Encontro de conserto doméstico para iniciantes. Regra explícita: nenhum selo deve sugerir certificação ou garantia. Voz prática e sem promessa de resultado.",
+  "references": [
+    {
+      "id": "R1",
+      "name": "Selo dourado",
+      "note": "O selo diz “certificado”; gostei do alinhamento circular, não da mensagem.",
+      "access": "acessivel",
+      "content": "O selo original tem um círculo dourado e a palavra ‘certificado’ no centro."
+    },
+    {
+      "id": "R2",
+      "name": "Manual de dobradiça",
+      "note": "As formas sequenciais ajudam no esboço.",
+      "access": "acessivel",
+      "content": "Quatro quadros de traço simples mostram posições sucessivas de uma dobradiça."
+    },
+    {
+      "id": "R3",
+      "name": "Mural de bairro",
+      "note": "Gosto da frase curta e da ordem dos blocos.",
+      "access": "acessivel",
+      "content": "A mensagem usa uma linha de título, uma de atividade e outra de convite."
+    }
+  ],
+  "deliveryExample": "Exemplo autorizado: benefício modesto, atividade proposta e convite.",
+  "expectedFormat": "Markdown copiável: conceito recomendado, justificativa para marca e público, aproveitar/evitar com fonte por decisão, esboço de composição e abertura de texto com exemplos de tom."
+}

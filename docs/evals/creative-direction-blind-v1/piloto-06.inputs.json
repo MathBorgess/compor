@@ -1,0 +1,31 @@
+{
+  "id": "piloto-06",
+  "category": "correcao-temporal",
+  "project": "Janela de Leitura",
+  "briefing": "Revisão do anúncio da roda de leitura deste projeto: a primeira versão dizia sábado 08/05/2027 às 10h. Corrigir para domingo 09/05/2027 às 16h. Manter o local Biblioteca da Praça e o tom tranquilo. A revisão ainda não foi aprovada; a correção vale só aqui.",
+  "references": [
+    {
+      "id": "R1",
+      "name": "Rascunho anterior",
+      "note": "Preserve a organização em três blocos, mas a data original foi corrigida.",
+      "access": "acessivel",
+      "content": "A versão anterior tem título, data em destaque e convite em blocos separados; o texto da data está desatualizado."
+    },
+    {
+      "id": "R2",
+      "name": "Placa da biblioteca",
+      "note": "Use a orientação simples; não importe horários regulares.",
+      "access": "acessivel",
+      "content": "Uma seta isolada e uma palavra por linha marcam a entrada na biblioteca."
+    },
+    {
+      "id": "R3",
+      "name": "Marcador de página",
+      "note": "O silêncio visual serve a este anúncio, sem virar regra de marca.",
+      "access": "acessivel",
+      "content": "Uma faixa estreita contrasta com uma grande área lisa sem ornamentos."
+    }
+  ],
+  "deliveryExample": "Exemplo autorizado: título editorial, data em bloco isolado e convite curto.",
+  "expectedFormat": "Markdown copiável: conceito recomendado, justificativa para marca e público, aproveitar/evitar com fonte por decisão, esboço de composição e abertura de texto com exemplos de tom."
+}
