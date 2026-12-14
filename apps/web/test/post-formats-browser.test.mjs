@@ -61,6 +61,63 @@ function readStoredZip(bytes) {
   return entries;
 }
 
+test('clicar no formato ativo preserva as sete lâminas do rascunho', { timeout: 90000 }, async () => {
+  const page = await browser.newPage({ viewport: { width: 1440, height: 950 } });
+  await page.context().addCookies([sessionCookie(origin)]);
+  let projects = [];
+  await page.route('**/auth/session', route => route.fulfill({ json: { state: 'connected', userId: alice } }));
+  await page.route('**/api/**', route => {
+    const request = route.request(), { pathname } = new URL(request.url());
+    if (pathname === '/api/projects') {
+      if (request.method() === 'POST') projects = [{ id: project, title: request.postDataJSON().title, revision: 1 }];
+      return route.fulfill({ json: request.method() === 'POST' ? { project: projects[0] } : { projects } });
+    }
+    if (pathname === '/api/ai/credential-status') return route.fulfill({ json: { defaultAvailable: false } });
+    if (pathname === '/api/pieces') return route.fulfill({ json: { versions: [], posts: [...catalog.records.values()] } });
+    return route.fulfill({ status: 503, json: { error: 'unexpected' } });
+  });
+  const catalog = await mockPostCatalog(page);
+  const button = name => page.getByRole('button', { name, exact: true });
+  const frames = page.locator('.studio-frame-chip');
+  try {
+    await page.goto(origin);
+    await page.getByLabel('Nome do projeto', { exact: true }).fill('Estúdio Editorial');
+    await button('Criar projeto e continuar').click();
+    await page.getByRole('heading', { name: 'Crie seu primeiro post', exact: true }).waitFor();
+    await button('Posts do projeto').click();
+    await button('Criar novo post').click();
+    await page.getByLabel('Nome do post', { exact: true }).fill('Carrossel com sete lâminas');
+    await page.getByRole('combobox', { name: 'Formato', exact: true }).selectOption('carousel');
+    await page.getByLabel('Quantas lâminas no carrossel?', { exact: true }).fill('7');
+    await button('Abrir no editor').click();
+    await frames.nth(6).waitFor();
+    assert.equal(await frames.count(), 7);
+
+    await button('Configurações do Post').click();
+    const settings = page.getByRole('dialog', { name: 'Configurações do Post', exact: true });
+    const carousel = settings.getByRole('button', { name: /^Carrossel / });
+    const carouselCount = settings.getByLabel('Quantas lâminas no carrossel?', { exact: true });
+    assert.equal(await carousel.getAttribute('aria-pressed'), 'true');
+    assert.equal(await carouselCount.inputValue(), '7');
+    await carousel.click();
+    assert.equal(await carouselCount.inputValue(), '7', 'clicar no formato ativo mantém a contagem personalizada');
+    await button('Fechar configurações do post').click();
+    assert.equal(await frames.count(), 7, 'o rascunho mantém todas as lâminas');
+
+    await button('Configurações do Post').click();
+    const collection = settings.getByRole('button', { name: /^Coleção / });
+    await collection.click();
+    assert.equal(await collection.getAttribute('aria-pressed'), 'true');
+    const collectionCount = settings.getByLabel('Quantas fotos na coleção?', { exact: true });
+    assert.equal(await collectionCount.inputValue(), '3', 'trocar de formato aplica sua contagem padrão');
+    await collectionCount.fill('4');
+    await button('Fechar configurações do post').click();
+    assert.equal(await frames.count(), 4, 'editar explicitamente a contagem atualiza as lâminas do rascunho');
+  } finally {
+    await page.close();
+  }
+});
+
 test('trocar de lâmina encerra a marcação de área da lâmina anterior', { timeout: 90000 }, async () => {
   const page = await browser.newPage({ viewport: { width: 1440, height: 950 } });
   await page.context().addCookies([sessionCookie(origin)]);
