@@ -116,6 +116,8 @@ export default function StudioReview({
   const url = useObjectUrl(base);
   const availabilityId = useId();
   const orderedFrames = [...frames].sort((a, b) => a.position - b.position);
+  const frameExportKey = JSON.stringify(orderedFrames.map(({id, position, assetId}) => [id, position, assetId]));
+  const exportFrameBlobs = Object.keys(frameBlobs).length > 0 ? frameBlobs : EMPTY_FRAME_BLOBS;
   const isCarousel = format === 'carousel' && orderedFrames.length > 0;
   const isMultiFrame = isCarousel || (format === 'collection' && orderedFrames.length > 0);
   const governed = isCarousel && draft?.content.carouselPlan !== undefined;
@@ -138,6 +140,11 @@ export default function StudioReview({
   const canNativeShare = typeof navigator !== 'undefined' && typeof navigator.share === 'function';
 
   useLayoutEffect(() => {
+    setPostedLocal(false);
+    setEditingCaption(false);
+  }, [draft?.pieceId, draft?.baseVersion]);
+
+  useLayoutEffect(() => {
     generation.current++;
     locked.current = false;
     setBusy(false);
@@ -146,7 +153,7 @@ export default function StudioReview({
     setLinkCopyStatus(null);
     setNotice("");
     return () => { generation.current++; };
-  }, [base, draft?.pieceId, draft?.baseVersion, downloadTitle, format, frames, frameBlobs, caption, postUrl]);
+  }, [base, draft?.pieceId, draft?.baseVersion, downloadTitle, format, frameExportKey, exportFrameBlobs, extension, render?.planSha256, postUrl]);
 
   function triggerDownload(file: Blob, filename: string, current: number) {
     if (current !== generation.current) return false;
@@ -384,14 +391,14 @@ export default function StudioReview({
       ) : (
         <p>A imagem deste post ainda não está disponível. Volte ao estúdio para escolher ou recuperar a arte.</p>
       )}
-      {(caption||editingCaption) && (
+      {(caption||onCaptionChange) && (
         <div className="studio-review-caption-block">
           <p className="studio-hint">
             {paragraphCount} {paragraphCount === 1 ? 'parágrafo' : 'parágrafos'} · {caption.length} / {IG_CAPTION_LIMIT} caracteres
           </p>
           {onCaptionChange&&editingCaption
             ? <label>Legenda<textarea rows={5} maxLength={4000} value={caption} onChange={event=>onCaptionChange(event.target.value)} /></label>
-            : <p className="studio-review-caption">{caption}</p>}
+            : caption && <p className="studio-review-caption">{caption}</p>}
           {onCaptionChange&&<button type="button" className="studio-button-secondary" onClick={()=>setEditingCaption(value=>!value)}>{editingCaption?'Concluir edição':'Editar legenda'}</button>}
         </div>
       )}
