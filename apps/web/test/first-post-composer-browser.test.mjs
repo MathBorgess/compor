@@ -391,6 +391,37 @@ async function createProject(page, title) {
   await input(page).waitFor();
 }
 
+test('Enter na contagem de lâminas ou fotos confirma sem gerar o post', { skip, timeout: 90000 }, async t => {
+  const { page, chats } = await fixture(t, { width: 1440, height: 960 });
+  await createProject(page, 'Ateliê da Rua');
+  await input(page).fill(requestText);
+  const generate = button(editor(page), 'Gerar post');
+  const form = editor(page).locator('form');
+  await form.evaluate(element => {
+    element.addEventListener('submit', () => element.setAttribute('data-test-submitted', 'true'));
+  });
+
+  for (const [postFormat, label] of [
+    ['carousel', 'Quantas lâminas no carrossel?'],
+    ['collection', 'Quantas fotos na coleção?'],
+  ]) {
+    await format(page).selectOption(postFormat);
+    await generate.and(page.locator(':enabled')).waitFor();
+    const count = field(page, label);
+    await count.fill('42');
+    await count.press('Enter');
+    assert.equal(await count.inputValue(), '10', 'Enter confirma e limita ao máximo');
+    assert.equal(await form.getAttribute('data-test-submitted'), null, 'Enter no campo não aciona Gerar post');
+    await count.press('Enter');
+    assert.equal(await form.getAttribute('data-test-submitted'), null, 'Enter com a contagem já válida também não envia');
+  }
+
+  assert.deepEqual(chats, []);
+  await generate.click();
+  await page.getByText(reply, { exact: true }).waitFor({ state: 'attached' });
+  assert.equal(chats.length, 1, 'o botão continua iniciando a geração explicitamente');
+});
+
 async function openPinSelection(page) {
   await editor(page).getByRole('button', { name: 'Adicionar referências ao post', exact: true }).click();
   const panel = page.getByRole('dialog', { name: 'Referências deste post', exact: true });
