@@ -1,6 +1,6 @@
 "use client";
 
-import { Fragment, createElement, type ReactNode } from "react";
+import { Fragment, createElement, memo, type ReactNode } from "react";
 
 function safeHref(raw: string): string | null {
   try {
@@ -52,7 +52,7 @@ const HEADING_TAGS = ["h1", "h2", "h3", "h4", "h5", "h6"] as const;
 const matchHeading = (line: string) => /^(#{1,6})\s+(\S.*)$/.exec(line.trimEnd());
 
 /** Assistant text is Markdown without raw HTML; links open safely and images become their alt text. */
-export default function MessageMarkdown({ text }: { text: string }) {
+function MessageMarkdown({ text }: { text: string }) {
   const lines = text.replace(/\r\n?/g, "\n").split("\n");
   const blocks: ReactNode[] = [];
   let i = 0;
@@ -128,3 +128,5 @@ export default function MessageMarkdown({ text }: { text: string }) {
   }
   return createElement(Fragment, null, ...blocks);
 }
+
+export default memo(MessageMarkdown);
