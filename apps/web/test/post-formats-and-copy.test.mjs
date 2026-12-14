@@ -15,7 +15,7 @@ import {
   completePostPreparation,
 } from '../lib/studio-workflow.ts';
 import { postFormatOf, postTargetFrameCountOf } from '../lib/studio-post-context.ts';
-import { confirmFrameCount, frameCountInRange } from '../lib/studio-post-formats.ts';
+import { confirmFrameCount, frameCountInRange, postFormatSummary } from '../lib/studio-post-formats.ts';
 import { prepareArtworkInput } from '../lib/studio-artwork-input.ts';
 import { parallelExplorationContext } from '../lib/parallel-exploration-context.ts';
 
@@ -146,4 +146,25 @@ test('contagem digitada só é ajustada na confirmação: vazio mantém a atual 
   assert.equal(confirmFrameCount('carousel', '42', 6), 10);
   assert.equal(confirmFrameCount('carousel', '1e30', 6), 10);
   assert.equal(confirmFrameCount('carousel', '7.9', 6), 7);
+});
+
+test('formato enviado na arte resume o formato real do post para o cartão de consentimento', async () => {
+  const userId = uuid(1), projectId = uuid(2);
+  const expected = { single: 'Post único 4:5', carousel: 'Carrossel 4:5', collection: 'Coleção 4:5', story: 'Story 9:16' };
+  for (const [index, [format, summary]] of Object.entries(expected).entries()) {
+    const pieceId = uuid(10 + index);
+    let state = createStudioState({ userId, projectId });
+    state = startPostPreparation(state, pieceId);
+    state = updatePostPreparation(state, { name: `Post ${format}`, format });
+    state = completePostPreparation(state);
+    const postFormat = postFormatOf(state, pieceId);
+    const input = await prepareArtworkInput({
+      proposal: { prompt: 'Arte integral sintética', operation: 'create', baseImageId: null, referenceIds: [] },
+      draft: state.drafts[0],
+      ...(postFormat !== 'single' ? { format: postFormat } : {}),
+      referenceIds: [],
+    });
+    assert.equal(input.format, format === 'single' ? undefined : format);
+    assert.equal(postFormatSummary(input.format), summary);
+  }
 });

@@ -31,7 +31,7 @@ import {createRoot} from 'react-dom/client';
 import StudioChat from './studio/studio-chat.tsx';
 import {prepareSelectedVisualCandidates} from './lib/selected-visual-input.ts';
 import {createParallelJournalStore} from './lib/parallel-exploration-journal.ts';
-import {createStudioState,selectVersion,selectDraft,prepareAdjustment,parseStudioState,recordSavedVersion,getCurrentDraft,setDraftFrames} from './lib/studio-state.ts';
+import {createStudioState,selectVersion,selectDraft,prepareAdjustment,parseStudioState,recordSavedVersion,getCurrentDraft,setDraftFrames,setPostFormat} from './lib/studio-state.ts';
 const ids=${JSON.stringify({userId,projectId,requestId,pieceId,refId,otherPiece})};
 const content={headline:'Oficina de cerâmica',price:'R$ 129,90',date:'12/12',caption:'Legenda separada',captionOrigin:'user'};
 const canvas=document.createElement('canvas');canvas.width=1024;canvas.height=1280;
@@ -43,6 +43,7 @@ const original=await new Promise(resolve=>canvas.toBlob(resolve,'image/png'));
 const reference=new Blob([Uint8Array.from(atob('${png}'),char=>char.charCodeAt(0))],{type:'image/png'});
 const authorityMode=new URLSearchParams(location.search).has('authority');const referenceMetadata={id:ids.refId,name:'Referência original',mime:'image/png',size:reference.size,width:1,height:1,source:{kind:'local-upload'}};
 const carouselMode = new URLSearchParams(location.search).has('carousel');
+const storyMode = new URLSearchParams(location.search).has('story');
 window.saveVisual=async()=>{const visual=await prepareSelectedVisualCandidates({references:[referenceMetadata],projectId:ids.projectId,externalConsent:false,loadReference:async()=>({file:reference,metadata:referenceMetadata})});const store=createParallelJournalStore();try{await store.saveRequestVisualSnapshot({userId:ids.userId,projectId:ids.projectId,conversationId:ids.pieceId,requestId:ids.requestId},visual);}finally{store.close();}};window.authorityScopes=[];
 const images=new Map([['${pieceId}:1',original],['${otherPiece}:1',reference]]);
 const digest=async blob=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',await blob.arrayBuffer())),n=>n.toString(16).padStart(2,'0')).join('');
@@ -59,6 +60,7 @@ function initial(user=ids.userId,project=ids.projectId){
   state = setDraftFrames(state, {pieceId: ids.pieceId, baseVersion: 1,
     compositionMode: 'editorial_art', frames: ${JSON.stringify(carouselFrames)}});
  } else {
+  if (storyMode) state = setPostFormat(state, ids.pieceId, 'story');
   state=parseStudioState({...state,...(authorityMode?{projectReferenceIds:[ids.refId]}:{}),references:[authorityMode?referenceMetadata:{id:ids.refId,name:'Referência original',mime:'image/png',size:reference.size,width:1,height:1}]});
  }
  return prepareAdjustment(state,{requestId:ids.requestId,messageId:'${id(10)}',instruction:'Refine esta arte',createdAt:'2026-11-05T00:00:00.000Z',eventId:'${id(11)}'});
@@ -252,4 +254,50 @@ test('chat conserva relato de capa iniciada e mostra proposta de arte integral p
       assert.equal(actionCall.body.actionBinding, 'synthetic-decline');
       assert.equal(actionCall.body.result.status, 'declined');
     });
+  });
+
+for (const [query, summary] of [['?story=1', 'Story 9:16'], ['', 'Post único 4:5']]) test(`cartão de consentimento mostra o formato ${summary} enviado na arte`,
+  {skip: !existsSync(browserPath), timeout: 30000}, async t => {
+    const source = await fixtureSource();
+    const server = createServer((request, response) => {
+      if (request.url === '/fixture.js') {
+        response.setHeader('content-type', 'text/javascript');
+        return response.end(source);
+      }
+      if (request.url === '/studio/compor-avatar.svg') {
+        response.setHeader('content-type', 'image/svg+xml');
+        return response.end('<svg xmlns="http://www.w3.org/2000/svg"/>');
+      }
+      response.end('<!doctype html><div id="root"></div><script type="module" src="/fixture.js"></script>');
+    });
+    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+    let browser;
+    t.after(async () => {
+      try { await browser?.close(); }
+      finally { server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); }
+    });
+    browser = await chromium.launch({executablePath: browserPath, headless: true});
+    const page = await browser.newPage();
+    page.setDefaultTimeout(6000);
+    await page.addInitScript(({marker, requestId, pieceId, rejected}) => {
+      sessionStorage.setItem(marker, JSON.stringify({requestId, previousAttemptKey: null,
+        imageProtocolVersion: 2, imageContext: {pieceId, baseVersion: 1}}));
+      localStorage.setItem(rejected, requestId);
+    }, {marker, requestId, pieceId, rejected: `compor-image-not-dispatched:${userId}:${projectId}`});
+    const imageProposal = {prompt: 'Arte integral da oficina', operation: 'create', baseImageId: null, referenceIds: []};
+    const calls = [];
+    await page.route('**/api/**', async route => {
+      const request = route.request(), path = new URL(request.url()).pathname;
+      calls.push(path);
+      if (path !== '/api/studio/chat') return route.fulfill({status: 500, json: {error: 'unexpected_api'}});
+      return route.fulfill({status: 202, json: {status: 'consent_required', attemptId: id(50), imageActionId: id(51),
+        prompt: imageProposal.prompt, proposal: imageProposal, actionBinding: 'synthetic-generate-image', declineBinding: 'synthetic-decline'}});
+    });
+
+    await page.goto(`http://127.0.0.1:${server.address().port}/${query}`);
+    await page.getByRole('button', {name: 'Consultar esta tentativa', exact: true}).click();
+    const card = page.locator('.studio-image-consent');
+    await card.getByText(`0 referências visuais. Formato ${summary}.`, {exact: true}).waitFor();
+    assert.equal(await card.getByText(/retrato 4:5/).count(), 0);
+    assert.deepEqual(calls, ['/api/studio/chat'], 'mostrar o formato não envia a imagem');
   });

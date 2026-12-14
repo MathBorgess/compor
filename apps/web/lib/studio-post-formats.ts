@@ -22,6 +22,11 @@ export function postFormatOption(format: PostFormat | undefined): PostFormatOpti
   return POST_FORMAT_OPTIONS.find(option => option.id === format) ?? POST_FORMAT_OPTIONS[0];
 }
 
+export function postFormatSummary(format: PostFormat | undefined): string {
+  const option = postFormatOption(format);
+  return `${option.label} ${option.ratioLabel}`;
+}
+
 export function clampFrameCount(format: PostFormat, count?: number): number {
   const option = postFormatOption(format);
   if (typeof count !== 'number' || !Number.isSafeInteger(count)) return option.defaultFrames;
