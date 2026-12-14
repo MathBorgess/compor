@@ -86,7 +86,7 @@ test('revisão local retém somente os slots sem aprovação e também cobre a r
  assert.deepEqual(result.images.map(item=>item.status),['completed','quality_held','quality_held']);
  assert.deepEqual(batch.calls.filter(call=>call[0]==='put').map(call=>call[1]),[body.imageIds[0]]);
  assert.equal(batch.calls.filter(call=>call[0]==='generate').length,3);
- const held=batch.calls.filter(call=>call[0]==='hold');
+ const held=batch.calls.filter(call=>call[0]==='hold').sort(([,leftId],[,rightId])=>leftId.localeCompare(rightId));
  const {rejectionDigests}=batch.calls.find(call=>call[0]==='reserve')[2];
  assert.deepEqual(held.map(([,id,proof,reason])=>[id,createHash('sha256').update(Buffer.from(proof,'hex')).digest('hex'),reason]),[
   [body.imageIds[1],rejectionDigests[1],'image_quality_inconclusive'],
