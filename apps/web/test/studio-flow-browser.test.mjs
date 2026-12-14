@@ -86,6 +86,43 @@ async function app(t){
  return{page,origin,session,errors,external,calls,revokedImages};
 }
 
+test('O editor atualiza o contador da legenda ao digitar e sinaliza o limite do Instagram', {skip:!existsSync(browserPath)}, async t => {
+ const {page,origin}=await app(t);
+ await page.goto(origin);
+ await page.getByRole('button',{name:'Projeto sintético Abrir projeto',exact:true}).click();
+ await page.getByRole('button',{name:'Criar novo post',exact:true}).click();
+ await openEditor(page);
+
+ const caption=page.getByRole('textbox',{name:'Legenda',exact:true});
+ const count=page.locator('.studio-caption-count');
+ assert.equal(await caption.inputValue(),'');
+ assert.equal(await count.textContent(),'0 / 2200 caracteres');
+ assert.equal(await count.getAttribute('data-status'),null);
+ assert.equal(await caption.getAttribute('aria-describedby'),await count.getAttribute('id'));
+
+ await caption.pressSequentially('Feira');
+ assert.equal(await count.textContent(),'5 / 2200 caracteres');
+ await caption.fill('x'.repeat(1999));
+ assert.equal(await count.getAttribute('data-status'),null);
+ await caption.press('End');
+ await caption.pressSequentially('!');
+ assert.equal(await count.textContent(),'2000 / 2200 caracteres · Próximo do limite do Instagram');
+ assert.equal(await count.getAttribute('data-status'),'near');
+
+ await caption.fill('x'.repeat(2200));
+ assert.equal(await count.getAttribute('data-status'),'near');
+ await caption.press('End');
+ await caption.pressSequentially('!');
+ assert.equal(await count.textContent(),'2201 / 2200 caracteres · Limite do Instagram excedido');
+ assert.equal(await count.getAttribute('data-status'),'over');
+ assert.equal((await caption.inputValue()).length,2201);
+ await caption.press('Backspace');
+ assert.equal(await count.getAttribute('data-status'),'near');
+ await caption.clear();
+ assert.equal(await count.textContent(),'0 / 2200 caracteres');
+ assert.equal(await count.getAttribute('data-status'),null);
+});
+
 test('Marcar área usa os pixels da imagem 16:9 dentro do post 4:5', {skip:!existsSync(browserPath), timeout:90000}, async t => {
  const {page,origin}=await app(t);
  await page.goto(origin);
