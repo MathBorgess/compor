@@ -17,13 +17,12 @@ import {updateWorkflow,conversationMessages,postIds,removePostFromList,prepareRe
 import {confirmComposerDraft,stageComposerReference} from '../lib/studio-composer-draft';
 import {createStudioJourneyController,type SaveDraftInput} from '../lib/studio-journey-controller';
 import StudioNavigation from './studio-navigation';
-import {postNameSchema,postNameText,type PostRecord} from '../lib/post-catalog';
+import {postNameSchema,type PostRecord} from '../lib/post-catalog';
 import PostSettings from './studio-post-settings';
-import FrameCountField from './frame-count-field';
 import {deleteStudioPost} from '../lib/studio-post-client';
 import ReferencePanel from './studio-reference-panel';
-import {addPostCriterion,decidePostCriterion,freezeCreationContext,conversationContext,effectiveReferences,postContext,postFormatOf,postTargetFrameCountOf,updatePostContext,selectScopedReference,setPostProductPhoto} from '../lib/studio-post-context';
-import {postFormatOption,POST_FORMAT_OPTIONS} from '../lib/studio-post-formats';
+import {addPostCriterion,decidePostCriterion,freezeCreationContext,conversationContext,effectiveReferences,postContext,postFormatOf,postTargetFrameCountOf,updatePostContext,selectScopedReference} from '../lib/studio-post-context';
+import {postFormatOption} from '../lib/studio-post-formats';
 import ContextStrip from "./context-strip";
 import ReferenceExploration from "./reference-exploration";
 import type { ExploredReference } from "../lib/reference-exploration-contract";
@@ -85,12 +84,10 @@ import {
 } from "../lib/studio-state.ts";
 import { createStudioTools, type StudioModelContext } from "../lib/studio-tools.ts";
 import StudioChat from "./studio-chat";
-import FirstPostComposer from "./first-post-composer";
+import {renderFirstPostComposer,useFirstPostComposer} from './first-post-composer-workspace';
 import {useFirstPostRequest} from "./use-first-post-request";
-import {useFirstPostGeneration} from './use-first-post-generation';
 import {useComposerAttempt} from './use-composer-attempt';
-import {composerMaterial,useComposerReferences} from './use-composer-references';
-import {composerDateConflict,postRequestTextIsValid,suggestFirstPostContext} from '../lib/first-post-intent';
+import {postRequestTextIsValid} from '../lib/first-post-intent';
 import StudioDialog from "./studio-dialog";
 import StudioLoading from "./studio-loading";
 import { rootRoute, useStudioRoute, type StudioRoute } from "../lib/studio-route";
@@ -487,12 +484,10 @@ function ProjectStudio({
   const [referenceWaits,setReferenceWaits]=useState<Record<string,boolean>>({});
   const reportReferenceWait=useCallback((conversationId:string,waiting:boolean)=>setReferenceWaits(current=>current[conversationId]===waiting?current:{...current,[conversationId]:waiting}),[]);
   const [referenceChatTarget,setReferenceChatTarget]=useState<HTMLDivElement|null>(null);
-  const [composerChatTarget,setComposerChatTarget]=useState<HTMLDivElement|null>(null);
   const [postSettingsOpen,setPostSettingsOpen]=useState(false);
   const [postRecords,setPostRecords]=useState<PostRecord[]>([]);
   const postRecordsRef=useRef<PostRecord[]>([]);postRecordsRef.current=postRecords;
   const [creatingPost,setCreatingPost]=useState(false),[deletingPost,setDeletingPost]=useState(false);
-  const [dateQuestion,setDateQuestion]=useState<{pieceId:string;message:string}|null>(null);
   const {request:initialPostRequest,stageRequest:stageFirstPostRequest}=useFirstPostRequest();
   const bootstrappedFirstPost=useRef(false);
   const [postDeleteTarget,setPostDeleteTarget]=useState<{pieceId:string;name:string}|null>(null),[postDeleteError,setPostDeleteError]=useState('');
@@ -640,10 +635,9 @@ function ProjectStudio({
     if(!s||!pieceId||!postRecords.some(post=>post.pieceId===pieceId&&post.deleted)||s.adjustments.some(turn=>turn.context.pieceId===pieceId&&!['completed','failed'].includes(turn.status)))return;
     local.change(value=>removePostFromList(value,pieceId));setStage('studio');
   },[postRecords,s?.selection?.pieceId,s?.adjustments]);
-  const composerReferences=useComposerReferences(draft?.pieceId);
-  const {busy:composerGenerating,isBusy:composerGenerationInProgress,notice:composerNotice,generate:runComposerGeneration,setNotice:setComposerPromptNotice}=useFirstPostGeneration(draft?.pieceId);
-  const composerCredential=useRef({source:credentialSource,epoch:credentialEpoch});
-  composerCredential.current={source:credentialSource,epoch:credentialEpoch};
+  const firstPostComposer=useFirstPostComposer({draft,local,currentReferenceScope,isStudioActive,credentialSource,credentialEpoch});
+  const {chatTarget:composerChatTarget,composerReferences,addComposerLink}=firstPostComposer;
+  const {isBusy:composerGenerationInProgress}=firstPostComposer.generation;
   const composerView=Boolean(s&&draft&&stage==='studio'&&s.workflow.phase==='ready'&&s.workflow.view==='compose');
   const inFirstComposer=composerView&&Boolean(s&&draft&&
     (onReturnToDraft||s.posts[draft.pieceId]?.composer||draft.baseVersion===0&&!base&&!conversationMessages(s,draft.pieceId).some(message=>message.role==='user')));
@@ -1578,13 +1572,6 @@ function ProjectStudio({
     await local.flush();
     if(await confirmCurrentComposer(target))await attachPendingComposerReference(target);
   }
-  async function verifyComposerSaving(pieceId:string,mode:'save'|'check') {
-    try{
-      if(await confirmCurrentComposer(pieceId,mode))await attachPendingComposerReference(pieceId);
-    }catch{
-      if(isStudioActive())setComposerPromptNotice({pieceId,message:'A referência está preservada. Consulte a seleção antes de continuar.'});
-    }
-  }
   async function storeSelectedReference(source:StudioReference['source'],file:File,target=referenceScope) {
     // A native file picker can deliver change while focus is revalidating the account.
     async function confirmTarget(){
@@ -2123,197 +2110,35 @@ function ProjectStudio({
     ['+ Benefício prático','Destacar um benefício prático imediato','Explique um ganho prático que a pessoa percebe logo no início com '+(s.brief.offer.trim()||'a oferta')+'.'],
     ['+ Últimas vagas','Chamada direta com urgência real','Convide quem acompanhou até aqui para garantir participação com condição clara.'],
   ];
-  const composerContext=draft?postContext(s,draft.pieceId):null;
-  const composerMaterials=draft?effectiveReferences(s,draft.pieceId):[];
-  const composerRecord=draft?s.posts[draft.pieceId]:undefined;
-  const pendingComposerReference=composerRecord?.composer?.pendingReference;
-  const pendingCatalog=Boolean(composerRecord?.composer?.pendingName);
-  const unlinkedReference=pendingComposerReference&&!composerMaterials.some(reference=>reference.id===pendingComposerReference.id)?pendingComposerReference:undefined;
-  const composerNameValid=!composerRecord?.composer||composerRecord.prepared||postNameSchema.safeParse(composerRecord.name).success;
-  const ownAttempt=Boolean(pendingPostAttempt||attempt.samePost&&attempt.hold);
-  const sameProposalScope=(hold:typeof attempt.hold)=>Boolean(hold?.kind==='references'&&hold.sameProject&&hold.pieceId===draft?.pieceId);
-  const canPauseForPost=(hold:typeof attempt.hold)=>hold?.screen==='running_with_lease'&&sameProposalScope(hold);
-  const originHold=!attempt.samePost&&!sameProposalScope(attempt.hold)?attempt.hold:null;
-  const proposalNeedsCheck=attempt.hold?.screen==='result_unknown'&&sameProposalScope(attempt.hold);
-  const otherPostOrigin=pendingTurn&&!pendingPostAttempt&&pendingTurn.context.conversationId!=='references'?pendingTurn.context.pieceId:null;
-  const dateChoices=dateQuestion?.pieceId===draft?.pieceId&&dateQuestion?.message===composerContext?.message&&composerContext?composerDateConflict(composerContext.message):null;
-  const originDestination=originHold||otherPostOrigin?{
-    projectId:originHold?.projectId??project.id,pieceId:originHold?originHold.pieceId??null:otherPostOrigin,
-  }:null;
-  const storedProductPhotoId=composerRecord?.productPhotoId;
-  const productPhotoId=composerMaterials.some(item=>item.id===storedProductPhotoId&&item.source&&'kind' in item.source&&item.source.kind==='local-upload')
-    ? storedProductPhotoId:undefined;
-  const manualComposer=()=>{
-    exploration.pause();
-    setExplorationRequested(false);
-    closeSettings();
-    setChatMinimized(false);
-    local.change(value=>updateWorkflow(value,{view:'studio'}));
-  };
-  const openComposerReferences=()=>{
-    if(!draft)return;
-    setReferenceScope(draft.pieceId);
-    setSettings('references','composer');
-  };
-  function updateComposerMessage(message:string) {
-    if(!draft)return;
-    if(!postRequestTextIsValid(message)){
-      setComposerPromptNotice({pieceId:draft.pieceId,message:'Use até 4.000 caracteres de texto, sem chaves de API.'});
-      return;
-    }
-    setComposerPromptNotice(null);
-    local.change(state=>updatePostContext(state,draft.pieceId,{message}));
+  async function stopExplorationForComposer() {
+    proposalRequest.current.sequence++;proposalRequest.current.pending=false;
+    setProposalCheck(null);setParallelGesture(null);
+    if(usingParallel)return (await parallel.pauseForPost())!=='unconfirmed';
+    legacyExploration.pause();
+    const status=await readSerialPendingState({storage:localStorage,userId,projectId:project.id,conversationId:referenceScope,fetchApi:authenticatedFetch});
+    if(status==='absent')return (await parallel.pauseForPost())!=='unconfirmed';
+    return ['completed','rejected','failed','quality_held','not_started'].includes(status);
   }
-  function addComposerLink(raw:string) {
-    if(!draft||!isStudioActive()||currentReferenceScope.current!==draft.pieceId)return false;
-    const url=URL.parse(raw.trim());
-    if(!url||!['https:','http:'].includes(url.protocol)||url.username||url.password||url.href.length>2048)return false;
-    const current=postContext(local.get(),draft.pieceId).message;
-    const line=`Referência: ${url.href}`;
-    if(current.split('\n').includes(line))return true;
-    const message=[current,line].filter(Boolean).join('\n');
-    if(!postRequestTextIsValid(message))return false;
-    local.change(state=>updatePostContext(state,draft.pieceId,{message}));
-    recordEvent('reference_added');
-    return true;
-  }
-  function suggestComposerContext() {
-    if(!s||!draft||!composerContext)return;
-    const patch=suggestFirstPostContext(composerContext.message,s.brief);
-    if(Object.keys(patch).length) {
-      local.change(state=>updateBrief(state,patch));
-      setComposerPromptNotice({pieceId:draft.pieceId,message:'Confira a oferta e o público extraídos do seu pedido.'});
-    } else setComposerPromptNotice({pieceId:draft.pieceId,message:'Você pode complementar a oferta e o público antes de gerar.'});
-  }
-  async function generateFromComposer(day?:string) {
-    if(!s||!draft||!composerContext||originHold||pendingTurn||unlinkedReference||!composerNameValid||!canGenerateFirstPost||referenceUploading)return;
-    if(!day&&composerDateConflict(composerContext.message)){
-      setDateQuestion({pieceId:draft.pieceId,message:composerContext.message});
-      return;
-    }
-    const pieceId=draft.pieceId;
-    const before=local.get();
-    setDateQuestion(null);
-    return runComposerGeneration({
-      scope:{pieceId,context:composerContext,expected:before,references:composerMaterials,proposal:composerReferences.picked,productPhotoId,...(day?{confirmedDecision:`O dia do evento que deve constar na arte e na legenda é ${day.toLowerCase()}.`}:{})},
-      canGenerate:canGenerateFirstPost&&!referenceUploading,
-      getState:session.get,isActive:isStudioActive,
-      isCurrentCredential:()=>composerCredential.current.source===credentialSource&&composerCredential.current.epoch===credentialEpoch,
-      async checkHold() {
-        const hold=await attempt.refreshHold();
-        if(!hold){
-          if(isStudioActive())setComposerPromptNotice({pieceId,message:'Não foi possível verificar as tentativas anteriores. Tente consultar novamente antes de gerar.'});
-          return false;
-        }
-        return hold.screen==='none'||canPauseForPost(hold);
-      },
-      confirmDraft:()=>confirmCurrentComposer(pieceId),
-      async stopExploration() {
-        proposalRequest.current.sequence++;proposalRequest.current.pending=false;
-        setProposalCheck(null);setParallelGesture(null);
-        if(usingParallel)return (await parallel.pauseForPost())!=='unconfirmed';
-        legacyExploration.pause();
-        const status=await readSerialPendingState({storage:localStorage,userId,projectId:project.id,conversationId:referenceScope,fetchApi:authenticatedFetch});
-        if(status==='absent')return (await parallel.pauseForPost())!=='unconfirmed';
-        return ['completed','rejected','failed','quality_held','not_started'].includes(status);
-      },
-      async commitProposal({imageId,file,ordinal},pieceId) {
-        await useGeneratedReference(imageId,file,ordinal,pieceId);
-        composerReferences.clear();
-      },
-      send(pieceId,instruction,onSettled) {
-        armFirstPostReview(pieceId);
-        closeSettings();
-        setExplorationRequested(false);
-        activateAI();
-        setChatMinimized(true);
-        stageFirstPostRequest({pieceId,credentialSource,credentialEpoch,expected:local.get(),getState:session.get,isActive:isStudioActive,instruction,onSettled(sent){
-          if(!sent)armFirstPostReview(current=>current===pieceId?null:current);
-          onSettled(sent);
-        }});
-      },
-    });
-  }
-  const composerBusy=composerGenerating||referenceUploading||creatingPost;
-  const openingAttempt=attempt.status==='checking';
-  const attemptRunning=composerGenerating||attempt.status==='running'||!attempt.status&&attempt.hold?.screen==='running_with_lease';
-  const retryCatalog=!pendingCatalog||Boolean(composerRecord?.composer?.checkedMissing);
-  async function consultComposerAttempt() {
-    if(!draft)return;
-    const {pieceId,baseVersion}=draft;
+  function sendComposerRequest(pieceId:string,instruction:string,onSettled:(sent:boolean)=>void) {
     armFirstPostReview(pieceId);
-    const result=await attempt.inspect();
-    if(result!=='completed'||baseVersion<1||base||!isStudioActive())return;
-    try{
-      const file=await canonicalImage(pieceId,baseVersion);
-      const selected=session.get()?.selection;
-      if(file&&isStudioActive()&&selected?.pieceId===pieceId&&selected.baseVersion===baseVersion)setBase(file);
-    }catch{if(isStudioActive())setNotice('Não foi possível recuperar a arte desta tentativa.');}
+    closeSettings();
+    setExplorationRequested(false);
+    activateAI();
+    setChatMinimized(true);
+    stageFirstPostRequest({pieceId,credentialSource,credentialEpoch,expected:local.get(),getState:session.get,isActive:isStudioActive,instruction,onSettled(sent){
+      if(!sent)armFirstPostReview(current=>current===pieceId?null:current);
+      onSettled(sent);
+    }});
   }
-  const composerIssue:Parameters<typeof FirstPostComposer>[0]['issue']=
-    draft&&(pendingCatalog||unlinkedReference)?{
-      title:creatingPost?'Salvando post…':'Salvamento a confirmar',
-      description:'Seu pedido e suas escolhas continuam no mesmo rascunho.',
-      inReferences:true,
-      action:{label:retryCatalog?'Confirmar salvamento':'Verificar salvamento',disabled:composerBusy,onClick:()=>{void verifyComposerSaving(draft.pieceId,retryCatalog?'save':'check');}},
-    }:ownAttempt?{
-      title:openingAttempt?'Consultando tentativa…':attemptRunning?'Geração em andamento':'Resultado a confirmar',
-      description:attempt.status==='action_required'?'Há uma decisão aguardando você. Veja os detalhes da conversa deste post.':
-        attempt.status==='unavailable'?'A consulta está indisponível por enquanto. A tentativa continua preservada.':undefined,
-      action:attempt.requestId?{label:'Consultar tentativa',onClick:()=>{void consultComposerAttempt();},disabled:openingAttempt||composerGenerating}:undefined,
-    }:proposalNeedsCheck?{
-      title:'Resultado das propostas a confirmar',
-      action:{label:'Consultar propostas',onClick:openComposerReferences},
-    }:originDestination?{
-      title:originHold?.screen==='running_with_lease'?'Há uma geração em andamento em outro post':'Há uma geração a confirmar em outro post',
-      description:originHold?[originHold.projectTitle,originHold.postTitle].filter(Boolean).join(' · '):otherPostOrigin?s.posts[otherPostOrigin]?.name:undefined,
-      action:{label:originDestination.pieceId?'Abrir tentativa':'Abrir projeto de origem',kind:'secondary',href:`/projetos/${originDestination.projectId}${originDestination.pieceId?`/posts/${originDestination.pieceId}`:''}`,onClick:()=>{void openAttempt(originDestination);}},
-    }:undefined;
-  const composer=draft&&composerContext&&inFirstComposer&&<FirstPostComposer
-    key={draft.pieceId}
-    heading={ownAttempt?postTitle:postIds(s).length===1?'Crie seu primeiro post':'Novo post'}
-    status={composerIssue?undefined:composerRecord?.prepared===false?'Rascunho neste navegador':'Em criação'}
-    postName={composerRecord?.composer?composerRecord.name:postTitle}
-    onPostNameChange={!pendingCatalog&&composerRecord?.prepared===false?name=>{if(postNameText.safeParse(name).success)changePreparation({name});}:undefined}
-    format={<div><label htmlFor="composer-post-format">Formato</label><select id="composer-post-format" value={activeFormat} disabled={composerBusy||ownAttempt} onChange={event=>{
-      const option=POST_FORMAT_OPTIONS.find(item=>item.id===event.target.value);
-      if(option)changePreparation({format:option.id,targetFrameCount:option.defaultFrames});
-    }}>{POST_FORMAT_OPTIONS.map(option=><option key={option.id} value={option.id}>{option.label} · {option.ratioLabel}</option>)}</select>
-    {activeFormatOption.multiFrame&&<FrameCountField format={activeFormat} value={postTargetFrameCountOf(s,draft.pieceId)} onChange={targetFrameCount=>changePreparation({targetFrameCount})}/>}
-    </div>}
-    previewRatio={activeFormatOption.ratioLabel}
-    readOnly={ownAttempt}
-    issue={composerIssue}
-    question={dateChoices&&!composerIssue?{prompt:'Qual dia vai na arte?',choices:dateChoices.map(day=>({label:day,onClick:()=>{void generateFromComposer(day);}}))}:undefined}
-    referenceSelectionPending={Boolean(unlinkedReference)}
-    chatDetails={ownAttempt||composerNotice?.recover||conversationMessages(s,draft.pieceId).length?<div className="guided-conversation" ref={setComposerChatTarget}/>:undefined}
-    message={composerContext.message} onMessageChange={updateComposerMessage}
-    offer={s.brief.offer} onOfferChange={offer=>{if(postRequestTextIsValid(offer))local.change(state=>updateBrief(state,{offer}));}}
-    audience={s.brief.audience} onAudienceChange={audience=>{if(postRequestTextIsValid(audience))local.change(state=>updateBrief(state,{audience}));}}
-    onSuggestContext={suggestComposerContext}
-    materials={[...composerMaterials,...(unlinkedReference?[unlinkedReference]:[])].map(reference=>composerMaterial(reference,references.find(item=>item.id===reference.id)?.url,productPhotoId)).concat(composerReferences.material?[composerReferences.material]:[])}
-    onRemoveMaterial={composerBusy?undefined:id=>{
-      if(id===composerReferences.picked?.imageId){composerReferences.clear();return;}
-      if(proposalsLocked){setComposerPromptNotice({pieceId:draft.pieceId,message:'Pause as propostas antes de retirar referências já selecionadas.'});return;}
-      void removeFile(id,draft.pieceId);
-    }}
-    onMaterialRoleChange={composerBusy?undefined:(id,role)=>{
-      if(role==='product'?composerMaterials.some(item=>item.id===id):productPhotoId===id)local.change(state=>setPostProductPhoto(state,draft.pieceId,role==='product'?id:null));
-    }}
-    referencesOpen={composerPanelOpen} onOpenReferences={openComposerReferences} onCloseReferences={closeSettings} references={referenceScope===draft.pieceId?<div inert={composerGenerating}>{renderReferencePanel(true)}</div>:null}
-    primaryAction={hasReadyArt&&hasReadyCaption?{label:'Revisar post',onClick:()=>nextStage('review')}:
-      {label:composerGenerating?'Preparando seu pedido…':parallel.pauseState==='unconfirmed'?'Consultar pausa e gerar':proposalsRunning?'Pausar propostas e gerar post':'Gerar post',
-        disabled:composerBusy||!composerContext.message.trim()||!composerNameValid||!canGenerateFirstPost,
-        onClick:()=>{void generateFromComposer();}}}
-    secondaryActions={<>
-      {onReturnToDraft&&<button type="button" className="studio-button-secondary" onClick={()=>{void returnToDraft();}}>Voltar ao rascunho</button>}
-      {!canUseProjectAI&&<button type="button" className="studio-button-secondary" onClick={()=>setSettings('ai')}>Escolher IA</button>}
-      {!ownAttempt&&<button type="button" className="studio-button-secondary studio-button-quiet" disabled={composerBusy} onClick={manualComposer}>{composerNotice?.recover?'Abrir conversa':'Abrir no editor'}</button>}
-    </>}
-    notice={composerNotice?.message??(!canGenerateFirstPost&&notice?notice:undefined)}
-    previewStatus={composerGenerating?'Preparando seu pedido…':undefined}
-    details={<ReviewDisclosureBadge compact />}
-  />;
+  const composer=draft&&inFirstComposer&&renderFirstPostComposer({
+    composer:firstPostComposer,s,draft,local,getState:session.get,projectId:project.id,attempt,pendingTurn,pendingPostAttempt,
+    referenceUploading,creatingPost,canGenerateFirstPost,canUseProjectAI,proposalsLocked,proposalsRunning,pauseUnconfirmed:parallel.pauseState==='unconfirmed',
+    referenceScope,composerPanelOpen,references,postTitle,activeFormat,activeFormatOption,changePreparation,readyForReview:hasReadyArt&&hasReadyCaption,isStudioActive,
+    stopExploration:stopExplorationForComposer,pauseExploration:()=>exploration.pause(),setExplorationRequested,send:sendComposerRequest,
+    armFirstPostReview,confirmCurrentComposer,attachPendingComposerReference,useGeneratedReference,removeFile,canonicalImage,
+    base,setBase,setNotice,notice,openAttempt,returnToDraft:onReturnToDraft?returnToDraft:undefined,setReferenceScope,setSettings,
+    closeSettings,setChatMinimized,renderReferencePanel,openReview:()=>nextStage('review'),
+  });
   const postPreparation=preparingPost&&(initialPost&&bootstrappedFirstPost.current&&creatingPost?<StudioLoading>Preparando seu primeiro post…</StudioLoading>:(
     <section className="studio-panel guided-question" aria-labelledby="post-preparation-title">
       <p className="studio-eyebrow">PREPARAR POST</p>
@@ -2458,7 +2283,7 @@ function ProjectStudio({
             uploadingArt={uploadingCarouselArt}
             hasLocalPreview={hasLocalPreview}
             onCompose={carouselRenderAvailable&&draft?.content.carouselPlan ? ()=>{void requestCarouselComposition(draft);} : undefined}
-            onCaptionChange={composerRecord?.composer?value=>{if(postRequestTextIsValid(value))journey.editDraft({field:'caption',value});}:undefined}
+            onCaptionChange={draft&&s.posts[draft.pieceId]?.composer?value=>{if(postRequestTextIsValid(value))journey.editDraft({field:'caption',value});}:undefined}
             onSave={() => {
               void saveCurrent().catch(() => setNotice('Não foi possível iniciar o salvamento desta versão.'));
             }}
