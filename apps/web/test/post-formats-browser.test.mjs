@@ -61,6 +61,86 @@ function readStoredZip(bytes) {
   return entries;
 }
 
+test('trocar de lâmina encerra a marcação de área da lâmina anterior', { timeout: 90000 }, async () => {
+  const page = await browser.newPage({ viewport: { width: 1440, height: 950 } });
+  await page.context().addCookies([sessionCookie(origin)]);
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  let projects = [];
+  await page.route('**/auth/session', route => route.fulfill({json:{state:'connected', userId:alice}}));
+  await page.route('**/api/**', route => {
+    const request = route.request(), {pathname:path} = new URL(request.url());
+    if (path === '/api/projects') {
+      if (request.method() === 'POST') projects = [{ id: project, title: request.postDataJSON().title, revision: 1 }];
+      return route.fulfill({ json: request.method() === 'POST' ? { project: projects[0] } : { projects } });
+    }
+    if (path === '/api/ai/credential-status') return route.fulfill({ json: { defaultAvailable: false } });
+    if (path === '/api/pieces') return route.fulfill({json:{versions:[], posts:[...catalog.records.values()]}});
+    return route.fulfill({ status: 503, json: { error: 'unexpected' } });
+  });
+  const catalog = await mockPostCatalog(page);
+  const button = name => page.getByRole('button', { name, exact: true });
+  const chip = position => page.locator('.studio-frame-chip').nth(position - 1);
+  const draftMark = page.locator('.studio-area-mark:not(.saved)');
+  const areaNote = page.getByLabel('O que deve mudar nesta área?', { exact: true });
+  try {
+    await page.goto(origin);
+    await page.getByLabel('Nome do projeto', { exact: true }).fill('Estúdio Editorial');
+    await button('Criar projeto e continuar').click();
+    await page.getByRole('heading', { name: 'Crie seu primeiro post', exact: true }).waitFor();
+    await button('Posts do projeto').click();
+    await button('Criar novo post').click();
+    await page.getByLabel('Nome do post', { exact: true }).fill('Carrossel marcado');
+    await page.getByRole('combobox', {name:'Formato', exact:true}).selectOption('carousel');
+    await page.getByLabel('Quantas lâminas no carrossel?', { exact: true }).fill('3');
+    await button('Abrir no editor').click();
+    await page.locator('.studio-badge-format', { hasText: 'Carrossel · 4:5' }).waitFor();
+
+    const pngs = await page.evaluate(() => {
+      const canvas = document.createElement('canvas');
+      canvas.width = 64;
+      canvas.height = 80;
+      const context = canvas.getContext('2d');
+      return ['#b12f87', '#2147bd'].map(color => {
+        context.fillStyle = color;
+        context.fillRect(0, 0, canvas.width, canvas.height);
+        return canvas.toDataURL('image/png').split(',')[1];
+      });
+    });
+    for (const position of [1, 2]) {
+      await chip(position).click();
+      const input = page.getByLabel('Imagem-base PNG ou JPEG', {exact:true});
+      if (!await input.isVisible()) await button('Imagem-base').click();
+      await input.setInputFiles({name:`lamina-${position}.png`, mimeType:'image/png', buffer:Buffer.from(pngs[position - 1], 'base64')});
+      await chip(position).getByText('Gerada', {exact:true}).waitFor();
+    }
+
+    await chip(1).click();
+    await button('Marcar área').click();
+    await areaNote.fill('Clarear o fundo da capa');
+    assert.equal(await draftMark.count(), 1);
+
+    await chip(2).click();
+    await page.getByRole('img', { name: 'Arte integral da lâmina 2', exact: true }).waitFor();
+    assert.equal(await button('Marcar área').getAttribute('aria-pressed'), 'false', 'o modo volta a Ver arte');
+    assert.equal(await draftMark.count(), 0, 'o retângulo da lâmina 1 não aparece na lâmina 2');
+    assert.equal(await areaNote.count(), 0, 'a observação da lâmina 1 não pode ser registrada na lâmina 2');
+
+    const art = await page.locator('.studio-post-frame').boundingBox();
+    await page.mouse.move(art.x + art.width * 0.2, art.y + art.height * 0.2);
+    await page.mouse.down();
+    await page.mouse.move(art.x + art.width * 0.6, art.y + art.height * 0.6);
+    await page.mouse.up();
+    assert.equal(await draftMark.count(), 0, 'arrastar sem Marcar área não desenha seleção');
+
+    await chip(1).click();
+    assert.equal(await draftMark.count(), 0);
+    assert.deepEqual(errors, []);
+  } finally {
+    await page.close();
+  }
+});
+
 test('formatos, Voz da marca e download completo do carrossel funcionam sem geração automática', { timeout: 90000 }, async () => {
   const page = await browser.newPage({ viewport: { width: 1440, height: 950 } });
   await page.context().addCookies([sessionCookie(origin)]);

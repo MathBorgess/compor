@@ -179,13 +179,16 @@ export default function StudioEditor({
     : 0;
 
   useEffect(() => {
-    setRegion(null);
     setAddedFields([]);
     setNewFieldLabel("");
-    setNote("");
     setError("");
     setGridView(false);
   }, [draft?.pieceId, draft?.baseVersion]);
+  useEffect(() => {
+    setMode("select");
+    setRegion(null);
+    setNote("");
+  }, [draft?.pieceId, draft?.baseVersion, activeFrame?.id]);
   useEffect(() => {
     if (format !== 'story') setSafeZones(false);
   }, [format]);
