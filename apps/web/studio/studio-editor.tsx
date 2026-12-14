@@ -156,7 +156,8 @@ export default function StudioEditor({
     [newFieldLabel, setNewFieldLabel] = useState(""),
     [openPanels, setOpenPanels] = useState<string[]>([]),
     [safeZones, setSafeZones] = useState(false),
-    [gridView, setGridView] = useState(false);
+    [gridView, setGridView] = useState(false),
+    [artSize, setArtSize] = useState<{ url: string; ratio: number } | null>(null);
 
   const orderedFrames = [...frames].sort((a, b) => a.position - b.position);
   const formatOption = postFormatOption(format);
@@ -166,8 +167,8 @@ export default function StudioEditor({
     ? (frameBlobs[activeFrame.id] ?? (activeFrame.position === 1 ? base : null))
     : base;
   const url = useObjectUrl(displayedBlob);
-  const frame = useRef<HTMLDivElement>(null),
-    start = useRef<{ x: number; y: number } | null>(null);
+  const artRatio = artSize?.url === url ? artSize.ratio : null;
+  const start = useRef<{ x: number; y: number } | null>(null);
   const approvalHint = useId(), panelId = useId();
   const visibleMarks = activeFrame
     ? marks.filter(mark => !mark.frameId || mark.frameId === activeFrame.id)
@@ -217,13 +218,13 @@ export default function StudioEditor({
     };
   }
   function down(event: PointerEvent<HTMLDivElement>) {
-    if (mode !== "area") return;
+    if (mode !== "area" || !event.isPrimary || event.button !== 0) return;
     event.currentTarget.setPointerCapture(event.pointerId);
     start.current = point(event);
     setRegion({ ...start.current, width: 0, height: 0 });
   }
   function move(event: PointerEvent<HTMLDivElement>) {
-    if (!start.current) return;
+    if (!start.current || !event.currentTarget.hasPointerCapture(event.pointerId)) return;
     const p = point(event),
       s = start.current;
     setRegion({
@@ -234,7 +235,7 @@ export default function StudioEditor({
     });
   }
   function finish(event: PointerEvent<HTMLDivElement>) {
-    if (!start.current) return;
+    if (!event.currentTarget.hasPointerCapture(event.pointerId)) return;
     move(event);
     start.current = null;
   }
@@ -341,22 +342,19 @@ export default function StudioEditor({
             </section>
           ) : (
             <div
-              ref={frame}
               data-format={format}
-              className={`studio-post-frame ${mode === "area" ? "is-marking" : ""}`}
-              onPointerDown={down}
-              onPointerMove={move}
-              onPointerUp={finish}
-              onPointerCancel={() => {
-                start.current = null;
-              }}
+              className="studio-post-frame"
               aria-label={activeFrame ? `Arte da lâmina ${activeFrame.position} de ${orderedFrames.length}` : "Arte integral do post"}
             >
               {url && (
                 <img
                   className="studio-post-base"
                   src={url}
+                  draggable={mode === "area" ? false : undefined}
                   alt={activeFrame ? `Arte integral da lâmina ${activeFrame.position}` : "Arte integral da versão selecionada"}
+                  onLoad={({ currentTarget: { naturalWidth, naturalHeight } }) => {
+                    if (naturalWidth && naturalHeight) setArtSize({ url, ratio: naturalWidth / naturalHeight });
+                  }}
                 />
               )}
               {!url && (
@@ -376,32 +374,42 @@ export default function StudioEditor({
                   <div className="studio-safe-zone-bottom"><span>Base reservada (resposta, legenda e áudio)</span></div>
                 </div>
               )}
-              {region && region.width > 0 && (
-                <div
-                  className="studio-area-mark"
-                  style={{
-                    left: `${region.x * 100}%`,
-                    top: `${region.y * 100}%`,
-                    width: `${region.width * 100}%`,
-                    height: `${region.height * 100}%`,
-                  }}
-                />
-              )}
-              {visibleMarks.map(
-                (mark) =>
-                  mark.kind === "area" && (
-                    <div
-                      key={mark.id}
-                      className="studio-area-mark saved"
-                      style={{
-                        left: `${mark.x * 100}%`,
-                        top: `${mark.y * 100}%`,
-                        width: `${mark.width * 100}%`,
-                        height: `${mark.height * 100}%`,
-                      }}
-                      title={mark.note}
-                    />
-                  ),
+              {artRatio !== null && (
+                <div className="studio-area-viewport">
+                  <div
+                    className={`studio-area-image ${mode === "area" ? "is-marking" : ""}`}
+                    style={{ width: `min(100cqw, ${artRatio * 100}cqh)`, aspectRatio: artRatio }}
+                    onPointerDown={down}
+                    onPointerMove={move}
+                    onPointerUp={finish}
+                    onLostPointerCapture={() => { start.current = null; }}
+                  >
+                    {region && region.width > 0 && (
+                      <div
+                        className="studio-area-mark"
+                        style={{
+                          left: `${region.x * 100}%`,
+                          top: `${region.y * 100}%`,
+                          width: `${region.width * 100}%`,
+                          height: `${region.height * 100}%`,
+                        }}
+                      />
+                    )}
+                    {visibleMarks.map(mark => mark.kind === "area" && (
+                      <div
+                        key={mark.id}
+                        className="studio-area-mark saved"
+                        style={{
+                          left: `${mark.x * 100}%`,
+                          top: `${mark.y * 100}%`,
+                          width: `${mark.width * 100}%`,
+                          height: `${mark.height * 100}%`,
+                        }}
+                        title={mark.note}
+                      />
+                    ))}
+                  </div>
+                </div>
               )}
             </div>
           )}
