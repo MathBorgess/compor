@@ -841,7 +841,7 @@ function ProjectStudio({
   });
   const versionBusy=saving||composingCarousel||uploadingCarouselArt;
   const inPostCatalog = s?.workflow.view==='posts';
-  const {activeFrameId,setActiveFrameId,frameBlobs,setFrameBlobs,visibleFrameBlobs,invalidateBaseLoad}=useStudioArtLoader({
+  const {activeFrameId,setActiveFrameId,setFrameBlobs,visibleFrameBlobs,invalidateBaseLoad}=useStudioArtLoader({
     draft,storage:local.storage,inPostCatalog,workingImage,canonicalImage,workingFrameImage,setBase,setNotice,
   });
   async function useBase({ blob, pieceId, version, frameId, assetId, creationContext }:ImageSelection) {
@@ -1589,10 +1589,8 @@ function ProjectStudio({
           ? `Revise e aprimore os textos das lâminas deste ${activeFormatOption.label.toLowerCase()} usando copy-na-imagem (gancho direct response na capa, complementos com continuidade e adequação ao meu perfil/tom). Proponha até 3 opções de gancho para a capa e ajustes nos complementos sem gerar imagem ainda.`
           : `Revise e aprimore o texto desta imagem (${activeFormatOption.label} ${activeFormatOption.ratioLabel}) usando copy-na-imagem com foco em gancho, direct response e adequação ao meu perfil/tom de voz. Proponha até 3 opções de gancho sem gerar imagem ainda.`);
       }}
-      onGenerateRemainingFrames={draft?.content.carouselPlan ? undefined : () => {
+      onGenerateRemainingFrames={draft?.content.carouselPlan ? undefined : pendingPositions => {
         if (!draft) return;
-        const pendingPositions = [...activeFrames].sort((a, b) => a.position - b.position).slice(1).filter(item => !frameBlobs[item.id]).map(item => item.position);
-        if (!pendingPositions.length) return;
         triggerChatAction(`A Lâmina 1 (âncora visual) está aprovada como referência de estilo. Gere a próxima lâmina pendente (${pendingPositions.join(', ')}) mantendo a coesão visual da Lâmina 1 e os textos revisados de cada lâmina.`);
       }}
       panels={[

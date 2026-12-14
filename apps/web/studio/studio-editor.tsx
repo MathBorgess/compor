@@ -136,7 +136,7 @@ export default function StudioEditor({
   onRemoveFrame?: (frameId: string) => void;
   onReorderFrame?: (fromIndex: number, toIndex: number) => void;
   onRefineCopy?: () => void;
-  onGenerateRemainingFrames?: () => void;
+  onGenerateRemainingFrames?: (pendingPositions: readonly number[]) => void;
   canTriggerAI?: boolean;
   hasLocalPreview?: boolean;
   onEdit?: (field: "headline" | "price" | "date" | "caption", value: string) => void;
@@ -177,9 +177,9 @@ export default function StudioEditor({
     : marks;
   const anchorFrame = isMultiFrame ? orderedFrames[0] : null;
   const anchorBlob = anchorFrame ? (frameBlobs[anchorFrame.id] ?? base) : null;
-  const remainingPendingCount = isMultiFrame
-    ? orderedFrames.slice(1).filter(item => !frameBlobs[item.id]).length
-    : 0;
+  const pendingPositions = isMultiFrame
+    ? orderedFrames.slice(1).filter(frame => !frameBlobs[frame.id]).map(frame => frame.position)
+    : [];
 
   useEffect(() => {
     setAddedFields([]);
@@ -446,14 +446,14 @@ export default function StudioEditor({
                 )}
               </div>
               {draft.content.carouselPlan&&<p className="studio-hint">Ajuste a quantidade de lâminas no plano da conversa.</p>}
-              {anchorBlob && remainingPendingCount > 0 && onGenerateRemainingFrames && (
+              {anchorBlob && pendingPositions.length > 0 && onGenerateRemainingFrames && (
                 <button
                   type="button"
                   className="studio-button"
                   disabled={!canTriggerAI}
-                  onClick={onGenerateRemainingFrames}
+                  onClick={() => onGenerateRemainingFrames(pendingPositions)}
                 >
-                  Gerar demais lâminas ({remainingPendingCount})
+                  Gerar demais lâminas ({pendingPositions.length})
                 </button>
               )}
             </div>
