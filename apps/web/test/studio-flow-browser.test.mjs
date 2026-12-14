@@ -86,6 +86,54 @@ async function app(t){
  return{page,origin,session,errors,external,calls,revokedImages};
 }
 
+test('Marcar área usa os pixels da imagem 16:9 dentro do post 4:5', {skip:!existsSync(browserPath), timeout:90000}, async t => {
+ const {page,origin}=await app(t);
+ await page.goto(origin);
+ await page.getByRole('button',{name:'Projeto sintético Abrir projeto',exact:true}).click();
+ await page.getByRole('button',{name:'Criar novo post',exact:true}).click();
+ await openEditor(page);
+ const png=await page.evaluate(()=>{
+  const canvas=document.createElement('canvas');
+  canvas.width=320;canvas.height=180;
+  const context=canvas.getContext('2d');
+  context.fillStyle='#efac63';context.fillRect(0,0,320,180);
+  return canvas.toDataURL('image/png').split(',')[1];
+ });
+ await chooseFiles(page,'Imagem-base PNG ou JPEG',{name:'paisagem.png',mimeType:'image/png',buffer:Buffer.from(png,'base64')});
+ const art=page.getByRole('img',{name:'Arte integral da versão selecionada',exact:true});
+ await art.evaluate(image=>image.decode());
+ await page.getByRole('button',{name:'Marcar área',exact:true}).click();
+ const box=await art.boundingBox();
+ const imageHeight=box.width*9/16;
+ const top=box.y+(box.height-imageHeight)/2;
+ const marginY=(box.y+top)/2;
+ assert.ok(top-box.y>10,'o post deixa uma margem acima da imagem');
+
+ await page.mouse.move(box.x+box.width*0.25,top+imageHeight*0.5);
+ await page.mouse.down();
+ await page.mouse.move(box.x+box.width*0.75,Math.ceil(top));
+ const yAtTop=Number(await page.getByLabel('Posição vertical',{exact:true}).inputValue());
+ await page.mouse.move(box.x+box.width*0.75,marginY);
+ await page.mouse.up();
+ await page.getByLabel('O que deve mudar nesta área?',{exact:true}).fill('Ajustar o topo da imagem');
+ await page.getByRole('button',{name:'Adicionar ao pedido',exact:true}).click();
+ const {marks:[mark]}=await eventually(()=>stored(page),value=>value?.marks?.length===1);
+ if(process.env.COMPOR_AREA_SCREENSHOT) await page.screenshot({path:process.env.COMPOR_AREA_SCREENSHOT});
+
+ assert.equal(yAtTop,0,'a borda superior visível da imagem corresponde a y=0');
+ assert.equal(mark.y,0,'arrastar para a margem não ultrapassa y=0');
+ assert.ok(Math.abs(mark.height-0.5)<0.01,'a altura é normalizada pela imagem');
+ const saved=await page.locator('.studio-area-mark.saved').boundingBox();
+ assert.ok(Math.abs(saved.y-top)<1,'a marca salva começa na borda da imagem');
+
+ await page.getByRole('button',{name:'Marcar área',exact:true}).click();
+ await page.mouse.move(box.x+box.width*0.2,marginY);
+ await page.mouse.down();
+ await page.mouse.move(box.x+box.width*0.8,top+imageHeight*0.75);
+ await page.mouse.up();
+ assert.equal(Number(await page.getByLabel('Posição vertical',{exact:true}).inputValue()),0.25,'um arrasto iniciado na margem não substitui a seleção');
+});
+
 test('Workspace preserva conversa, marcações e referências e exporta a arte integral sem chamada paga', {skip:!existsSync(browserPath),timeout:90000},async t=>{
  const {page,origin,session,errors,external,calls,revokedImages}=await app(t);
  await page.goto(origin);await page.getByRole('button',{name:'Projeto sintético Abrir projeto',exact:true}).click();await page.getByRole('button',{name:'Criar novo post',exact:true}).click();await openEditor(page);
@@ -115,7 +163,7 @@ test('Workspace preserva conversa, marcações e referências e exporta a arte i
  for(const [index,instruction] of ['Destacar esta região','Ajustar esta região'].entries()){
   await page.getByRole('button',{name:'Marcar área',exact:true}).click();
   await frame.scrollIntoViewIfNeeded();const rect=await frame.boundingBox();
-  await page.mouse.move(rect.x+40+index*10,rect.y+40);await page.mouse.down();await page.mouse.move(rect.x+140,rect.y+150,{steps:4});await page.mouse.up();
+  await page.mouse.move(rect.x+40+index*10,rect.y+rect.height*0.2);await page.mouse.down();await page.mouse.move(rect.x+140,rect.y+150,{steps:4});await page.mouse.up();
   await page.getByLabel('O que deve mudar nesta área?',{exact:true}).fill(instruction);
   await page.getByRole('button',{name:'Adicionar ao pedido',exact:true}).click();
  }

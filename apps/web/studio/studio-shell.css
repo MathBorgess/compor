@@ -248,8 +248,10 @@ form.studio-chat-composer { display: flex; align-items: center; gap: 12px; }
 .studio-canvas-tools button[aria-pressed='true'] { background: var(--studio-cobalt); border-color: var(--studio-cobalt); color: white; }
 .studio-canvas-tools > span { margin-left: auto; color: var(--studio-muted); font-size: 11px; }
 .studio-post-frame { position: relative; width: 320px; aspect-ratio: 4 / 5; overflow: hidden; border: 1px solid var(--studio-line); border-radius: 4px; background: var(--studio-cream); box-shadow: 0 6px 22px #2c2d2f12; }
-.studio-post-frame.is-marking { touch-action: none; cursor: crosshair; }
 .studio-post-base { display: block; position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+.studio-area-viewport { position: absolute; inset: 0; container-type: size; display: grid; place-items: center; pointer-events: none; }
+.studio-area-image { position: relative; overflow: hidden; }
+.studio-area-image.is-marking { pointer-events: auto; touch-action: none; cursor: crosshair; }
 .studio-area-mark { position: absolute; border: 2px solid var(--studio-cobalt); background: #123eab22; pointer-events: none; }
 .studio-area-mark.saved { border-style: dashed; background: #123eab14; }
 .studio-post-inspector { display: grid; gap: 14px; padding: 20px; border: 1px solid var(--studio-line); border-radius: 12px; background: white; }
