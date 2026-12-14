@@ -425,3 +425,72 @@ for (const action of ['Compartilhar / Salvar nas Fotos', 'Baixar PNG']) {
     assert.equal(await download.isEnabled(), true);
   });
 }
+
+test('Fallback de compartilhamento nativo reutiliza o PNG já preparado quando canShare recusa arquivos', { skip: !existsSync(browserPath) }, async t => {
+  const { outputFiles } = await build({
+    stdin: {
+      resolveDir: process.cwd(),
+      loader: 'tsx',
+      contents: `
+        import { createRoot } from 'react-dom/client';
+        import StudioReview from './studio/studio-review';
+
+        const canvas = document.createElement('canvas');
+        canvas.width = 40;
+        canvas.height = 40;
+        const context = canvas.getContext('2d');
+        context.fillStyle = '#234878';
+        context.fillRect(0, 0, 40, 40);
+        const base = await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg'));
+
+        window.pngPrep = { decodeCalls: 0, encodeCalls: 0, shareCalls: 0 };
+        const originalDecode = window.createImageBitmap.bind(window);
+        window.createImageBitmap = async (...args) => {
+          window.pngPrep.decodeCalls++;
+          if (window.failNextDecode) {
+            window.failNextDecode = false;
+            throw new Error('Falha transitória na decodificação.');
+          }
+          return originalDecode(...args);
+        };
+        const originalToBlob = HTMLCanvasElement.prototype.toBlob;
+        HTMLCanvasElement.prototype.toBlob = function (callback, type, ...rest) {
+          if (type === 'image/png') window.pngPrep.encodeCalls++;
+          return originalToBlob.call(this, callback, type, ...rest);
+        };
+        navigator.canShare = () => false;
+        navigator.share = async () => { window.pngPrep.shareCalls++; };
+
+        createRoot(document.body).render(<StudioReview title="Feira" draft={{ baseVersion: 1, content: {} }} base={base} />);
+      `,
+    },
+    jsx: 'automatic',
+    bundle: true,
+    format: 'esm',
+    write: false,
+  });
+  const browser = await chromium.launch({ executablePath: browserPath, headless: true });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  await page.setContent('<!doctype html>');
+  await page.addScriptTag({ type: 'module', content: outputFiles[0].text });
+
+  const share = page.getByRole('button', { name: 'Compartilhar / Salvar nas Fotos', exact: true });
+  const download = page.getByRole('button', { name: 'Baixar PNG', exact: true });
+
+  const [fallbackDownload] = await Promise.all([page.waitForEvent('download'), share.click()]);
+  assert.equal(fallbackDownload.suggestedFilename(), 'Feira-v1.png');
+  await page.getByText('Arte baixada.', { exact: true }).waitFor();
+  assert.deepEqual(await page.evaluate(() => window.pngPrep), { decodeCalls: 1, encodeCalls: 1, shareCalls: 0 });
+  assert.equal(await share.isEnabled(), true);
+  assert.equal(await download.isEnabled(), true);
+
+  await page.evaluate(() => {
+    window.pngPrep = { decodeCalls: 0, encodeCalls: 0, shareCalls: 0 };
+    window.failNextDecode = true;
+  });
+  const [retryDownload] = await Promise.all([page.waitForEvent('download'), share.click()]);
+  assert.equal(retryDownload.suggestedFilename(), 'Feira-v1.png');
+  await page.getByText('Arte baixada.', { exact: true }).waitFor();
+  assert.deepEqual(await page.evaluate(() => window.pngPrep), { decodeCalls: 2, encodeCalls: 1, shareCalls: 0 });
+});

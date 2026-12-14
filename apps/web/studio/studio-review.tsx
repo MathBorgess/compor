@@ -123,13 +123,13 @@ export default function StudioReview({
   const completeCarousel = isCarousel && availableFrames.length === orderedFrames.length;
   const coverUrl = useObjectUrl(isCarousel ? reviewFrames.find(([frame]) => frame.position === 1)?.[1] ?? null : null);
   const formatOption = postFormatOption(format);
-  const fileBase = `${sanitizeFileBase(downloadTitle)}-v${draft?.baseVersion}`;
   const caption = draft?.content.caption ?? '';
   const paragraphCount = caption ? caption.split(/\n\s*\n/).map(block => block.trim()).filter(Boolean).length : 0;
   const isSaved = Boolean(draft && !draft.dirty && !hasLocalPreview && draft.baseVersion >= 1);
   const isApproved = Boolean(isSaved && draft?.approval?.status === 'approved');
   const canNativeShare = typeof navigator !== 'undefined' && typeof navigator.share === 'function';
   const showNativeShare = canNativeShare && !isMultiFrame && Boolean(base);
+  const fileBase = draft ? `${sanitizeFileBase(downloadTitle)}-v${draft.baseVersion}` : '';
 
   useLayoutEffect(() => {
     setPostedLocal(false);
@@ -158,10 +158,6 @@ export default function StudioReview({
     return true;
   }
 
-  async function triggerPngDownload(blob: Blob, filename: string, current: number) {
-    return triggerDownload(await composeStudioPng({ base: blob }), filename, current);
-  }
-
   async function exportArt(prepare: (current: number, isCurrent: () => boolean) => Promise<void>, progress = "") {
     if (locked.current) return;
     const current = generation.current;
@@ -186,14 +182,14 @@ export default function StudioReview({
     });
   }
 
-  async function download() {
+  async function download(prepared?: Blob) {
     if (!draft || (isMultiFrame ? !availableFrames.length : !base)) return;
     await exportArt(async (current, isCurrent) => {
       if (isMultiFrame) {
         for (const [frame, blob] of availableFrames) {
-          if (!await triggerPngDownload(blob, frameFilename(fileBase, frame.position), current)) return;
+          if (!triggerDownload(await composeStudioPng({ base: blob }), frameFilename(fileBase, frame.position), current)) return;
         }
-      } else if (base && !await triggerPngDownload(base, `${fileBase}.png`, current)) {
+      } else if (base && !triggerDownload(prepared ?? await composeStudioPng({ base }), `${fileBase}.png`, current)) {
         return;
       }
       if (isCurrent()) {
@@ -244,12 +240,13 @@ export default function StudioReview({
 
   async function shareNative() {
     if (!base || !draft || !canNativeShare) return;
+    let prepared: Blob | undefined;
     let fallback = false;
     await exportArt(async (_, isCurrent) => {
       try {
-        const png = await composeStudioPng({ base });
+        prepared = await composeStudioPng({ base });
         if (!isCurrent()) return;
-        const file = new File([png], `${fileBase}.png`, { type: 'image/png' });
+        const file = new File([prepared], `${fileBase}.png`, { type: 'image/png' });
         if (navigator.canShare?.({ files: [file] })) {
           await navigator.share({ files: [file], title: downloadTitle, text: caption });
           if (!isCurrent()) return;
@@ -263,7 +260,7 @@ export default function StudioReview({
       }
       fallback = isCurrent();
     });
-    if (fallback) await download();
+    if (fallback) await download(prepared);
   }
 
   const statusBadge = postedLocal
@@ -388,7 +385,7 @@ export default function StudioReview({
           data-downloaded={downloaded ? 'true' : undefined}
           disabled={downloadDisabled || !draft}
           aria-describedby={isCarousel && !completeCarousel ? availabilityId : undefined}
-          onClick={isCarousel ? downloadCarousel : download}
+          onClick={() => { void (isCarousel ? downloadCarousel() : download()); }}
         >
           {downloadLabel}
         </button>
