@@ -9,6 +9,6 @@ export {
   instanceof, int, iso, literal, maxLength, maximum, minLength, minimum,
   nonnegative, null, nullable, number, object, optional, pipe, positive,
   record, refine, regex, strictObject, string, superRefine, transform, trim,
-  union, unknown, uuid,
+  union, unknown, url, uuid,
 } from 'zod/mini';
 export type * from 'zod/mini';

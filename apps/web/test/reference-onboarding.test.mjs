@@ -1,12 +1,32 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createReferenceOnboarding,createSupabaseReferenceOnboarding} from '../lib/reference-onboarding.ts';
+import {onboardingAction,onboardingStatus} from '../lib/reference-onboarding-contract.ts';
 import {createReferenceOnboardingHandler} from '../handlers/api/reference-onboarding/route.ts';
 
 const uuid = n => `00000000-0000-4000-8000-${String(n).padStart(12,'0')}`;
 const actor = {userId:uuid(1),token:'verified-user-token'};
 const appOrigin = 'https://compor.example';
 const now = '2026-12-14T10:00:00.000Z';
+
+test('onboarding schemas retain strict response validation and approval limits',()=>{
+  const status = {
+    needsOnboarding:true,nextStep:'review_soul_draft',activeConnections:[{id:uuid(2),provider:'local_mcp'}],
+    approvedCollections:1,analyzableItems:0,soulDraft:{version:'one',markdown:'draft'},activeSoul:null,
+    connectUrl:appOrigin+'/?reference-onboarding=1',
+  };
+  assert.deepEqual(onboardingStatus.parse(status),status);
+  for (const invalid of [
+    {approvedCollections:-1},{approvedCollections:2**53},{analyzableItems:0.5},{connectUrl:'/relative'},
+    {activeConnections:[{id:'invalid',provider:'local_mcp'}]},{soulDraft:{...status.soulDraft,extra:true}},
+  ]) assert.equal(onboardingStatus.safeParse({...status,...invalid}).success,false);
+
+  const approval = {action:'approve_collection',connectionId:uuid(2),externalId:'a'.repeat(200)};
+  assert.deepEqual(onboardingAction.parse(approval),approval);
+  for (const externalId of ['',approval.externalId+'a']) {
+    assert.equal(onboardingAction.safeParse({...approval,externalId}).success,false);
+  }
+});
 
 test('shared onboarding confirms with the connector, uses only approved evidence, and resumes the same draft',async()=>{
   const state = {connections:[],collections:[],items:[],souls:[]};
