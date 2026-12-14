@@ -289,11 +289,15 @@ export default function StudioReview({
 
   async function shareNative() {
     if (!base || !draft || !canNativeShare) return;
+    const current = generation.current;
+    const isCurrent = () => current === generation.current;
     try {
       const png = await composeStudioPng({ base });
+      if (!isCurrent()) return;
       const file = new File([png], `${sanitizeFileBase(downloadTitle)}-v${draft.baseVersion}.png`, { type: 'image/png' });
       if (navigator.canShare?.({ files: [file] })) {
         await navigator.share({ files: [file], title: downloadTitle, text: caption });
+        if (!isCurrent()) return;
         setDownloaded(true);
         if (caption) setCopied(true);
         setNotice("Arte compartilhada.");
@@ -302,7 +306,7 @@ export default function StudioReview({
     } catch (error) {
       if (error instanceof DOMException && error.name === 'AbortError') return;
     }
-    await download();
+    if (isCurrent()) await download();
   }
 
   const statusBadge = postedLocal
