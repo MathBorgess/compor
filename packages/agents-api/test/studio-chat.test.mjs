@@ -533,6 +533,34 @@ test('o pedido de post completo leva direção, arte e proteção de legenda aut
  assert.ok(compiled.endsWith(proposal.prompt));
  assert.doesNotMatch(compiled,promptSkill,'o compilador preserva a proposta e os textos literais em vez de anexar a skill');
 });
+test('pedido explícito de resposta sem ferramentas dispensa só o pacote de preparação de arte',async()=>{
+ const context={...body.context,pieceId:attemptId,offerFacts:[{id:request2,label:'Preço',value:'R$ 180',status:'confirmed'}]};
+ const suffix='Responda em uma frase curta, sem chamar ferramentas.';
+ const input={...body,context,message:'É melhor fotografar de perto ou de longe? '+suffix};
+ const followUp={...input,message:'É melhor usar luz lateral? '+suffix};
+ const f=fixture();
+ assert.equal((await nextTurn(f,input,followUp)).reused,true);
+ const {agent,input:messages}=f.calls.find(call=>call.method==='POST').body;
+ for(const skill of [promptSkill,directionSkill,instagramSkill])assert.doesNotMatch(agent.instructions,skill);
+ assert.match(agent.instructions,/post-feed-estatico\.v1/);
+ assert.match(agent.instructions,/offerFacts distingue confirmed/);
+ assert.match(agent.instructions,/essa chamada não inicia Images API/);
+ assert.deepEqual(JSON.parse(messages[0].content[0].text).context.offerFacts,context.offerFacts);
+ assert.deepEqual(agent.tools,AGENT_STUDIO_TOOLS);
+
+ const creation=await nextTurn(fixture(),input,{...input,message:'Faça uma arte para este post.'});
+ assert.equal(creation.reused,false);
+ for(const skill of [promptSkill,directionSkill,instagramSkill])assert.match(creation.call.body.agent.instructions,skill);
+});
+test('pedido textual com referência visual conserva a preparação de arte e a triagem',async()=>{
+ const f=fixture();
+ const input={...body,context:{...body.context,pieceId:attemptId,references:[{id:request2}]},
+  message:'Responda em texto, sem usar ferramentas.',referenceImages:visualImages};
+ assert.equal((await f.chat(request(input))).status,202);
+ const {instructions}=f.calls.find(call=>call.method==='POST').body.agent;
+ assert.match(instructions,promptSkill);
+ assert.ok(instructions.includes(visualTriageInstructions));
+});
 test('o servidor recusa fatos e resoluções adulterados antes de reservar ou chamar o fornecedor',async()=>{
  const fact={id:request2,label:'Preço',value:'R$ 180',status:'confirmed'};
  const base={...body.context,brief:{audience:'Público escolhido'},persona:{audience:'Público escolhido'}};
