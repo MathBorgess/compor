@@ -23,7 +23,7 @@ import {deleteStudioPost} from '../lib/studio-post-client';
 import ReferencePanel from './studio-reference-panel';
 import {addPostCriterion,decidePostCriterion,freezeCreationContext,conversationContext,effectiveReferences,postContext,postFormatOf,postTargetFrameCountOf,updatePostContext,selectScopedReference} from '../lib/studio-post-context';
 import {postFormatOption} from '../lib/studio-post-formats';
-import {postVersionStatus} from '../lib/studio-post-readiness';
+import {postVersionStatus,frameArt} from '../lib/studio-post-readiness';
 import ContextStrip from "./context-strip";
 import ReferenceExploration from "./reference-exploration";
 import type { ExploredReference } from "../lib/reference-exploration-contract";
@@ -612,12 +612,17 @@ function ProjectStudio({
   }
   stateRef.current = s;
   versionRef.current = versions;
+  const EXIT_SAVE_ERROR = "Não foi possível preservar o projeto antes de sair.";
+  const leaveWith = async (action: () => void) => {
+    try { await local.flush(); if (active.current) action(); }
+    catch { setNotice(EXIT_SAVE_ERROR); }
+  };
   useEffect(() => onRegisterLeaveGuard(project.id, async () => {
     try {
       if (!session.loading) await session.flush();
       return active.current;
     } catch {
-      setNotice("Não foi possível preservar o projeto antes de sair.");
+      setNotice(EXIT_SAVE_ERROR);
       return false;
     }
   }), [project.id, session.loading, session.flush, onRegisterLeaveGuard]);
@@ -722,7 +727,7 @@ function ProjectStudio({
   async function signOutSafely() {
     exploration.pause();
     try { if (!session.loading) await session.flush(); }
-    catch (error) { setNotice("Não foi possível preservar o projeto antes de sair."); throw error; }
+    catch (error) { setNotice(EXIT_SAVE_ERROR); throw error; }
     await onSignOut?.();
   }
   async function refreshVersions() {
@@ -852,7 +857,6 @@ function ProjectStudio({
       const scope={userId, projectId:project.id};
       if(local.get().drafts.find(item=>item.pieceId===pieceId&&item.baseVersion===version)?.content.carouselPlan)
         throw Error('Use a composição do carrossel para criar as lâminas deste plano.');
-      let shown=blob;
       if (frameId) {
         await storage.putDraftAsset({
           ...scope,
@@ -862,36 +866,27 @@ function ProjectStudio({
           frameId,
           file: blob,
         });
-        const targetDraft = local.get().drafts.find(item => item.pieceId === pieceId && item.baseVersion === version);
-        const targetFrame = targetDraft?.content.frames?.find(item => item.id === frameId);
-        if (targetFrame?.position === 1) {
-          if (assetId && version >= 1) {
-            const bound = await bindVersionImage({ projectId: project.id, pieceId, version, assetId });
-            if (bound === 'unknown') throw Error('vínculo indisponível');
-            if (bound === 'conflict') {
-              const existing = await storage.getDraftAsset(scope, { pieceId, baseVersion: version, kind: 'base' });
-              if (!existing) throw Error('imagem já vinculada');
-              shown = existing.file;
-            } else await cacheSavedImage(pieceId, version, blob);
-          } else {
-            await storage.putDraftAsset({ ...scope, pieceId, baseVersion: version, kind: version >= 1 ? 'preview' : 'base', file: blob });
-            if(version>=1)setPreviewVersions(current=>({...current,[`${pieceId}:${version}`]:true}));
-          }
+      }
+      const targetFrame = frameId
+        ? local.get().drafts.find(item => item.pieceId === pieceId && item.baseVersion === version)?.content.frames?.find(item => item.id === frameId)
+        : undefined;
+      let shown=blob;
+      if (!frameId || targetFrame?.position === 1) {
+        if(assetId&&version>=1){
+          const bound=await bindVersionImage({projectId:project.id, pieceId, version, assetId});
+          if(bound==='unknown')throw Error('vínculo indisponível');
+          if(bound==='conflict'){
+            const existing=await storage.getDraftAsset(scope,{pieceId, baseVersion:version, kind:'base'});
+            if(!existing)throw Error('imagem já vinculada');
+            shown=existing.file;
+          }else await cacheSavedImage(pieceId, version, blob);
+        }else{
+          await storage.putDraftAsset({...scope, pieceId, baseVersion:version, kind:version>=1?'preview':'base', file:blob});
+          if(version>=1)setPreviewVersions(current=>({...current,[`${pieceId}:${version}`]:true}));
         }
-        if (targetDraft && targetFrame && assetId) {
-          local.change(value => updateDraftFrame(value, { pieceId, baseVersion: version, frameId, patch: { assetId } }));
-        }
-      } else if(assetId&&version>=1){
-        const bound=await bindVersionImage({projectId:project.id, pieceId, version, assetId});
-        if(bound==='unknown')throw Error('vínculo indisponível');
-        if(bound==='conflict'){
-          const existing=await storage.getDraftAsset(scope,{pieceId, baseVersion:version, kind:'base'});
-          if(!existing)throw Error('imagem já vinculada');
-          shown=existing.file;
-        }else await cacheSavedImage(pieceId, version, blob);
-      }else{
-        await storage.putDraftAsset({...scope, pieceId, baseVersion:version, kind:version>=1?'preview':'base', file:blob});
-        if(version>=1)setPreviewVersions(current=>({...current,[`${pieceId}:${version}`]:true}));
+      }
+      if (frameId && targetFrame && assetId) {
+        local.change(value => updateDraftFrame(value, { pieceId, baseVersion: version, frameId, patch: { assetId } }));
       }
       if(local.get().drafts.some(item=>item.pieceId===pieceId&&item.baseVersion===version)){
         local.change(value=>freezeCreationContext(value,pieceId,version,creationContext??{postContext:postContext(value,pieceId),references:[]}));
@@ -1115,15 +1110,13 @@ function ProjectStudio({
           if(!source)return {status:'absent'};
           const link=frameLookup??await lookupVersionImage({projectId,pieceId,version});
           if(link.status==='unknown')return {status:'unknown'};
-          if(link.status==='disabled')return {status:'ready',publish:async savedVersion=>{
-            if(!isStudioActive())return 'unknown';
-            await cacheSavedImage(pieceId,savedVersion,source.file);
-            return 'published';
-          }};
-          if(link.status==='enabled'&&link.assetId){
-            const query=new URLSearchParams({projectId,pieceId,version:String(version),assetId:link.assetId});
+          const assetId=link.status==='enabled'?link.assetId:null;
+          if(link.status==='disabled'||assetId){
+            const query=assetId
+              ? new URLSearchParams({projectId,pieceId,version:String(version),assetId})
+              : null;
             return {status:'ready',publish:async savedVersion=>{
-              const file=await fetchPrivateImage(query,{fetch:authenticatedFetch,signal:AbortSignal.timeout(30000)});
+              const file=query?await fetchPrivateImage(query,{fetch:authenticatedFetch,signal:AbortSignal.timeout(30000)}):source.file;
               if(!isStudioActive())return 'unknown';
               await cacheSavedImage(pieceId,savedVersion,file);
               return 'published';
@@ -1829,13 +1822,29 @@ function ProjectStudio({
   const postVersionLabel=versionStatus==='approved'?"★ Pronto para postar":isCleanSaved?`Salvo · v${draft?.baseVersion}`:draft?.creationContext?.explorationSource?"v0 · Em criação":"Em criação";
   const hasReadyArt=Boolean(base||(activeFrames.length>0&&activeFrames.every(frame=>Boolean(visibleFrameBlobs[frame.id]))));
   const hasReadyCaption=Boolean(draft?.content.caption?.trim());
+  const [,isMultiFrame,,,,availableFrames]=frameArt(activeFormat,activeFrames,visibleFrameBlobs,base,draft?.content);
+  const readySlides=availableFrames.length;
+  const artLabel=isMultiFrame?`${readySlides}/${activeFrames.length} lâminas prontas`:'Arte';
+  const artDone=isMultiFrame?readySlides===activeFrames.length:hasReadyArt;
   // ADR 0056: nome do post, versão e ações ficam no topo do próprio post; a barra superior é fixa.
   const artwork=(<div className="studio-post-workspace">
           <div className="studio-post-workspace-header">
-            <div className="studio-post-identity"><h2 title={postTitle}>{postTitle}</h2><span className="studio-badge" data-status={versionStatus}>{postVersionLabel}</span>{draft&&<span className="studio-badge studio-badge-format">{activeFormatOption.label} · {activeFormatOption.ratioLabel}</span>}<span className="studio-readiness-pills" aria-label="Prontidão do post"><span data-done={hasReadyArt?'true':undefined}>{hasReadyArt?'✓':'○'} Arte</span><span data-done={hasReadyCaption?'true':undefined}>{hasReadyCaption?'✓':'○'} Legenda</span><span data-done={isCleanSaved?'true':undefined}>{isCleanSaved?'✓':'○'} Salvo</span></span></div>
-            <div className="studio-post-actions" role="toolbar" aria-label="Ações deste post"><button type="button" className="studio-button-secondary" aria-label="Escolher mais referências" title="Escolher mais referências" onClick={()=>{setReferenceScope(draft?.pieceId??'references');setDrawer(null);setSettings('references','post');}}><StudioIcon name="references" size={16} strokeWidth={1.8}/>Referências</button>
-            <button type="button" className="studio-button-secondary" aria-label="Configurações do Post" title="Configurações do Post" onClick={()=>setPostSettingsOpen(true)}><StudioIcon name="settings" size={16} strokeWidth={1.8}/>Configurações</button>
-            <button type="button" className="studio-button-secondary" aria-label="Revisar post" title="Revisar post" disabled={s.workflow.view==='prepare-post'} onClick={()=>nextStage('review')}><StudioIcon name="eye" size={16} strokeWidth={1.8}/>Revisar</button>
+            <div className="studio-post-identity"><h2 title={postTitle}>{postTitle}</h2><span className="studio-badge" data-status={versionStatus}>{postVersionLabel}</span>{draft&&<span className="studio-badge studio-badge-format">{activeFormatOption.label} · {activeFormatOption.ratioLabel}</span>}
+              <span className="studio-readiness-pills" aria-label="Prontidão do post">
+                {([[artLabel,artDone],['Legenda',hasReadyCaption],['Salvo',isCleanSaved]] as const).map(([label,done])=>
+                  <span key={label} data-done={done||undefined}>{done?'✓':'○'} {label}</span>)}
+              </span>
+            </div>
+            <div className="studio-post-actions" role="toolbar" aria-label="Ações deste post">
+            {([
+              ['references','Escolher mais referências','Referências',()=>{setReferenceScope(draft?.pieceId??'references');setDrawer(null);setSettings('references','post');}],
+              ['settings','Configurações do Post','Configurações',()=>setPostSettingsOpen(true)],
+              ['eye','Revisar post','Revisar',()=>nextStage('review'),s.workflow.view==='prepare-post'],
+            ] as const).map(([icon,label,text,onClick,disabled])=>(
+              <button key={icon} type="button" className="studio-button-secondary" aria-label={label} title={label} onClick={onClick} disabled={disabled}>
+                <StudioIcon name={icon} size={16} strokeWidth={1.8}/>{text}
+              </button>
+            ))}
             <button type="button" className="studio-button" data-save-state={saving?'saving':isCleanSaved?'saved':'unsaved'} aria-label={saving?undefined:'Salvar versão'} aria-describedby={compositionPending?'studio-carousel-save-hint':undefined} title="Salvar versão" disabled={versionBusy||compositionPending||isCleanSaved||s.workflow.view==='prepare-post'} onClick={()=>{void saveCurrent();}}><StudioIcon name="version" size={16} strokeWidth={1.8}/>{saving?'Salvando…':isCleanSaved?`Salvo · v${draft?.baseVersion} ✓`:'Salvar'}</button></div></div>
 
           {compositionPending&&<p id="studio-carousel-save-hint" className="studio-hint">{carouselSaveHint}</p>}
@@ -2036,12 +2045,8 @@ function ProjectStudio({
       onOpenProfile={()=>{exploration.pause();setExplorationRequested(false);onOpenProfile();}}
       canOpenStudio
       onTabChange={() => {setDrawer(null);nextStage("studio");}}
-      onNewProject={async () => {try {await local.flush();if(active.current) onCreateNew();} catch {setNotice("Não foi possível preservar o projeto antes de sair.");}}}
-      onNavigate={async value => {
-        if(value !== "projects") return nextStage(value);
-        try {await local.flush();if(active.current) onBack();}
-        catch {setNotice("Não foi possível preservar o projeto antes de sair.");}
-      }}
+      onNewProject={() => leaveWith(onCreateNew)}
+      onNavigate={value => value === "projects" ? leaveWith(onBack) : nextStage(value)}
       navigationLocked={proposalsLocked&&!composerPanelOpen}
       sidebar={!preparing?<StudioNavigation locked={proposalsLocked&&!composerPanelOpen} projectTitle={projectDetails.title} onRenameProject={renameProject} actions={[
         {id:'posts',label:'Posts do projeto',disabled:creatingPost||deletingPost,onClick:showPosts,current:!currentSettings&&s.workflow.view==='posts'&&stage==='studio'},

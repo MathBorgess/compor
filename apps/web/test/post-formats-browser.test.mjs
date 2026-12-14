@@ -213,6 +213,7 @@ test('formatos, Voz da marca e download completo do carrossel funcionam sem gera
   const catalog = await mockPostCatalog(page);
 
   const button = name => page.getByRole('button', { name, exact: true });
+  const artBadge = (name, target = page) => target.locator('.studio-readiness-pills').getByText(name, {exact:true});
   try {
     await page.goto(origin);
     await page.getByLabel('Nome do projeto', { exact: true }).fill('Estúdio Editorial');
@@ -239,6 +240,7 @@ test('formatos, Voz da marca e download completo do carrossel funcionam sem gera
     await button('Abrir no editor').click();
 
     await page.locator('.studio-badge-format', { hasText: 'Carrossel · 4:5' }).waitFor();
+    await artBadge('○ 0/4 lâminas prontas').waitFor();
     assert.equal(await page.locator('.studio-frame-chip').count(), 4);
     await button('+ Lâmina').click();
     assert.equal(await page.locator('.studio-frame-chip').count(), 5);
@@ -268,12 +270,15 @@ test('formatos, Voz da marca e download completo do carrossel funcionam sem gera
         return canvas.toDataURL('image/png').split(',')[1];
       });
     });
-    async function uploadFrame(position) {
-      const frame = page.locator('.studio-frame-chip').nth(position - 1);
-      await frame.click();
+    async function uploadArt(position = 1) {
       const input = page.getByLabel('Imagem-base PNG ou JPEG', {exact:true});
       if (!await input.isVisible()) await button('Imagem-base').click();
       await input.setInputFiles({name:`lamina-${position}.png`, mimeType:'image/png', buffer:Buffer.from(assets[position - 1], 'base64')});
+    }
+    async function uploadFrame(position) {
+      const frame = page.locator('.studio-frame-chip').nth(position - 1);
+      await frame.click();
+      await uploadArt(position);
       await frame.getByText('Gerada', {exact:true}).waitFor();
     }
     async function assertSecondFramePreview() {
@@ -295,6 +300,8 @@ test('formatos, Voz da marca e download completo do carrossel funcionam sem gera
       }
     }
     await uploadFrame(1);
+    await artBadge('○ 1/5 lâminas prontas').waitFor();
+    assert.equal(await artBadge('○ 1/5 lâminas prontas').getAttribute('data-done'), null);
     await button('Revisar post').click();
     const archiveButton = button('Baixar carrossel em ZIP');
     assert.equal(await archiveButton.isDisabled(), true);
@@ -317,6 +324,8 @@ test('formatos, Voz da marca e download completo do carrossel funcionam sem gera
 
     await button('Pedir ajuste no estúdio').click();
     for (const position of [5, 2, 4, 3]) await uploadFrame(position);
+    await artBadge('✓ 5/5 lâminas prontas').waitFor();
+    assert.equal(await artBadge('✓ 5/5 lâminas prontas').getAttribute('data-done'), 'true');
     await t.test('Ver arte amplia a segunda lâmina do carrossel, não a capa', async () => {
       await page.locator('.studio-frame-chip').nth(1).click();
       await assertSecondFramePreview();
@@ -378,7 +387,14 @@ test('formatos, Voz da marca e download completo do carrossel funcionam sem gera
     try {
       await fresh.context().addCookies([sessionCookie(origin)]);
       await installRoutes(fresh);
+      const failedFrame = savedPost.content.frames.find(frame => frame.position === 3);
+      const failedFrameUrl = url => url.pathname === '/api/images' && url.searchParams.get('assetId') === failedFrame.assetId;
+      await fresh.route(failedFrameUrl, route => route.fulfill({status:503, json:{error:'unavailable'}}));
       await fresh.goto(`${origin}/projetos/${project}/posts/${savedPost.piece_id}`);
+      await artBadge('○ 4/5 lâminas prontas', fresh).waitFor();
+      await fresh.unroute(failedFrameUrl);
+      await fresh.reload();
+      await artBadge('✓ 5/5 lâminas prontas', fresh).waitFor();
       const open = fresh.getByRole('button', {name:'Revisar post', exact:true});
       await open.waitFor();
       const minimize = fresh.getByRole('button', {name:'Minimizar conversa', exact:true});
@@ -404,12 +420,15 @@ test('formatos, Voz da marca e download completo do carrossel funcionam sem gera
     await button('Abrir no editor').click();
 
     await page.locator('.studio-badge-format', { hasText: 'Story · 9:16' }).waitFor();
+    await artBadge('○ Arte').waitFor();
     assert.equal(await page.locator('.studio-post-frame').getAttribute('data-format'), 'story');
     assert.equal(await page.locator('.studio-safe-zones').count(), 0);
     await button('Guia de áreas seguras').click();
     assert.equal(await page.locator('.studio-safe-zones').count(), 1);
     await button('Guia de áreas seguras').click();
     assert.equal(await page.locator('.studio-safe-zones').count(), 0);
+    await uploadArt();
+    await artBadge('✓ Arte').waitFor();
 
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'sem rolagem horizontal');
 
@@ -418,10 +437,26 @@ test('formatos, Voz da marca e download completo do carrossel funcionam sem gera
       await button('Criar novo post').click();
       await page.getByLabel('Nome do post', {exact:true}).fill('Coleção de luz natural');
       await page.getByRole('combobox', {name:'Formato', exact:true}).selectOption('collection');
+      await page.getByLabel('Quantas fotos na coleção?', {exact:true}).fill('2');
       await button('Abrir no editor').click();
       await page.locator('.studio-badge-format', {hasText:'Coleção · 4:5'}).waitFor();
+      await artBadge('○ 0/2 lâminas prontas').waitFor();
       await uploadFrame(2);
+      await artBadge('○ 1/2 lâminas prontas').waitFor();
       await assertSecondFramePreview();
+      await uploadFrame(1);
+      await artBadge('✓ 2/2 lâminas prontas').waitFor();
+    });
+    await t.test('post único mantém o indicador de arte', async () => {
+      await button('Posts do projeto').click();
+      await button('Criar novo post').click();
+      await page.getByLabel('Nome do post', {exact:true}).fill('Post de luz natural');
+      await page.getByRole('combobox', {name:'Formato', exact:true}).selectOption('single');
+      await button('Abrir no editor').click();
+      await page.locator('.studio-badge-format', {hasText:'Post único · 4:5'}).waitFor();
+      await artBadge('○ Arte').waitFor();
+      await uploadArt();
+      await artBadge('✓ Arte').waitFor();
     });
     assert.equal(calls.some(path => path === '/api/studio/chat' || path === '/api/agent/image'), false, 'trocar formato e editar não gera imagem automaticamente');
     assert.deepEqual(errors, []);
