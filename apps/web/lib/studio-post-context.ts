@@ -1,7 +1,7 @@
 import {proposeCriterion,decideCriterion} from './studio-direction.ts';
 import type {CreativeCriterion,CreativeDecision,PostContext,StudioReference,StudioState} from './studio-domain.ts';
 import {changeStudioState,StudioStateError} from './studio-state.ts';
-import {emptyPostSettings} from './studio-post-projection.ts';
+import {effectiveReferences,emptyPostSettings} from './studio-post-projection.ts';
 
 export {conversationContext,conversationDirection,effectiveReferences,emptyPostSettings,postContext,postFormatOf,postTargetFrameCountOf,validatePostSettings} from './studio-post-projection.ts';
 
@@ -36,6 +36,15 @@ export function unselectScopedReference(state:StudioState,id:string,scope='refer
     // Keep shared blobs and immutable attempt snapshots; detach only this selection.
     const used=next.projectReferenceIds.includes(id)||Object.values(next.posts).some(post=>post.referenceIds.includes(id))||[next.direction,...Object.values(next.posts).map(post=>post.direction)].some(direction=>direction.criteria.some(item=>item.example.referenceId===id||item.counterexample.referenceId===id));
     if(!used){next.references=next.references.filter(item=>item.id!==id);for(const post of Object.values(next.posts))post.excludedReferenceIds=post.excludedReferenceIds.filter(value=>value!==id);}
+    for(const [pieceId,post] of Object.entries(next.posts))if(post.productPhotoId===id&&!effectiveReferences(next,pieceId).some(item=>item.id===id))delete post.productPhotoId;
+  });
+}
+export function setPostProductPhoto(state:StudioState,pieceId:string,referenceId:string|null) {
+  return changeStudioState(state,next=>{
+    const post=settings(next,pieceId);
+    if(referenceId===null){delete post.productPhotoId;return;}
+    if(!effectiveReferences(next,pieceId).some(item=>item.id===referenceId))throw new StudioStateError();
+    post.productPhotoId=referenceId;
   });
 }
 export function freezeCreationContext(state:StudioState,pieceId:string,baseVersion:number,context:NonNullable<StudioState['drafts'][number]['creationContext']>) {

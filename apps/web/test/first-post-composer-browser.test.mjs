@@ -287,7 +287,12 @@ for (const variant of [
 
   const role = composer.getByRole('combobox', { name: `Papel da imagem ${uploadName}`, exact: true });
   assert.equal(await role.inputValue(), 'reference');
-  if (variant.usePhoto) await role.selectOption('product');
+  if (variant.usePhoto) {
+    await role.selectOption('product');
+    await page.reload();
+    await message.waitFor();
+    assert.equal(await role.inputValue(), 'product', 'a foto do produto continua marcada após recarregar');
+  }
   await composer.getByRole('button', { name: 'Gerar post', exact: true }).click();
   await page.getByText(reply, { exact: true }).waitFor({ state: 'attached' });
   assert.equal(chats.length, 1);
