@@ -401,7 +401,7 @@ export default function StudioReview({
             {paragraphCount} {paragraphCount === 1 ? 'parágrafo' : 'parágrafos'} · {caption.length} / {IG_CAPTION_LIMIT} caracteres
           </p>
           {onCaptionChange&&editingCaption
-            ? <label>Legenda<textarea rows={5} maxLength={4000} value={caption} onChange={event=>onCaptionChange(event.target.value)} /></label>
+            ? <label>Legenda<textarea autoFocus rows={5} maxLength={4000} value={caption} onChange={event=>onCaptionChange(event.target.value)} /></label>
             : caption && <p className="studio-review-caption">{caption}</p>}
           {onCaptionChange&&<button type="button" className="studio-button-secondary" onClick={()=>setEditingCaption(value=>!value)}>{editingCaption?'Concluir edição':'Editar legenda'}</button>}
         </div>

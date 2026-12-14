@@ -120,6 +120,17 @@ async function openCaptionReview(t, initialCaption) {
   };
 }
 
+for (const initialCaption of ['', 'Legenda original']) {
+  test(`Abrir a edição foca a legenda ${initialCaption ? 'existente' : 'vazia'}`, { skip: !existsSync(browserPath) }, async t => {
+    const { page, button, caption } = await openCaptionReview(t, initialCaption);
+    await button('Editar legenda').click();
+    assert.equal(await caption.evaluate(element => element === document.activeElement), true);
+    await page.keyboard.press('End');
+    await page.keyboard.insertText('!');
+    assert.equal(await caption.inputValue(), `${initialCaption}!`);
+  });
+}
+
 test('Revisão permite escrever uma legenda inicialmente vazia', { skip: !existsSync(browserPath) }, async t => {
   const { page, button, caption, capture } = await openCaptionReview(t, '');
   await capture('legenda-vazia');
