@@ -189,6 +189,13 @@ function validateImages(images){
 function asksForTextWithoutTools(message){
  return /(?:^|\?\s+)responda\b[^.!?\r\n]{0,160},\s*sem (?:chamar|usar) ferramentas(?:,[^.!?\r\n]*)?[.!]?\s*$/iu.test(message);
 }
+const frameTools=new Set(['compor_definir_plano_laminas','compor_editar_lamina']);
+const toolsWithoutFrames=AGENT_STUDIO_TOOLS.filter(tool=>!frameTools.has(tool.name));
+function toolsForTurn(postFormat,message){
+ return postFormat==='carousel'||postFormat==='collection'||
+  /(?<![\p{L}\p{N}])(?:carross[eé]is|carrossel|carousels?|slides?|l[aâ]minas?|coleç(?:ão|ões)|collections?)(?![\p{L}\p{N}])/iu.test(message.normalize('NFC'))
+  ?AGENT_STUDIO_TOOLS:toolsWithoutFrames;
+}
 async function turnInstructions(body,{automatic,hasLinks,quick,skillBundle}){
  const selectedInContext=Array.isArray(body.context.references)?body.context.references:[];
  const hasReferences=body.visualImages?.length>0||body.referenceImages.some(image=>
@@ -223,7 +230,7 @@ function headers(key,extra={}){return{Authorization:`Bearer ${key}`,'OpenAI-Beta
 
 /** A request submits one event or reads the managed turn. No application agent loop. */
 export function createStudioChatHandlers({appOrigin,resolveActor,ownsProject,ownsVersion,verifyDurableResult,searchApprovedReferences,selectedVisualsEnabled=false,selectedVisualsRequired=selectedVisualsEnabled,authorizeVisualInput,prepareVisualAuthority,checkVisualAuthority,store,attempts,usage,bindings,studioBindings,onEvent,fetch:fetchApi=globalThis.fetch,readPages=readUserPages,now=Date.now}={}){
- const agentTools=typeof searchApprovedReferences==='function'?[...AGENT_STUDIO_TOOLS,SEARCH_APPROVED_REFERENCES_TOOL]:AGENT_STUDIO_TOOLS;
+ const approvedReferenceSearchEnabled=typeof searchApprovedReferences==='function';
  function diagnostic(requestId,phase){
   const startedAt=now(),d={requestId,phase};
   d.emit=(name,extra={})=>{
@@ -515,14 +522,16 @@ export function createStudioChatHandlers({appOrigin,resolveActor,ownsProject,own
    const hasLinks=!automatic&&extractUserUrls(body.message).length>0;
    const sourcePages=hasLinks?await readPages(body.message):[];
    const agentInstructions=await turnInstructions(body,{automatic,hasLinks,quick,skillBundle});
-   if(body.previousAttemptKey&&!hasLinks&&agentTools===AGENT_STUDIO_TOOLS){d.phase='prior_get';const prior=await store.get({...scope,requestId:body.previousAttemptKey});if(prior?.state==='completed'&&Date.parse(prior.expiresAt)>now()+10000){
+   const studioTools=automatic||hasLinks||quick?[]:toolsForTurn(postFormat,body.message);
+   const agentTools=approvedReferenceSearchEnabled&&studioTools.length?[...studioTools,SEARCH_APPROVED_REFERENCES_TOOL]:studioTools;
+   if(body.previousAttemptKey&&!hasLinks&&!approvedReferenceSearchEnabled){d.phase='prior_get';const prior=await store.get({...scope,requestId:body.previousAttemptKey});if(prior?.state==='completed'&&Date.parse(prior.expiresAt)>now()+10000){
     d.phase='prior_binding';const verified=proof(scope,prior);d.phase='prior_lookup';const session=await get(verified.sessionId,key);d.phase='prior_validate';
     if(session.id!==verified.sessionId||session.status!=='idle'||!Array.isArray(session.required_actions)||session.required_actions.length)throw Error('previous session active');
     // A completed legacy Astra session remains historical. Only the provider's
     // confirmed current model authorizes reuse for a new measured Terra turn.
     // Missing/unrecognized models fail before dispatch rather than guessing.
     if(!['gpt-6-astra',AGENT_MODEL].includes(session.agent?.model))throw Error('previous session model unverified');
-    const expectedTools=new Set(AGENT_STUDIO_TOOLS.map(tool=>tool.name));
+    const expectedTools=new Set(agentTools.map(tool=>tool.name));
     const sessionTools=session.agent?.tools;
     const toolsVerified=Array.isArray(sessionTools)&&sessionTools.length===expectedTools.size&&sessionTools.every(tool=>tool?.type==='function'&&expectedTools.has(tool.name))&&new Set(sessionTools.map(tool=>tool.name)).size===expectedTools.size;
     // Input events inherit session instructions and previous pixels. Only a signed,
@@ -547,7 +556,7 @@ export function createStudioChatHandlers({appOrigin,resolveActor,ownsProject,own
      if(visualAuthority&&(request.signal.aborted||await checkVisualAuthority({...scope,visualAuthority})!==true||request.signal.aborted))throw Error('visual authority unavailable');
      dispatched=true;
      d.phase='provider_create';
-     const r=await fetchApi(ROOT,{method:'POST',headers:headers(key,{'Content-Type':'application/json'}),body:JSON.stringify({agent:{model:AGENT_MODEL,instructions:agentInstructions,reasoning:{effort:'low'},multi_agent:{enabled:false},tools:automatic||hasLinks||quick?[]:agentTools},environment:{type:'none'},input:inputContent(body,true,sourcePages),stream:Boolean(emit)}),redirect:'error',signal:AbortSignal.timeout(emit?90000:15000)});
+     const r=await fetchApi(ROOT,{method:'POST',headers:headers(key,{'Content-Type':'application/json'}),body:JSON.stringify({agent:{model:AGENT_MODEL,instructions:agentInstructions,reasoning:{effort:'low'},multi_agent:{enabled:false},tools:agentTools},environment:{type:'none'},input:inputContent(body,true,sourcePages),stream:Boolean(emit)}),redirect:'error',signal:AbortSignal.timeout(emit?90000:15000)});
      if(!r.ok){if(definiteRejection(r.status)){await finish(scope,record,'failed',null);return reply({status:'failed',error:'provider_rejected',retryAutomatically:false},r.status);}throw providerFailure(r.status);}
      async function bindCreated(id){
       d.phase='provider_create_validate';if(!identifier(id,'sess'))throw Error('session missing');
