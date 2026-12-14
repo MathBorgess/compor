@@ -1,0 +1,74 @@
+.workspace:global(.studio-modal) {
+  width: min(94vw, 880px);
+  max-height: 90dvh;
+  overflow: auto;
+}
+
+.flow {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+
+fieldset.flow {
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.flow :is(h3, h4, p, ul) {
+  margin: 0;
+}
+
+.flow label {
+  min-width: 0;
+}
+
+.flow textarea {
+  width: 100%;
+  resize: vertical;
+}
+
+.flow button {
+  justify-self: start;
+  text-align: left;
+}
+
+.flow li {
+  margin-block: 8px;
+  overflow-wrap: anywhere;
+}
+
+.flow [aria-current='step'] {
+  border-color: var(--studio-cobalt);
+}
+
+.reference {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+  margin: 0;
+  padding: 12px;
+  border: 1px solid var(--studio-line);
+  border-radius: 12px;
+}
+
+.reference legend {
+  padding-inline: 6px;
+  font-weight: 650;
+}
+
+.flow label.check {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.check input {
+  width: auto;
+}
+
+.prose {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
