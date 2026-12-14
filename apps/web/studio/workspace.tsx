@@ -6,10 +6,11 @@ import { useAICredentials } from "./use-ai-credentials";
 import { clearReferenceAuthorityConsent } from '../lib/reference-authority-invalidation.ts';
 import BrandSymbol from "./brand-symbol";
 import StudioLoading from "./studio-loading";
+import ReferenceOnboarding from './reference-onboarding';
 import { brandImages, entryCopy, entryDraftStorage } from "../lib/entry-content";
 
 const StudioApp = lazy(() => import("./studio-app"));
-export default function Workspace({ loginAvailable, localAuth = false, developerMode = false, parallelAvailable = false, selectedVisualsAvailable = false, selectedVisualsRequired = false, referenceAuthorityEnabled = false, carouselRenderAvailable = false }: { loginAvailable: boolean; localAuth?: boolean; developerMode?: boolean; parallelAvailable?:boolean;selectedVisualsAvailable?:boolean;selectedVisualsRequired?:boolean;referenceAuthorityEnabled?:boolean;carouselRenderAvailable?:boolean }) {
+export default function Workspace({ loginAvailable, localAuth = false, developerMode = false, parallelAvailable = false, selectedVisualsAvailable = false, selectedVisualsRequired = false, referenceAuthorityEnabled = false, carouselRenderAvailable = false, referenceOnboardingEnabled = false }: { loginAvailable: boolean; localAuth?: boolean; developerMode?: boolean; parallelAvailable?:boolean;selectedVisualsAvailable?:boolean;selectedVisualsRequired?:boolean;referenceAuthorityEnabled?:boolean;carouselRenderAvailable?:boolean;referenceOnboardingEnabled?:boolean }) {
   const [objective, setObjective] = useState("");
   const [authState, setAuthState] = useState(loginAvailable ? "checking" : "offline");
   const [authenticatedUser, setAuthenticatedUser] = useState<string | null>(null);
@@ -273,6 +274,7 @@ export default function Workspace({ loginAvailable, localAuth = false, developer
           inert={authState !== "connected"}
           data-testid="studio-auth-boundary"
         >
+          {referenceOnboardingEnabled&&<ReferenceOnboarding key={authenticatedUser} active={authState==='connected'} automatic/>}
           <Suspense fallback={<StudioLoading>Abrindo seu espaço de criação…</StudioLoading>}>
             <StudioApp
               developerMode={developerMode}
@@ -281,6 +283,7 @@ export default function Workspace({ loginAvailable, localAuth = false, developer
               selectedVisualsRequired={selectedVisualsRequired}
               referenceAuthorityEnabled={referenceAuthorityEnabled}
               carouselRenderAvailable={carouselRenderAvailable}
+              referenceOnboardingEnabled={referenceOnboardingEnabled}
               key={authenticatedUser}
               userId={authenticatedUser}
               accountLabel={account?.label ?? "Conta conectada"}

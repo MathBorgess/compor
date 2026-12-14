@@ -8,7 +8,7 @@ import {selectedVisualsAvailable} from '../lib/selected-visual-availability';
 export async function getServerSideProps() {
   const config = authConfig();
   const visualAvailable = selectedVisualsAvailable(Boolean(config));
-  return {props:{loginAvailable:Boolean(config),localAuth:Boolean(config && localDevelopmentAuth(config)),developerMode:process.env.NODE_ENV==='development' && process.env.COMPOR_DEVELOPER_MODE==='true',parallelAvailable:parallelExplorationAvailable(Boolean(config)),selectedVisualsAvailable:visualAvailable,selectedVisualsRequired:process.env.COMPOR_SELECTED_LOCAL_VISUALS_ENABLED==='true',referenceAuthorityEnabled:visualAvailable,carouselRenderAvailable:Boolean(config)&&process.env.COMPOR_CAROUSEL_RENDER_ENABLED==='true'&&process.env.COMPOR_PRIVATE_IMAGES_ENABLED==='true'}};
+  return {props:{loginAvailable:Boolean(config),localAuth:Boolean(config && localDevelopmentAuth(config)),developerMode:process.env.NODE_ENV==='development' && process.env.COMPOR_DEVELOPER_MODE==='true',parallelAvailable:parallelExplorationAvailable(Boolean(config)),selectedVisualsAvailable:visualAvailable,selectedVisualsRequired:process.env.COMPOR_SELECTED_LOCAL_VISUALS_ENABLED==='true',referenceAuthorityEnabled:visualAvailable,carouselRenderAvailable:Boolean(config)&&process.env.COMPOR_CAROUSEL_RENDER_ENABLED==='true'&&process.env.COMPOR_PRIVATE_IMAGES_ENABLED==='true',referenceOnboardingEnabled:Boolean(config)&&process.env.COMPOR_REFERENCE_ONBOARDING_ENABLED==='true'}};
 }
 export default function Home(props:ComponentProps<typeof Workspace>) {
   return <Workspace {...props}/>;

@@ -3,6 +3,12 @@ import { createRemoteMcpHandler, createSupabaseAuthenticator, createSupabaseProj
 import { authConfig } from '../../../lib/supabase';
 import { explorationRuntime } from '../../../lib/exploration-image-runtime.ts';
 import { z } from 'zod';
+import {createSupabaseReferenceOnboarding} from '../../../lib/reference-onboarding.ts';
+import type {OnboardingStatus} from '../../../lib/reference-onboarding-contract.ts';
+
+function summary({needsOnboarding,nextStep,connectUrl,soulDraft}:OnboardingStatus) {
+  return {needsOnboarding,nextStep,connectUrl,soulDraft:soulDraft ? {version:soulDraft.version,status:'draft' as const} : null};
+}
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -23,10 +29,15 @@ async function handle(request:Request) {
   if (url && isPublicKey(anonKey)) {
     try {
       const config = authConfig();
+      const onboarding = config && process.env.COMPOR_REFERENCE_ONBOARDING_ENABLED==='true' ? createSupabaseReferenceOnboarding(config) : null;
       const response = await createRemoteMcpHandler({
         authenticate: createSupabaseAuthenticator({ url, anonKey }),
         projectStore: createSupabaseProjectStore({ url, anonKey }),
         pieceStore: createSupabasePieceStore({ url, anonKey }),
+        ...(onboarding ? {onboarding:{
+          getStatus:async ({actor,token})=>summary(await onboarding.getReferenceOnboardingStatus({...actor,token})),
+          startDraft:async ({actor,token})=>summary(await onboarding.startSoulDraft({...actor,token})),
+        }} : {}),
         ...(config && process.env.COMPOR_PRIVATE_IMAGES_ENABLED === 'true' ? {exploration: async (context, input, key) => {
           const service=explorationRuntime({userId:context.actor.userId,token:context.token});
           if(!service)return {status:'not_started' as const,requestId:input.requestId,retryAutomatically:false as const};

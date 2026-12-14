@@ -169,6 +169,8 @@ Uma decisão explícita da pessoa pode encerrar administrativamente uma explora�
 
 A fundação da [biblioteca de referências aprovadas por conta](adr/0095-biblioteca-de-referencias-aprovadas.md) é separada da seleção visual por projeto. O domínio em `apps/web/lib/approved-reference-library.ts` projeta evidências para a triagem offline do SOUL. Com `COMPOR_APPROVED_REFERENCE_LIBRARY_ENABLED=true`, o chat gerenciado pode consultar metadados aprovados via `search_approved_references` sob o JWT da pessoa; a resposta não concede autorização de geração. Este recorte não conecta fornecedores nem salva ou ativa o SOUL.
 
+O [onboarding de fontes e SOUL](adr/0096-onboarding-de-fontes-e-rascunho-soul.md) usa `apps/web/lib/reference-onboarding.ts` e é habilitado no site e MCP remoto por `COMPOR_REFERENCE_ONBOARDING_ENABLED=true`, após a migração 00056. O host do MCP stdio pode usar `COMPOR_REFERENCE_ONBOARDING_ORIGIN` e `COMPOR_REFERENCE_ONBOARDING_TOKEN` no ambiente do processo para acessar o mesmo serviço; não passe a credencial como argumento de ferramenta. Sem adaptador de provedor real, conectar ou confirmar uma coleção permanece indisponível. Um rascunho determinístico exige atributos de referências aprovadas e não ativa o SOUL.
+
 ## MCP
 
 `packages/remote-mcp` fornece o transporte HTTP autenticado. `/api/mcp` atende clientes autorizados; `/api/agent-mcp` usa uma credencial distinta e delegação limitada ao projeto. Autenticação e verificação de acesso por chamada continuam necessárias após a negociação MCP. OAuth/discovery depende da configuração do ambiente.

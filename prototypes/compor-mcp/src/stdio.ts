@@ -5,6 +5,7 @@ import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { ProfileLedger } from './phoenix_engine/services/profile_ledger.js';
 import { LocalCreativeStore } from './creative/local_creative.js';
+import {referenceOnboardingOptions,registerReferenceOnboardingTools} from './tools/reference_onboarding.js';
 
 // The evaluation runner selects this process-level arm; tools cannot change it.
 const guidance = parseGuidanceVariant(process.env.COMPOR_MCP_GUIDANCE);
@@ -23,4 +24,6 @@ const creativeStore = new LocalCreativeStore(profileDirectory, actor, { allowedI
 const server = createComporServer({ guidance, phoenixActorId: actor, phoenixProfileSession: {
   ledger, persistenceDirectory: profileDirectory, directory: Promise.resolve(profileDirectory),
 }, creativeStore, ...(process.env.COMPOR_MCP_AGENT_INTAKE === 'true' ? { agentIntake: {} } : {}) });
+const onboarding = referenceOnboardingOptions(process.env);
+if (onboarding) registerReferenceOnboardingTools(server,onboarding);
 await server.connect(new StdioServerTransport());

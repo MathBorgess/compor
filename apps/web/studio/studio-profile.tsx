@@ -2,6 +2,7 @@
 
 import {useCallback,useEffect,useRef,useState} from 'react';
 import StudioDialog from './studio-dialog';
+import ReferenceOnboarding from './reference-onboarding';
 import {profileResponseSchema,supersededProfileSignals,type ProfilePage,type ProfileProject,type ProfileSignal} from '../lib/profile-contract';
 import {localProfileCriteria,type LocalProfileCriterion} from '../lib/profile-local';
 import {createStudioStorage} from '../lib/studio-storage';
@@ -43,7 +44,7 @@ function ProjectLearnings({project,signals,local}:{project:ProfileProject;signal
   </details>;
 }
 
-export default function StudioProfile({userId,isAuthenticated,onClose}:{userId:string;isAuthenticated:()=>boolean;onClose:()=>void}) {
+export default function StudioProfile({userId,isAuthenticated,onClose,referenceOnboardingEnabled=false}:{userId:string;isAuthenticated:()=>boolean;onClose:()=>void;referenceOnboardingEnabled?:boolean}) {
   const [view,setView]=useState<View>({status:'loading'});
   const epoch=useRef(0),busy=useRef(false),controller=useRef<AbortController|null>(null);
   const auth=useRef(isAuthenticated);auth.current=isAuthenticated;
@@ -81,6 +82,7 @@ export default function StudioProfile({userId,isAuthenticated,onClose}:{userId:s
   const projects=[...new Map(pages.flatMap(page=>page.projects).map(project=>[project.id,project])).values()];
   const signals=[...new Map(pages.flatMap(page=>page.signals).map(signal=>[`${signal.kind}:${signal.id}`,signal])).values()];
   return <StudioDialog title="Seu perfil" closeLabel="Fechar perfil" className="studio-profile" onClose={onClose}>
+    {referenceOnboardingEnabled&&<details><summary>Fontes e SOUL</summary><ReferenceOnboarding key={userId} active={isAuthenticated()}/></details>}
     <p>Aprendizados preservados, inclusive de projetos excluídos.</p>
     <p>Uma escolha não confirma um gosto geral. Preços, datas e público continuam vinculados ao projeto.</p>
     {view.status==='loading'&&<p role="status">Carregando seu perfil…</p>}

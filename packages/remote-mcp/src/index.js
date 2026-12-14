@@ -7,6 +7,32 @@ const unauthorized = () => new Response('Autenticação necessária.', { status:
 const unavailable = () => new Response('Serviço indisponível.', { status: 503, headers: { 'Cache-Control': 'no-store' } });
 const tooLarge = () => new Response('Requisição muito grande.', { status: 413, headers: { 'Cache-Control': 'no-store' } });
 const MAX_BODY_BYTES = 64 * 1024;
+const onboardingSummary = z.strictObject({
+  needsOnboarding:z.boolean(),
+  nextStep:z.enum(['connect_provider','approve_collections','start_soul','review_soul_draft','ready']),
+  connectUrl:z.url({protocol:/^https?$/}),
+  soulDraft:z.strictObject({version:z.string().regex(/^[A-Za-z0-9_-]{1,100}$/),status:z.literal('draft')}).nullable(),
+});
+
+function registerOnboardingTools(server,onboarding,context) {
+  async function run(action) {
+    try {
+      const result = onboardingSummary.parse(await onboarding[action](context));
+      return {content:[{type:'text',text:JSON.stringify(result)}],structuredContent:result};
+    } catch {
+      const result = {status:'unavailable'};
+      return {isError:true,content:[{type:'text',text:'Configuração de fontes e SOUL indisponível.'}],structuredContent:result};
+    }
+  }
+  server.registerTool('get_reference_onboarding_status',{
+    description:'Consulta a configuração de fontes e SOUL da conta e indica a página Compor para autorização e seleção no navegador.',
+    inputSchema:z.strictObject({}),annotations:{readOnlyHint:true,destructiveHint:false,openWorldHint:false},
+  },()=>run('getStatus'));
+  server.registerTool('start_soul_draft',{
+    description:'Só após pedido explícito da pessoa, cria um rascunho para revisão a partir de referências já aprovadas. Não conecta fontes, ativa o SOUL ou autoriza imagens.',
+    inputSchema:z.strictObject({requestedByUser:z.literal(true)}),annotations:{destructiveHint:false,idempotentHint:true,openWorldHint:false},
+  },()=>run('startDraft'));
+}
 
 async function boundedRequest(request) {
   if (!request.body) return request;
@@ -181,7 +207,7 @@ export function createSupabasePieceStore({ url, anonKey, fetchImpl = fetch }) {
 }
 
 /** Stateless HTTP boundary. `authenticate` is a trusted server-side adapter, never tool input. */
-export function createRemoteMcpHandler({ authenticate, projectStore, pieceStore, exploration, explorationRead, explorationResume } = {}) {
+export function createRemoteMcpHandler({ authenticate, projectStore, pieceStore, exploration, explorationRead, explorationResume, onboarding } = {}) {
   return async function handle(request) {
     const header = request.headers.get('authorization') ?? '';
     const match = /^Bearer ([^\s]{1,8192})$/i.exec(header);
@@ -196,6 +222,7 @@ export function createRemoteMcpHandler({ authenticate, projectStore, pieceStore,
     if (!bounded) return tooLarge();
     const server = new McpServer({ name: 'compor-remote', version: '0.1.0' });
     registerDeliberationTools(server);
+    if (onboarding) registerOnboardingTools(server,onboarding,{actor,token:match[1]});
     if (typeof exploration === 'function') {
       server.registerTool('generate_exploration_image', {
         description: 'Gera uma referência visual para projeto autorizado. A chave conectada é enviada no transporte pelo cliente, fora dos argumentos. Com a revisão ativa, o Compor envia o PNG gerado e o prompt à OpenAI com sua chave de revisão. A revisão pode reter a imagem antes da entrega (quality_held). Resultado incerto exige consulta. Após rejected, corrija a chave. not_started só confirma que esta chamada deixou de iniciar a reserva. Aguarde um pedido explícito antes de retomar qualquer um desses estados.',

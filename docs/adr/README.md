@@ -107,5 +107,6 @@ Para entender o código atual, comece pelo [mapa da arquitetura](../architecture
 | [0093](0093-miniaturas-privadas-do-catalogo.md) | recorded | Miniaturas privadas sob demanda no catálogo de posts |
 | [0094](0094-streaming-do-chat.md) | implementação local | Prévia de texto do chat por SSE com recuperação sem reenvio |
 | [0095](0095-biblioteca-de-referencias-aprovadas.md) | implementação local | Biblioteca por conta, consulta sem autorização de geração e evidências para o SOUL |
+| [0096](0096-onboarding-de-fontes-e-rascunho-soul.md) | implementação local | Onboarding pós-login e primeiro rascunho determinístico do SOUL |
 
 Mudanças posteriores não apagam registros anteriores. Registre a parte substituída, sua razão, a fonte da decisão e a evidência disponível. Não promova um status por inferência a partir da existência de código. Em especial, o uso atual da Agents API está documentado no ADR 0016, enquanto o status histórico do ADR 0011 permanece inalterado.

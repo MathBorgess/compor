@@ -222,6 +222,10 @@
     {
       "name": "20261213000055_approved_reference_library.sql",
       "sha256": "5fa7519477497dd4693e1cd1c993787b42de98c76968abf728f58dba1f826a4d"
+    },
+    {
+      "name": "20261214000056_reference_onboarding_writes.sql",
+      "sha256": "a5ceceeb4ec37222568576d876ad1ab8033b0f8fa59b951814b854b3dba8bb95"
     }
   ]
 }

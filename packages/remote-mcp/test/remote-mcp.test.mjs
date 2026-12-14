@@ -4,6 +4,36 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { createRemoteMcpHandler, createSupabaseAuthenticator } from '../src/index.js';
 
+test('onboarding uses the authenticated principal, explicit draft intent, and safe unavailable output',async()=>{
+  const actor = {userId:'user-1'};
+  const token = 'owner-token';
+  const status = {needsOnboarding:true,nextStep:'start_soul',connectUrl:'https://compor.example/?reference-onboarding=1',soulDraft:null};
+  let starts = 0;
+  const handle = createRemoteMcpHandler({authenticate:async key=>key===token?actor:null,onboarding:{
+    async getStatus(context) {assert.deepEqual(context,{actor,token});return status;},
+    async startDraft(context) {
+      assert.deepEqual(context,{actor,token});
+      if (++starts===2) throw Error(token);
+      return {...status,nextStep:'review_soul_draft',soulDraft:{version:'soul-bootstrap-001',status:'draft'}};
+    },
+  }});
+  const client = new Client({name:'test',version:'1.0'});
+  await client.connect(new StreamableHTTPClientTransport(new URL('https://compor.example/api/mcp'),{
+    requestInit:{headers:{authorization:'Bearer '+token}},fetch:(input,init)=>handle(new Request(input,init)),
+  }));
+  try {
+    assert.deepEqual((await client.callTool({name:'get_reference_onboarding_status',arguments:{}})).structuredContent,status);
+    assert.equal((await client.callTool({name:'start_soul_draft',arguments:{}})).isError,true);
+    assert.equal(starts,0);
+    const start = ()=>client.callTool({name:'start_soul_draft',arguments:{requestedByUser:true}});
+    assert.equal((await start()).structuredContent.soulDraft.status,'draft');
+    const failed = await start();
+    assert.equal(failed.isError,true);
+    assert.deepEqual(failed.structuredContent,{status:'unavailable'});
+    assert.doesNotMatch(JSON.stringify(failed),/owner-token/);
+  } finally { await client.close(); }
+});
+
 test('o endpoint MCP recusa requisições sem autenticação', async () => {
   const handle = createRemoteMcpHandler();
   const response = await handle(new Request('https://compor.example/mcp', {

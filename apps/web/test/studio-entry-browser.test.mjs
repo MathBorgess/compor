@@ -18,7 +18,7 @@ test('entrada Studio oferece Google, preserva rascunho anterior e permite recupe
   const origin = `http://127.0.0.1:${port}`;
   const child = spawn(process.execPath, ['node_modules/next/dist/bin/next', 'dev', '-p', String(port), '-H', '127.0.0.1'], {
     stdio: 'ignore',
-    env: { ...process.env, SUPABASE_URL: 'https://example.supabase.co', SUPABASE_PUBLISHABLE_KEY: 'sb_publishable_publictest', APP_ORIGIN: origin },
+    env: { ...process.env, COMPOR_REFERENCE_ONBOARDING_ENABLED: 'true', SUPABASE_URL: 'https://example.supabase.co', SUPABASE_PUBLISHABLE_KEY: 'sb_publishable_publictest', APP_ORIGIN: origin },
   });
   t.after(async () => {
     if (child.exitCode === null && child.signalCode === null) {
@@ -50,6 +50,15 @@ test('entrada Studio oferece Google, preserva rascunho anterior e permite recupe
       return route.fulfill({ status: 303, headers: { location: origin }, body: '' });
     }
     if (url.pathname === '/api/projects') return route.fulfill({ json: { projects: [] } });
+    if (url.pathname === '/api/reference-onboarding') {
+      assert.equal(session,'connected');
+      if (route.request().method()==='POST') {
+        assert.deepEqual(route.request().postDataJSON(),{action:'connect_provider',provider:'pinterest_oauth'});
+        return route.fulfill({status:503,json:{error:'onboarding_unavailable'}});
+      }
+      return route.fulfill({json:{needsOnboarding:true,nextStep:'connect_provider',activeConnections:[],approvedCollections:0,
+        analyzableItems:0,soulDraft:null,activeSoul:null,connectUrl:origin+'/?reference-onboarding=1'}});
+    }
     if (url.pathname.startsWith('/api/')) return route.fulfill({ status: 503, json: { error: 'unavailable' } });
     return route.continue();
   });
@@ -95,6 +104,10 @@ test('entrada Studio oferece Google, preserva rascunho anterior e permite recupe
   await page.waitForFunction(() => sessionStorage.getItem('compor-objective:user:00000000-0000-4000-8000-000000000001') === 'Rascunho anterior à entrada Google');
   assert.equal(loginCount, 1);
   assert.equal(await page.evaluate(() => sessionStorage.getItem('compor-objective:guest')), 'Rascunho anterior à entrada Google');
+  await page.getByRole('button',{name:'Conectar Pinterest Business'}).click();
+  await page.getByText('Esta conexão ainda não está disponível. Nenhuma fonte foi conectada.').waitFor();
+  await page.getByRole('button',{name:'Continuar para o estúdio'}).click();
+  assert.equal(await page.getByRole('region',{name:'Fontes e SOUL'}).count(),0);
   session = 'unavailable';
   await page.evaluate(() => window.dispatchEvent(new Event('focus')));
   await page.getByText('Login temporariamente indisponível.', { exact: true }).waitFor();
