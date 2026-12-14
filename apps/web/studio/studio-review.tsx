@@ -5,6 +5,7 @@ import type { PieceFrame, PostFormat, StudioDraft } from "../lib/studio-domain";
 import { createStudioZip } from '../lib/studio-zip';
 import { composeStudioPng } from "../lib/studio-compose";
 import { postFormatOption } from "../lib/studio-post-formats";
+import ReviewArtPreview from "./review-art-preview";
 import { errorMessage } from "./studio-ui-types";
 import { useObjectUrl } from './use-object-url.ts';
 
@@ -39,10 +40,11 @@ function FrameReviewCard({
         <strong>{frame.position}. {frame.role || `Lâmina ${frame.position}`}</strong>
       </header>
       {url ? (
-        <img
+        <ReviewArtPreview
+          key={url}
           src={url}
-          className="studio-export-preview"
           alt={alt ?? `Prévia da lâmina ${frame.position}`}
+          frame={frame.position}
         />
       ) : (
         <p className="studio-hint">Imagem desta lâmina ainda não disponível.</p>
@@ -104,7 +106,7 @@ export default function StudioReview({
   const [busy, setBusy] = useState(false);
   const [downloaded, setDownloaded] = useState(false);
   const [copied, setCopied] = useState(false);
-  const [linkCopied, setLinkCopied] = useState(false);
+  const [linkCopyStatus, setLinkCopyStatus] = useState<'copied' | 'manual' | null>(null);
   const [postedLocal, setPostedLocal] = useState(false);
   const [editingCaption,setEditingCaption]=useState(false);
   const controlsBusy=busy||saving||composing||uploadingArt;
@@ -141,10 +143,10 @@ export default function StudioReview({
     setBusy(false);
     setDownloaded(false);
     setCopied(false);
-    setLinkCopied(false);
+    setLinkCopyStatus(null);
     setNotice("");
     return () => { generation.current++; };
-  }, [base, draft?.pieceId, draft?.baseVersion, downloadTitle, format, frames, frameBlobs, caption]);
+  }, [base, draft?.pieceId, draft?.baseVersion, downloadTitle, format, frames, frameBlobs, caption, postUrl]);
 
   function triggerDownload(file: Blob, filename: string, current: number) {
     if (current !== generation.current) return false;
@@ -261,6 +263,23 @@ export default function StudioReview({
     }
   }
 
+  async function copyPostLink() {
+    if (!postUrl) return;
+    const current = generation.current;
+    try {
+      await navigator.clipboard.writeText(postUrl);
+      if (current === generation.current) {
+        setLinkCopyStatus('copied');
+        setNotice("Link do post copiado.");
+      }
+    } catch {
+      if (current === generation.current) {
+        setLinkCopyStatus('manual');
+        setNotice("Selecione e copie o link do post manualmente.");
+      }
+    }
+  }
+
   async function shareNative() {
     if (!base || !draft || !canNativeShare) return;
     try {
@@ -356,10 +375,10 @@ export default function StudioReview({
           ))}
         </div>
       ) : url ? (
-        <img
+        <ReviewArtPreview
+          key={url}
           src={url}
-          className="studio-export-preview"
-          data-format={format}
+          format={format}
           alt="Prévia da arte integral, sem textos adicionados pelo aplicativo"
         />
       ) : (
@@ -457,15 +476,13 @@ export default function StudioReview({
             <button
               type="button"
               className="studio-button-secondary"
-              onClick={() => {
-                void navigator.clipboard.writeText(postUrl).then(() => {
-                  setLinkCopied(true);
-                  setNotice("Link do post copiado.");
-                });
-              }}
+              onClick={copyPostLink}
             >
-              {linkCopied ? 'Link copiado ✓' : 'Copiar link deste post'}
+              {linkCopyStatus === 'copied' ? 'Link copiado ✓' : 'Copiar link deste post'}
             </button>
+            {linkCopyStatus === 'manual' && (
+              <input className="studio-review-caption" type="text" aria-label="Link deste post" value={postUrl} readOnly />
+            )}
           </div>
         </details>
       )}
