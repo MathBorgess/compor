@@ -31,9 +31,8 @@ import { recordReferenceSelection } from "../lib/reference-selection";
 import {recordExternalReferenceSelection,recordGeneratedReferenceSelection} from '../lib/studio-reference-client';
 import { StudioStorageError } from '../lib/studio-storage.ts';
 import {readSavedFrameImage,prepareSavedFrameImages,publishSavedFrameImage} from '../lib/piece-version-frame-assets';
-import {carouselArtId,carouselCompositionNotice,carouselPreviewId,carouselPlanFor,composeCarousel} from '../lib/studio-carousel-client';
+import {carouselPreviewId} from '../lib/studio-carousel-client';
 import {sha256Hex} from '../lib/browser-bytes.ts';
-import {samePieceContent,setDraftCarouselArt,setDraftCarouselRender} from '../lib/studio-state.ts';
 import {bindVersionImage, lookupVersionImage, publishVersionPng, readVersionImage} from '../lib/piece-version-image.ts';
 import {fetchPrivateImage} from '../lib/private-image-fetch.ts';
 import {readPostThumbnail} from '../lib/post-thumbnail.ts';
@@ -87,6 +86,7 @@ import StudioChat from "./studio-chat";
 import {renderFirstPostComposer,useFirstPostComposer} from './first-post-composer-workspace';
 import {useFirstPostRequest} from "./use-first-post-request";
 import {useComposerAttempt} from './use-composer-attempt';
+import {useCarouselComposition} from './use-carousel-composition';
 import {useStudioArtLoader} from './use-studio-art-loader';
 import {postRequestTextIsValid} from '../lib/first-post-intent';
 import StudioDialog from "./studio-dialog";
@@ -98,7 +98,7 @@ import StudioAssets from "./studio-assets";
 import type { Project, PieceVersion, ImageSelection } from './studio-ui-types';
 import { createStudioProject, deleteStudioProject, listStudioProjects, renameStudioProject } from '../lib/studio-project-client.ts';
 import { approveStudioVersion, listStudioVersions } from '../lib/studio-piece-client.ts';
-import type { StudioState, StudioReference, ActionResult, PieceFrame, PieceContent, StudioDraft } from '../lib/studio-domain';
+import type { StudioState, StudioReference, ActionResult, PieceFrame, PieceContent } from '../lib/studio-domain';
 import type { ActionInputByName, StudioActionName, StudioAction } from '@compor/agents-api/studio-chat-tools';
 declare global { interface Document { readonly modelContext?: StudioModelContext } }
 type StudioHandlers = {[Name in StudioActionName]:(input:ActionInputByName[Name], context?:{signal?:AbortSignal;conversationId?:string})=>Promise<ActionResult>};
@@ -523,11 +523,6 @@ function ProjectStudio({
   const {stage, stageRestored, setStage, nextStage, setDrawer, artPreview, setArtPreview,
     settings: currentSettings, referenceSurface: referencesModalKind, setSettings, closeSettings} =
     useStudioNavigation(userId, project.id, s?.workflow.phase, () => setNotice(''));
-  const carouselRequest=useRef<AbortController|null>(null);
-  const carouselArtBusy=useRef(false);
-  const [uploadingCarouselArt,setUploadingCarouselArt]=useState(false);
-  const [composingCarousel,setComposingCarousel]=useState(false);
-  const versionBusy=saving||composingCarousel||uploadingCarouselArt;
   const referenceMetadata=s?[...s.references,...Object.values(s.posts).flatMap(post=>{
     const staged=post.composer?.pendingReference;
     return staged&&!s.references.some(reference=>reference.id===staged.id)?[staged]:[];
@@ -840,91 +835,11 @@ function ProjectStudio({
     if(file)await cacheSavedImage(pieceId,baseVersion,file,frame.id).catch(()=>{});
     return file;
   }
-  async function carouselArtAddress(pieceId:string,frameId:string,sha256:string) {
-    return {pieceId,baseVersion:0,kind:'art-layer' as const,frameId:await carouselArtId(frameId,sha256)};
-  }
-  async function changeCarouselArt(source:StudioDraft,frameId:string,file?:File) {
-    const storage=local.storage.current;
-    if (!storage||carouselArtBusy.current||carouselRequest.current||saveLock.current)return;
-    carouselArtBusy.current=true;
-    setUploadingCarouselArt(true);
-    const sameSource=()=>{
-      if(!isStudioActive())return false;
-      const selected=getCurrentDraft(local.get());
-      return selected?.pieceId===source.pieceId&&selected.baseVersion===source.baseVersion&&
-        selected.expectedLatestVersion===source.expectedLatestVersion&&samePieceContent(selected.content,source.content);
-    };
-    const showNotice=(message:string)=>{
-      if(isStudioActive()&&local.get().selection?.pieceId===source.pieceId)setNotice(message);
-    };
-    try {
-      if (!isAuthenticated()) await awaitConfirmedIdentity?.();
-      if (!sameSource()) throw Error('studio_scope_changed');
-      let artSha256:string|null=null;
-      if (file) {
-        if (!file.size||file.size>4*1024*1024)throw Error('carousel_art_too_large');
-        artSha256=await sha256Hex(await file.arrayBuffer());
-        const scope={userId,projectId:project.id};
-        const address=await carouselArtAddress(source.pieceId,frameId,artSha256);
-        if (!sameSource())throw Error('studio_scope_changed');
-        try {
-          await storage.putDraftAsset({...scope,...address,file,ifAbsent:true});
-        } catch (error) {
-          if (!(error instanceof StudioStorageError)||error.code!=='studio_draft_asset_exists')throw error;
-          const known=await storage.getDraftAsset(scope,address);
-          if (!known||await sha256Hex(await known.file.arrayBuffer())!==artSha256)throw error;
-        }
-      }
-      if (!sameSource()||saveLock.current)throw Error('studio_scope_changed');
-      local.change(value=>setDraftCarouselArt(value,{pieceId:source.pieceId,baseVersion:source.baseVersion,frameId,artSha256}));
-      await local.flush();
-      showNotice('');
-    }catch {
-      showNotice('Confira a seleção e escolha um PNG ou JPEG de até 4 MiB.');
-    }finally{
-      carouselArtBusy.current=false;
-      if(active.current)setUploadingCarouselArt(false);
-    }
-  }
-  async function requestCarouselComposition(source:StudioDraft) {
-    const storage=local.storage.current;
-    if(!carouselRenderAvailable||!storage||carouselRequest.current||carouselArtBusy.current||saveLock.current||!isStudioActive())return;
-    const controller=new AbortController();
-    const checkAccess=()=>{
-      controller.signal.throwIfAborted();
-      if(!isStudioActive())throw Error('studio_scope_changed');
-    };
-    carouselRequest.current=controller;
-    setComposingCarousel(true);setNotice('');
-    try{
-      const plan=carouselPlanFor(source.content);
-      if(!plan)throw Error('carousel_plan_invalid');
-      const {receipt,images}=await composeCarousel(project.id,plan,controller.signal,async(frameId,sha256)=>{
-        const address=await carouselArtAddress(source.pieceId,frameId,sha256);
-        const art=await storage.getDraftAsset({userId,projectId:project.id},address);
-        checkAccess();
-        return art?.file??null;
-      },authenticatedFetch);
-      checkAccess();
-      for(const image of images){
-        const frameId=await carouselPreviewId(image.frameId,image.sha256);
-        checkAccess();
-        await storage.putDraftAsset({userId,projectId:project.id,pieceId:source.pieceId,baseVersion:source.baseVersion,
-          kind:'preview',frameId,file:image.file});
-      }
-      checkAccess();
-      local.change(value=>setDraftCarouselRender(value,source,receipt));
-      await local.flush();
-    }catch(error){
-      if(isStudioActive()&&!controller.signal.aborted){
-        setNotice(carouselCompositionNotice(error));
-      }
-    }finally{
-      if(carouselRequest.current===controller)carouselRequest.current=null;
-      if(active.current)setComposingCarousel(false);
-    }
-  }
-  useEffect(()=>()=>carouselRequest.current?.abort(),[draft?.pieceId,draft?.baseVersion]);
+  const {changeCarouselArt,requestCarouselComposition,isCarouselBusy,uploadingCarouselArt,composingCarousel}=useCarouselComposition({
+    userId,projectId:project.id,draft,local,carouselRenderAvailable,active,saveLock,
+    isAuthenticated,awaitConfirmedIdentity,isStudioActive,authenticatedFetch,setNotice,
+  });
+  const versionBusy=saving||composingCarousel||uploadingCarouselArt;
   const inPostCatalog = s?.workflow.view==='posts';
   const {activeFrameId,setActiveFrameId,frameBlobs,setFrameBlobs,visibleFrameBlobs,invalidateBaseLoad}=useStudioArtLoader({
     draft,storage:local.storage,inPostCatalog,workingImage,canonicalImage,workingFrameImage,setBase,setNotice,
@@ -1143,7 +1058,7 @@ function ProjectStudio({
   }
   async function saveCurrent(args?:SaveDraftInput):Promise<ActionResult> {
     const selected=getCurrentDraft(local.get());
-    if(!selected||saveLock.current||carouselRequest.current||carouselArtBusy.current)throw Error("save_unavailable");
+    if(!selected||saveLock.current||isCarouselBusy())throw Error("save_unavailable");
     setSaving(true);setNotice("");
     try {
       if(!await confirmCurrentComposer(selected.pieceId))return {status:'unknown'};
