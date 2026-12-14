@@ -11,7 +11,6 @@ interface StoredRecord {key:string;scope:string;metadata:StudioReference|DraftAs
 const assetMetadataSchema=z.strictObject({pieceId:z.string(),baseVersion:z.number(),kind:z.enum(assetKinds),frameId:z.optional(z.string()),mime:z.string(),size:z.number(),width:z.number(),height:z.number()});
 const recordSchema=z.object({key:z.string(),scope:z.string(),metadata:z.union([referenceSchema,assetMetadataSchema]),file:z.instanceof(Blob)});
 function parseRecord(input:unknown):StoredRecord {const value=recordSchema.safeParse(input);if(!value.success)throw new StudioStorageError('studio_storage_corrupt');return value.data;}
-function parseRecords(input:unknown):StoredRecord[]{if(!Array.isArray(input))throw new StudioStorageError('studio_storage_corrupt');return input.map(parseRecord);}
 import {studioImageDimensions,studioImageDimensionsMatch} from './studio-image.ts';
 import { parseStudioState, STUDIO_LIMITS } from './studio-state.ts';
 import {effectiveReferences,selectScopedReference,unselectScopedReference} from './studio-post-context.ts';
@@ -51,14 +50,57 @@ function matchesDraftAsset(record:StoredRecord,scope:string,address:DraftAssetAd
     && metadata.kind===address.kind && metadata.frameId===address.frameId;
 }
 
-function checkGlobalBudget(references:StoredRecord[],assets:StoredRecord[],replacementKey:string|null,newSize:number) {
-  if(references.some(record=>!recordValid(record))||assets.some(record=>!recordValid(record,true)))throw new StudioStorageError('studio_storage_corrupt');
-  const records=[...references,...assets].filter(record=>record.key!==replacementKey);
-  if(records.length+1>STUDIO_LIMITS.localFiles||records.reduce((total,record)=>total+record.metadata.size,newSize)>STUDIO_LIMITS.localFileBytes)throw new StudioStorageError('studio_storage_quota');
+type ImageStore = 'references'|'draftAssets';
+interface ImageUsage {store:ImageStore;key:IDBValidKey;scope?:string;size:number}
+
+function checkGlobalBudget(usage:ImageUsage[],replacementKey:string|null,newSize:number) {
+  let files=1,bytes=newSize;
+  for(const {store,key,size} of usage){
+    if(!Number.isSafeInteger(size)||size<=0)throw new StudioStorageError('studio_storage_corrupt');
+    if(store==='draftAssets'&&key===replacementKey)continue;
+    files++;
+    bytes+=size;
+  }
+  if(files>STUDIO_LIMITS.localFiles||bytes>STUDIO_LIMITS.localFileBytes)throw new StudioStorageError('studio_storage_quota');
+}
+
+function backfillImageUsage(tx:IDBTransaction,store:ImageStore) {
+  const request=tx.objectStore(store).openCursor();
+  request.onsuccess=()=>{
+    const cursor=request.result;
+    if(!cursor)return;
+    const parsed=recordSchema.safeParse(cursor.value);
+    const record=parsed.success?parsed.data:null;
+    // Keep unreadable legacy rows in place and fail closed on new allocations.
+    const usage:ImageUsage=record&&recordValid(record,store==='draftAssets')
+      ? {store,key:cursor.primaryKey,scope:record.scope,size:record.file.size}
+      : {store,key:cursor.primaryKey,size:0};
+    tx.objectStore('imageUsage').add(usage);
+    cursor.continue();
+  };
+}
+
+function writeImage(tx:IDBTransaction,store:ImageStore,method:'add'|'put',record:StoredRecord) {
+  const usage:ImageUsage={store,key:record.key,scope:record.scope,size:record.file.size};
+  tx.objectStore('imageUsage')[method](usage);
+  tx.objectStore(store)[method](record);
+}
+
+function deleteImage(tx:IDBTransaction,store:ImageStore,key:string) {
+  tx.objectStore('imageUsage').delete([store,key]);
+  tx.objectStore(store).delete(key);
+}
+
+function afterRequests(requests:IDBRequest[],run:()=>void,fail:(error:unknown)=>void) {
+  let remaining=requests.length;
+  for(const request of requests)request.onsuccess=()=>{
+    if(--remaining)return;
+    try{run();}catch(error){fail(error);}
+  };
 }
 
 /**
- * Browser-only content. IDB v6 retains state/reference/draft asset stores and archives schemas 1–3 before their first converted save.
+ * Browser-only content. IDB v7 retains state/reference/draft asset stores and archives schemas 1–3 before their first converted save.
  * References and draft assets share an atomic 256 MiB / 500 blob budget for this database;
  * existing per-project reference limits still apply. Quota errors never evict content.
  * State is limited to 512 KiB per project, without a global project/state count limit.
@@ -74,8 +116,21 @@ export function createStudioStorage({indexedDB=globalThis.indexedDB, name='compo
     opening=new Promise<IDBDatabase>((resolve,reject)=>{
       let request:IDBOpenDBRequest,settled=false;
       const rejectOnce=(error:unknown)=>{if(!settled){settled=true;reject(storageError(error));}};
-      try{request=indexedDB.open(name,6);}catch(error){rejectOnce(error);return;}
-      request.onupgradeneeded=()=>{const db=request.result;if(!db.objectStoreNames.contains('states'))db.createObjectStore('states',{keyPath:'scope'});if(!db.objectStoreNames.contains('legacyStates'))db.createObjectStore('legacyStates',{keyPath:'scope'});if(!db.objectStoreNames.contains('stateArchives'))db.createObjectStore('stateArchives',{keyPath:'key'});if(!db.objectStoreNames.contains('references'))db.createObjectStore('references',{keyPath:'key'}).createIndex('scope','scope');if(!db.objectStoreNames.contains('draftAssets'))db.createObjectStore('draftAssets',{keyPath:'key'}).createIndex('scope','scope');if(!db.objectStoreNames.contains('referenceCommands'))db.createObjectStore('referenceCommands',{keyPath:'scope'});if(!db.objectStoreNames.contains('referenceSync'))db.createObjectStore('referenceSync',{keyPath:'scope'});};
+      try{request=indexedDB.open(name,7);}catch(error){rejectOnce(error);return;}
+      request.onupgradeneeded=()=>{
+        const db=request.result;
+        if(!db.objectStoreNames.contains('states'))db.createObjectStore('states',{keyPath:'scope'});
+        if(!db.objectStoreNames.contains('legacyStates'))db.createObjectStore('legacyStates',{keyPath:'scope'});
+        if(!db.objectStoreNames.contains('stateArchives'))db.createObjectStore('stateArchives',{keyPath:'key'});
+        if(!db.objectStoreNames.contains('references'))db.createObjectStore('references',{keyPath:'key'}).createIndex('scope','scope');
+        if(!db.objectStoreNames.contains('draftAssets'))db.createObjectStore('draftAssets',{keyPath:'key'}).createIndex('scope','scope');
+        if(!db.objectStoreNames.contains('referenceCommands'))db.createObjectStore('referenceCommands',{keyPath:'scope'});
+        if(!db.objectStoreNames.contains('referenceSync'))db.createObjectStore('referenceSync',{keyPath:'scope'});
+        db.createObjectStore('imageUsage',{keyPath:['store','key']});
+        const tx=request.transaction!;
+        backfillImageUsage(tx,'references');
+        backfillImageUsage(tx,'draftAssets');
+      };
       request.onerror=()=>rejectOnce(request.error);
       request.onblocked=()=>rejectOnce(new StudioStorageError('studio_storage_blocked'));
       request.onsuccess=()=>{const db=request.result;if(settled){db.close();return;}settled=true;connection=db;db.onversionchange=()=>{db.close();if(connection===db)connection=null;};resolve(db);};
@@ -229,20 +284,16 @@ export function createStudioStorage({indexedDB=globalThis.indexedDB, name='compo
   function putReference(input:StudioScope & {id:string;file:File;source?:StudioReference['source']}):Promise<StudioReference> {
     const task=fileQueue.then(async()=>{
       const scope=scopeOf(input),key=referenceKey(scope,input.id),metadata=await prepareFile(input);
-      return transaction<StudioReference>(['references','draftAssets'],'readwrite',(tx,done,fail)=>{
-        const store=tx.objectStore('references'),request=store.getAll(),assetsRequest=tx.objectStore('draftAssets').getAll();
-        let referenceRecords:StoredRecord[]|undefined,assetRecords:StoredRecord[]|undefined;
-        const put=()=>{if(!referenceRecords||!assetRecords)return;try{
-          checkGlobalBudget(referenceRecords,assetRecords,null,metadata.size);
-          const records=referenceRecords.filter(record=>record.scope===scope);
+      return transaction<StudioReference>(['references','imageUsage'],'readwrite',(tx,done,fail)=>{
+        const request=tx.objectStore('imageUsage').getAll();
+        afterRequests([request],()=>{
+          const usage:ImageUsage[]=request.result;
+          checkGlobalBudget(usage,null,metadata.size);
+          const records=usage.filter(record=>record.store==='references'&&record.scope===scope);
           if(records.some(record=>record.key===key))throw new StudioStorageError('studio_reference_exists');
-          if(records.length>=STUDIO_LIMITS.references||records.reduce((sum,record)=>sum+record.metadata.size,metadata.size)>STUDIO_LIMITS.referenceTotalBytes)throw new StudioStorageError('studio_storage_quota');
-          store.add({key,scope,metadata,file:input.file});done(Object.freeze(metadata));
-        }catch(error){fail(error);}};
-        request.onsuccess=()=>{
-          try{referenceRecords=parseRecords(request.result);put();}catch(error){fail(error);}
-        };
-        assetsRequest.onsuccess=()=>{try{assetRecords=parseRecords(assetsRequest.result);put();}catch(error){fail(error);}};
+          if(records.length>=STUDIO_LIMITS.references||records.reduce((sum,record)=>sum+record.size,metadata.size)>STUDIO_LIMITS.referenceTotalBytes)throw new StudioStorageError('studio_storage_quota');
+          writeImage(tx,'references','add',{key,scope,metadata,file:input.file});done(Object.freeze(metadata));
+        },fail);
       });
     }).catch(error=>{throw storageError(error);});
     fileQueue=task.catch(()=>{});
@@ -257,9 +308,9 @@ export function createStudioStorage({indexedDB=globalThis.indexedDB, name='compo
   }
   async function removeReference(scope:StudioScope,id:string):Promise<boolean> {
     const scopeKey=scopeOf(scope),key=referenceKey(scopeKey,id);
-    return transaction(['states','references'],'readwrite',(tx,done,fail)=>{
+    return transaction(['states','references','imageUsage'],'readwrite',(tx,done,fail)=>{
       const request=tx.objectStore('states').get(scopeKey);
-      request.onsuccess=()=>{try{const state=readState(request.result,scopeKey);if(state&&(state.references.some(item=>item.id===id)||[state.direction,...Object.values(state.posts).map(post=>post.direction)].some(direction=>direction.criteria.some(item=>[item.example.referenceId,item.counterexample.referenceId].includes(id)))||state.drafts.some(draft=>draft.creationContext?.references.some(reference=>reference.id===id))||state.adjustments.some(item=>item.context.references.some(reference=>reference.id===id))))throw new StudioStorageError('studio_reference_in_use');tx.objectStore('references').delete(key);done(true);}catch(error){fail(error);}};
+      afterRequests([request],()=>{const state=readState(request.result,scopeKey);if(state&&(state.references.some(item=>item.id===id)||[state.direction,...Object.values(state.posts).map(post=>post.direction)].some(direction=>direction.criteria.some(item=>[item.example.referenceId,item.counterexample.referenceId].includes(id)))||state.drafts.some(draft=>draft.creationContext?.references.some(reference=>reference.id===id))||state.adjustments.some(item=>item.context.references.some(reference=>reference.id===id))))throw new StudioStorageError('studio_reference_in_use');deleteImage(tx,'references',key);done(true);},fail);
     });
   }
   function putDraftAsset(input:StudioScope & DraftAssetAddress & {file:Blob;ifAbsent?:boolean;expectedRevision?:number}):Promise<DraftAssetMetadata> {
@@ -278,14 +329,18 @@ export function createStudioStorage({indexedDB=globalThis.indexedDB, name='compo
       }catch{throw new StudioStorageError('studio_draft_asset_invalid');}
       finally{try{image?.close();}catch{}}
       const blob=file.slice(0,file.size,file.type);
-      return transaction<DraftAssetMetadata>(['references','draftAssets','states'],'readwrite',(tx,done,fail)=>{
-        const store=tx.objectStore('draftAssets'),referencesRequest=tx.objectStore('references').getAll(),assetsRequest=store.getAll();
-        let references:StoredRecord[]|undefined,assets:StoredRecord[]|undefined;
-        let revisionChecked=input.expectedRevision===undefined;
-        const put=()=>{if(!references||!assets||!revisionChecked)return;try{const immutable=address.kind==='art-layer'||(address.kind==='base'&&address.baseVersion>=1);if((immutable||input.ifAbsent)&&assets.some(record=>record.key===address.key))throw new StudioStorageError('studio_draft_asset_exists');checkGlobalBudget(references,assets,address.key,metadata.size);store.put({key:address.key,scope,metadata,file:blob});done(Object.freeze(metadata));}catch(error){fail(error);}};
-        if(input.expectedRevision!==undefined){const stateRequest=tx.objectStore('states').get(scope);stateRequest.onsuccess=()=>{try{if(!Number.isSafeInteger(input.expectedRevision)||readState(stateRequest.result,scope)?.revision!==input.expectedRevision)throw new StudioStorageError('studio_storage_conflict');revisionChecked=true;put();}catch(error){fail(error);}};}
-        referencesRequest.onsuccess=()=>{try{references=parseRecords(referencesRequest.result);put();}catch(error){fail(error);}};
-        assetsRequest.onsuccess=()=>{try{assets=parseRecords(assetsRequest.result);put();}catch(error){fail(error);}};
+      const expectedRevision=input.expectedRevision;
+      return transaction<DraftAssetMetadata>(['draftAssets','imageUsage',...(expectedRevision===undefined?[]:['states'])],'readwrite',(tx,done,fail)=>{
+        const request=tx.objectStore('imageUsage').getAll();
+        const stateRequest=expectedRevision===undefined?null:tx.objectStore('states').get(scope);
+        afterRequests(stateRequest?[request,stateRequest]:[request],()=>{
+          if(stateRequest&&(!Number.isSafeInteger(expectedRevision)||readState(stateRequest.result,scope)?.revision!==expectedRevision))throw new StudioStorageError('studio_storage_conflict');
+          const usage:ImageUsage[]=request.result;
+          const immutable=address.kind==='art-layer'||(address.kind==='base'&&address.baseVersion>=1);
+          if((immutable||input.ifAbsent)&&usage.some(record=>record.store==='draftAssets'&&record.key===address.key))throw new StudioStorageError('studio_draft_asset_exists');
+          checkGlobalBudget(usage,address.key,metadata.size);
+          writeImage(tx,'draftAssets','put',{key:address.key,scope,metadata,file:blob});done(Object.freeze(metadata));
+        },fail);
       });
     }).catch(error=>{throw storageError(error);});
     fileQueue=task.catch(()=>{});return task;
@@ -304,26 +359,29 @@ export function createStudioStorage({indexedDB=globalThis.indexedDB, name='compo
     const task=fileQueue.then(async()=>{
       const scopeKey=scopeOf(scope),from=draftAddress(scopeKey,source),to=draftAddress(scopeKey,target);
       if(from.pieceId!==to.pieceId || from.kind!==to.kind || from.key===to.key)throw new StudioStorageError('studio_storage_invalid');
-      return transaction<'copied'|'exists'|'missing'>(['references','draftAssets'],'readwrite',(tx,done,fail)=>{
-        const store=tx.objectStore('draftAssets'),refs=tx.objectStore('references').getAll(),assets=store.getAll();
-        let references:StoredRecord[]|undefined,records:StoredRecord[]|undefined;
-        const copy=()=>{if(!references||!records)return;try{
-          const original=records.find(record=>record.key===from.key),existing=records.find(record=>record.key===to.key);
-          if(existing){if(!matchesDraftAsset(existing,scopeKey,to))throw new StudioStorageError('studio_storage_corrupt');done('exists');return;}
-          if(!original){done('missing');return;}
+      return transaction<'copied'|'exists'|'missing'>(['draftAssets','imageUsage'],'readwrite',(tx,done,fail)=>{
+        const store=tx.objectStore('draftAssets');
+        const sourceRequest=store.get(from.key),targetRequest=store.get(to.key),usageRequest=tx.objectStore('imageUsage').getAll();
+        afterRequests([sourceRequest,targetRequest,usageRequest],()=>{
+          if(targetRequest.result!==undefined){
+            if(!matchesDraftAsset(parseRecord(targetRequest.result),scopeKey,to))throw new StudioStorageError('studio_storage_corrupt');
+            done('exists');return;
+          }
+          if(sourceRequest.result===undefined){done('missing');return;}
+          const original=parseRecord(sourceRequest.result);
           if(!matchesDraftAsset(original,scopeKey,from))throw new StudioStorageError('studio_storage_corrupt');
-          checkGlobalBudget(references,records,null,original.file.size);
-          store.add({key:to.key,scope:scopeKey,metadata:{...original.metadata,baseVersion:to.baseVersion,...(to.frameId===undefined?{}:{frameId:to.frameId})},file:original.file});done('copied');
-        }catch(error){fail(error);}};
-        refs.onsuccess=()=>{try{references=parseRecords(refs.result);copy();}catch(error){fail(error);}};
-        assets.onsuccess=()=>{try{records=parseRecords(assets.result);copy();}catch(error){fail(error);}};
+          checkGlobalBudget(usageRequest.result,null,original.file.size);
+          const {key,...targetAddress}=to;
+          const {mime,size,width,height}=original.metadata;
+          writeImage(tx,'draftAssets','add',{key,scope:scopeKey,metadata:{...targetAddress,mime,size,width,height},file:original.file});done('copied');
+        },fail);
       });
     }).catch(error=>{throw storageError(error);});
     fileQueue=task.catch(()=>{});return task;
   }
   async function removeDraftAsset(scope:StudioScope,input:DraftAssetAddress):Promise<boolean> {
     const address=draftAddress(scopeOf(scope),input);
-    return transaction(['draftAssets'],'readwrite',(tx,done)=>{tx.objectStore('draftAssets').delete(address.key);done(true);});
+    return transaction(['draftAssets','imageUsage'],'readwrite',(tx,done)=>{deleteImage(tx,'draftAssets',address.key);done(true);});
   }
   return Object.freeze({load,save,readReferenceAuthority,establishReferenceAuthority,beginReferenceAuthorityAdoption,beginReferenceAuthorityChange,confirmReferenceAuthorityChange,clearResolvedReferenceCommand,putReference,getReference,removeReference,putDraftAsset,getDraftAsset,copyDraftAsset,removeDraftAsset,close(){connection?.close();connection=null;}});
 }
