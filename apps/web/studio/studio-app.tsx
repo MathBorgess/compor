@@ -31,7 +31,6 @@ import {recordExternalReferenceSelection,recordGeneratedReferenceSelection} from
 import { StudioStorageError } from '../lib/studio-storage.ts';
 import {readSavedFrameImage,prepareSavedFrameImages,publishSavedFrameImage} from '../lib/piece-version-frame-assets';
 import {carouselArtId,carouselCompositionNotice,carouselPreviewId,carouselPlanFor,composeCarousel} from '../lib/studio-carousel-client';
-import {loadReviewFrames} from '../lib/studio-review-frames.ts';
 import {sha256Hex} from '../lib/browser-bytes.ts';
 import {samePieceContent,setDraftCarouselArt,setDraftCarouselRender} from '../lib/studio-state.ts';
 import {bindVersionImage, lookupVersionImage, publishVersionPng, readVersionImage} from '../lib/piece-version-image.ts';
@@ -87,6 +86,7 @@ import StudioChat from "./studio-chat";
 import {renderFirstPostComposer,useFirstPostComposer} from './first-post-composer-workspace';
 import {useFirstPostRequest} from "./use-first-post-request";
 import {useComposerAttempt} from './use-composer-attempt';
+import {useStudioArtLoader} from './use-studio-art-loader';
 import {postRequestTextIsValid} from '../lib/first-post-intent';
 import StudioDialog from "./studio-dialog";
 import StudioLoading from "./studio-loading";
@@ -513,8 +513,6 @@ function ProjectStudio({
     [saving, setSaving] = useState(false),
     [base, setBase] = useState<Blob|null>(null),
     [previewVersions, setPreviewVersions] = useState<Record<string,boolean>>({}),
-    [activeFrameId, setActiveFrameId] = useState<string|null>(null),
-    [frameBlobs, setFrameBlobs] = useState<Record<string,Blob>>({}),
     [chatPromptRequest, setChatPromptRequest] = useState<{conversationId:string;text:string;nonce:number}|null>(null),
     [referenceImages, setReferenceImages] = useState<{manifest:string;generation:number;items:(StudioReference & {url:string})[]}|null>(null),
     [proposal, setProposal] = useState<{prompt:string}|null>(null),
@@ -529,7 +527,6 @@ function ProjectStudio({
   const [uploadingCarouselArt,setUploadingCarouselArt]=useState(false);
   const [composingCarousel,setComposingCarousel]=useState(false);
   const versionBusy=saving||composingCarousel||uploadingCarouselArt;
-  const [carouselFrames,setCarouselFrames]=useState<{receiptKey:string;blobs:Record<string,Blob>}|null>(null);
   const referenceMetadata=s?[...s.references,...Object.values(s.posts).flatMap(post=>{
     const staged=post.composer?.pendingReference;
     return staged&&!s.references.some(reference=>reference.id===staged.id)?[staged]:[];
@@ -549,7 +546,6 @@ function ProjectStudio({
     active = useRef(true),
     saveLock = useRef(false),
     creationLock = useRef(false),
-    baseLoadGeneration=useRef(0),
     versionsReadSequence=useRef(0),
     proposalRequest=useRef({scope:'',sequence:0,pending:false});
   const isStudioActive=()=>active.current&&isAuthenticated();
@@ -928,70 +924,12 @@ function ProjectStudio({
     }
   }
   useEffect(()=>()=>carouselRequest.current?.abort(),[draft?.pieceId,draft?.baseVersion]);
-  const draftFrameIds = (draft?.content.frames ?? []).map(frame => frame.id).join(',');
-  const draftFrameAssets = (draft?.content.frames ?? []).map(frame => frame.assetId ?? '').join(',');
-  const receiptKey=draft?.content.carouselRender
-    ? [draft.pieceId,draft.baseVersion,draftFrameIds,draftFrameAssets,draft.content.carouselRender.planSha256,
-        ...draft.content.carouselRender.frames.map(frame=>frame.sha256)].join(':')
-    : null;
-  const visibleFrameBlobs=draft?.content.carouselPlan
-    ? carouselFrames?.receiptKey===receiptKey ? carouselFrames.blobs : {}
-    : frameBlobs;
   const inPostCatalog = s?.workflow.view==='posts';
-  useEffect(() => {
-    const frames = draft?.content.frames ?? [];
-    if (!frames.length) {
-      setActiveFrameId(null);
-      setFrameBlobs({});
-      return;
-    }
-    setActiveFrameId(current => current && frames.some(frame => frame.id === current) ? current : frames[0].id);
-  }, [draft?.pieceId, draft?.baseVersion, draftFrameIds]);
-  useEffect(() => {
-    if (inPostCatalog) return;
-    setBase(null);
-    setFrameBlobs({});
-    setCarouselFrames(null);
-    const loadGeneration=++baseLoadGeneration.current;
-    if (!draft || !local.storage.current) return;
-    let live = true;
-    const pieceId=draft.pieceId, baseVersion=draft.baseVersion;
-    if(!draft.content.carouselPlan) workingImage(pieceId, baseVersion)
-      .then(async file=>{
-        if(!live||loadGeneration!==baseLoadGeneration.current)return;
-        if(file){setBase(file);return;}
-        if(baseVersion<1)return;
-        const remote=await canonicalImage(pieceId, baseVersion);
-        if(live&&loadGeneration===baseLoadGeneration.current&&remote)setBase(remote);
-      })
-      .catch(() => {
-        if (live&&loadGeneration===baseLoadGeneration.current)
-          setNotice("Não foi possível recuperar a imagem desta versão.");
-      });
-    const frames = draft.content.frames ?? [];
-    if (frames.length) {
-      const publishFrame=receiptKey ? (id:string,file:Blob) => {
-        if(!live)return;
-        setCarouselFrames(current=>({
-          receiptKey,
-          blobs:{...(current?.receiptKey===receiptKey ? current.blobs : {}),[id]:file},
-        }));
-      } : undefined;
-      loadReviewFrames(frames, frame=>workingFrameImage(pieceId,baseVersion,frame,draft.content), publishFrame).then(({blobs,failed}) => {
-        if(!live)return;
-        if(draft.content.carouselPlan){
-          const cover=frames.find(frame=>frame.position===1);
-          if(cover)setBase(blobs[cover.id]??null);
-        }else setFrameBlobs(current=>({...blobs,...current}));
-        if(failed)setNotice('Não foi possível verificar todas as lâminas desta versão.');
-      });
-    }
-    return () => {
-      live = false;
-    };
-  }, [draft?.pieceId, draft?.baseVersion, draftFrameIds, draftFrameAssets, draft?.content.carouselPlan!==undefined, receiptKey, inPostCatalog]);
+  const {activeFrameId,setActiveFrameId,frameBlobs,setFrameBlobs,visibleFrameBlobs,invalidateBaseLoad}=useStudioArtLoader({
+    draft,storage:local.storage,inPostCatalog,workingImage,canonicalImage,workingFrameImage,setBase,setNotice,
+  });
   async function useBase({ blob, pieceId, version, frameId, assetId, creationContext }:ImageSelection) {
-    baseLoadGeneration.current++;
+    invalidateBaseLoad();
     try {
       if(!local.storage.current)throw Error("Armazenamento indisponível.");
       const storage=local.storage.current;
@@ -2002,7 +1940,7 @@ function ProjectStudio({
     if(!active.current||!isAuthenticated())throw Error('studio_unavailable');
     const selected=getCurrentDraft(local.get());
     let image=selected?.pieceId===draft?.pieceId?base:null;
-    if(selected&&storage&&result!=='none'){image=(await storage.getDraftAsset({userId,projectId:project.id},{pieceId:selected.pieceId,baseVersion:selected.baseVersion,kind:'base'}))?.file??null;baseLoadGeneration.current++;setBase(image);}
+    if(selected&&storage&&result!=='none'){image=(await storage.getDraftAsset({userId,projectId:project.id},{pieceId:selected.pieceId,baseVersion:selected.baseVersion,kind:'base'}))?.file??null;invalidateBaseLoad();setBase(image);}
     return {result,hasImage:Boolean(image)};
   }
   async function finishReferences(close=true) {
