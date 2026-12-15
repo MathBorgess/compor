@@ -175,6 +175,66 @@ test('Marcar área usa os pixels da imagem 16:9 dentro do post 4:5', {skip:!exis
  assert.equal(Number(await page.getByLabel('Posição vertical',{exact:true}).inputValue()),0.25,'um arrasto iniciado na margem não substitui a seleção');
 });
 
+test('Interromper o arrasto em Marcar área restaura a seleção anterior', {skip:!existsSync(browserPath), timeout:90000}, async t => {
+ const {page,origin}=await app(t);
+ await page.goto(origin);
+ await page.getByRole('button',{name:'Projeto sintético Abrir projeto',exact:true}).click();
+ await page.getByRole('button',{name:'Criar novo post',exact:true}).click();
+ await openEditor(page);
+ const png=await page.evaluate(()=>document.createElement('canvas').toDataURL('image/png').split(',')[1]);
+ await chooseFiles(page,'Imagem-base PNG ou JPEG',{name:'post.png',mimeType:'image/png',buffer:Buffer.from(png,'base64')});
+ await page.getByRole('img',{name:'Arte integral da versão selecionada',exact:true}).evaluate(image=>image.decode());
+ await page.getByRole('button',{name:'Marcar área',exact:true}).click();
+ const area=page.locator('.studio-area-image');
+ const selection=area.locator('.studio-area-mark:not(.saved)');
+ const {x,y,width,height}=await area.boundingBox();
+ const move=(left,top)=>page.mouse.move(x+left*width,y+top*height);
+ const beginDrag=async()=>{
+  await move(0.6,0.6);
+  await page.mouse.down();
+  await move(0.9,0.9);
+ };
+ await area.evaluate(element=>{
+  element.addEventListener('pointerdown',event=>{element.dataset.pointerId=event.pointerId;});
+ });
+ await move(0.2,0.2);
+ await page.mouse.down();
+ await move(0.5,0.5);
+ await page.mouse.up();
+ const previous=await selection.getAttribute('style');
+ const note=page.getByLabel('O que deve mudar nesta área?');
+ await note.fill('Manter a área escolhida');
+
+ for(const event of ['lostpointercapture','pointercancel','touchcancel']){
+  await t.test(event,async()=>{
+   await beginDrag();
+   try{
+    assert.notEqual(await selection.getAttribute('style'),previous,'o arrasto desenha uma seleção provisória');
+    await area.evaluate((element,type)=>{
+     const pointerId=Number(element.dataset.pointerId);
+     if(type==='lostpointercapture') element.releasePointerCapture(pointerId);
+     else if(type==='pointercancel') element.dispatchEvent(new PointerEvent(type,{bubbles:true,pointerId}));
+     else element.dispatchEvent(new TouchEvent(type,{bubbles:true}));
+    },event);
+    await move(0.8,0.8);
+    assert.equal(await selection.getAttribute('style'),previous,'a seleção anterior volta sem pointerup');
+    assert.equal(await note.inputValue(),'Manter a área escolhida');
+   }finally{
+    await page.mouse.up();
+   }
+  });
+ }
+ await page.getByRole('button',{name:'Adicionar ao pedido',exact:true}).click();
+ const {marks:[mark]}=await eventually(()=>stored(page),value=>value?.marks?.length===1);
+ assert.ok(Math.abs(mark.x-0.2)<0.01 && Math.abs(mark.y-0.2)<0.01,'o pedido registra a área original, não a provisória');
+ await beginDrag();
+ await area.evaluate(element=>element.releasePointerCapture(Number(element.dataset.pointerId)));
+ await move(0.8,0.8);
+ assert.equal(await selection.count(),0,'sem seleção anterior, a área provisória desaparece');
+ assert.equal(await page.getByRole('button',{name:'Adicionar ao pedido',exact:true}).count(),0);
+ await page.mouse.up();
+});
+
 for (const [action, label] of [['toggle', 'Marcar área'], ['cancel', 'Cancelar']]) {
  test(`Seleção de área descarta o rascunho via ${label}, sem remover marcações salvas`, {skip:!existsSync(browserPath), timeout:90000}, async t => {
   const {page,origin}=await app(t);

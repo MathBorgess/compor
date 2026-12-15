@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useId, useRef, useState, type PointerEvent, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type PointerEvent, type ReactNode, type TouchEvent } from "react";
 
 import { creativeFieldSchema, type Brief, type StudioDraft, type StudioMark, type CreativeField, type PieceFrame, type PostFormat } from "../lib/studio-domain";
 import { suggestedArtworkFields, type OptionalArtworkField } from "../lib/studio-editor-fields.ts";
@@ -191,7 +191,7 @@ export default function StudioEditor({
   const displayedBlob = activeFrame ? frameImage(activeFrame, frameBlobs, base) : base;
   const url = useObjectUrl(displayedBlob);
   const artRatio = artSize?.url === url ? artSize.ratio : null;
-  const start = useRef<{ x: number; y: number } | null>(null);
+  const start = useRef<{ x: number; y: number; pointerId: number; previous: Region | null } | null>(null);
   const areaToggle = useRef<HTMLButtonElement>(null);
   const gridRef = useRef<HTMLElement>(null);
   const gridCards = useRef(new Map<string, HTMLElement>());
@@ -246,6 +246,7 @@ export default function StudioEditor({
     if (targetId) focusGridCardControl(gridCards.current.get(targetId), request.control);
   }, [gridView, frameOrderKey]);
   useEffect(() => {
+    start.current = null;
     setMode("select");
     setRegion(null);
     setNote("");
@@ -284,10 +285,11 @@ export default function StudioEditor({
     };
   }
   function down(event: PointerEvent<HTMLDivElement>) {
-    if (mode !== "area" || !event.isPrimary || event.button !== 0) return;
+    if (mode !== "area" || start.current || !event.isPrimary || event.button !== 0) return;
     event.currentTarget.setPointerCapture(event.pointerId);
-    start.current = point(event);
-    setRegion({ ...start.current, width: 0, height: 0 });
+    const origin = point(event);
+    start.current = { ...origin, pointerId: event.pointerId, previous: region };
+    setRegion({ ...origin, width: 0, height: 0 });
   }
   function move(event: PointerEvent<HTMLDivElement>) {
     if (!start.current || !event.currentTarget.hasPointerCapture(event.pointerId)) return;
@@ -304,6 +306,12 @@ export default function StudioEditor({
     if (!event.currentTarget.hasPointerCapture(event.pointerId)) return;
     move(event);
     start.current = null;
+  }
+  function interrupt(event: PointerEvent<HTMLDivElement> | TouchEvent<HTMLDivElement>) {
+    const drag = start.current;
+    if (!drag || ("pointerId" in event && event.pointerId !== drag.pointerId)) return;
+    start.current = null;
+    setRegion(drag.previous);
   }
   // ADR 0056: no estúdio guiado, a arte ocupa a altura disponível e os painéis abrem ao lado, sem rolar a criação.
   const allPanels: EditorPanel[] = [{ id: "texts", label: "Textos", title: "Editar textos, legenda e aprovação", className: "studio-post-inspector", content: null }, ...panels];
@@ -472,7 +480,9 @@ export default function StudioEditor({
                     onPointerDown={down}
                     onPointerMove={move}
                     onPointerUp={finish}
-                    onLostPointerCapture={() => { start.current = null; }}
+                    onLostPointerCapture={interrupt}
+                    onPointerCancel={interrupt}
+                    onTouchCancel={interrupt}
                   >
                     {region && region.width > 0 && (
                       <div
@@ -721,6 +731,7 @@ export default function StudioEditor({
                   region.width < 0.01 || region.height < 0.01
                 }
                 onClick={() => {
+                  start.current = null;
                   onMark?.({
                     ...region,
                     kind: "area",
