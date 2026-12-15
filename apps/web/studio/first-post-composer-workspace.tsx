@@ -81,7 +81,7 @@ type ComposerWorkspaceOptions = {
   postTitle:string;
   activeFormat:PostFormat;
   activeFormatOption:PostFormatOption;
-  changePreparation:ReturnType<typeof createStudioJourneyController>['changePreparation'];
+  changePreparation:(patch:Parameters<ReturnType<typeof createStudioJourneyController>['changePreparation']>[0])=>void;
   readyForReview:boolean;
   isStudioActive:()=>boolean;
   stopExploration:()=>Promise<boolean>;

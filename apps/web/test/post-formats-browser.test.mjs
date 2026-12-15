@@ -538,6 +538,42 @@ test('formatos, Voz da marca e download completo do carrossel funcionam sem gera
         });
       });
     }
+    for (const [from, to, label] of [['carousel', 'single', 'Post único'], ['collection', 'story', 'Story']]) {
+      await t.test(`Trocar ${from} para ${label} preserva o PNG da capa`, async () => {
+        await button('Posts do projeto').click();
+        await button('Criar novo post').click();
+        await page.getByLabel('Nome do post', {exact:true}).fill(`Capa convertida · ${from}`);
+        await page.getByRole('combobox', {name:'Formato', exact:true}).selectOption(from);
+        await button('Abrir no editor').click();
+        await uploadFrame(1);
+        await uploadFrame(2);
+        await button('Configurações do Post').click();
+        const settings = page.getByRole('dialog', {name:'Configurações do Post', exact:true});
+        await settings.getByRole('button', {name:new RegExp(`^${label} `)}).click();
+        await button('Fechar configurações do post').click();
+        await page.locator(`.studio-post-frame[data-format="${to}"]`).waitFor();
+        const art = page.locator(`.studio-post-frame[data-format="${to}"] img.studio-post-base`);
+        await art.waitFor({timeout:5000}).catch(() => assert.fail('o editor perdeu a arte da capa ao trocar o formato'));
+        const bytes = await art.evaluate(async image => Array.from(new Uint8Array(await (await fetch(image.src)).arrayBuffer())));
+        const coverPng = Buffer.from(assets[0], 'base64');
+        assert.deepEqual(Buffer.from(bytes), coverPng);
+
+        await button('Revisar post').click();
+        const download = page.waitForEvent('download');
+        await button('Baixar PNG').click();
+        assert.deepEqual(await readFile(await (await download).path()), coverPng);
+
+        const storedCount = privateImages.size;
+        await button('Salvar versão').click();
+        await page.getByRole('status').filter({hasText:'Nova versão salva.'}).waitFor();
+        const saved = versions.at(-1);
+        assert.equal(saved.content.format, to);
+        assert.equal(saved.content.frames, undefined);
+        const key = [saved.piece_id, saved.version].join('/');
+        assert.equal(privateImages.size, storedCount + 1);
+        assert.deepEqual(privateImages.get(`${key}/${coverBindings.get(key)}`), coverPng);
+      });
+    }
     assert.equal(calls.some(path => path === '/api/studio/chat' || path === '/api/agent/image'), false, 'trocar formato e editar não gera imagem automaticamente');
     assert.deepEqual(errors, []);
   } finally {
