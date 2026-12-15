@@ -46,6 +46,8 @@ function ProjectLearnings({project,signals,local}:{project:ProfileProject;signal
 
 export default function StudioProfile({userId,isAuthenticated,onClose,referenceOnboardingEnabled=false}:{userId:string;isAuthenticated:()=>boolean;onClose:()=>void;referenceOnboardingEnabled?:boolean}) {
   const [view,setView]=useState<View>({status:'loading'});
+  const [referenceOpen,setReferenceOpen]=useState(false);
+  const referenceSummary=useRef<HTMLElement>(null);
   const epoch=useRef(0),busy=useRef(false),controller=useRef<AbortController|null>(null);
   const auth=useRef(isAuthenticated);auth.current=isAuthenticated;
   const load=useCallback(async(offset=0)=>{
@@ -82,7 +84,10 @@ export default function StudioProfile({userId,isAuthenticated,onClose,referenceO
   const projects=[...new Map(pages.flatMap(page=>page.projects).map(project=>[project.id,project])).values()];
   const signals=[...new Map(pages.flatMap(page=>page.signals).map(signal=>[`${signal.kind}:${signal.id}`,signal])).values()];
   return <StudioDialog title="Seu perfil" closeLabel="Fechar perfil" className="studio-profile" onClose={onClose}>
-    {referenceOnboardingEnabled&&<details><summary>Fontes e SOUL</summary><ReferenceOnboarding key={userId} active={isAuthenticated()}/></details>}
+    {referenceOnboardingEnabled&&<details open={referenceOpen} onToggle={event=>{if(event.target===event.currentTarget)setReferenceOpen(event.currentTarget.open);}}>
+      <summary ref={referenceSummary}>Fontes e SOUL</summary>
+      <ReferenceOnboarding key={userId} active={isAuthenticated()} onClose={()=>{setReferenceOpen(false);referenceSummary.current?.focus();}}/>
+    </details>}
     <p>Aprendizados preservados, inclusive de projetos excluídos.</p>
     <p>Uma escolha não confirma um gosto geral. Preços, datas e público continuam vinculados ao projeto.</p>
     {view.status==='loading'&&<p role="status">Carregando seu perfil…</p>}
