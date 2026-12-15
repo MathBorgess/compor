@@ -113,6 +113,14 @@ test('catálogo busca miniaturas ao aparecer e reserva o PNG integral para abrir
   assert.deepEqual(requests.filter(request=>request.type==='image/png').map(request=>request.pieceId),[ids.at(-1)]);
 });
 
+test('catálogo carrega miniaturas fora da área visível sem IntersectionObserver',options,async t=>{
+  const {page,origin}=await fixture(t);
+  await page.addInitScript(()=>{window.IntersectionObserver=undefined;});
+  await page.goto(origin);
+  await waitForArtwork(page,ids.length-1,512);
+  assert.ok(await page.locator('.studio-project-entry').last().evaluate(card=>card.getBoundingClientRect().top>=window.innerHeight));
+});
+
 test('benchmark do catálogo: respostas HTTP na abertura sem rolagem',{...options,skip:options.skip||!baseline},async t=>{
   for(const [label,base,width] of [['antes',baseline,1024],['depois',undefined,512]]){
     await t.test(label,async trial=>{

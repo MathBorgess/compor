@@ -6,6 +6,7 @@ import type {PieceVersion} from './studio-ui-types';
 import type {PostRecord} from '../lib/post-catalog';
 import {projectPostItems} from './project-post-items';
 import {useObjectUrl} from './use-object-url.ts';
+import {useOnceVisible} from './use-once-visible';
 import {ReviewDisclosureBadge} from './image-review-disclosure';
 
 const steps=['Contexto','IA','Referências'];
@@ -41,18 +42,9 @@ type LoadThumbnail=(pieceId:string,version:number,signal:AbortSignal)=>Promise<B
 
 function PostCardThumb({pieceId,version,loadThumbnail}:{pieceId:string;version:number;loadThumbnail:LoadThumbnail}) {
   const slot=useRef<HTMLSpanElement>(null);
-  const [visible,setVisible]=useState(false);
   const [blob,setBlob]=useState<Blob|null|undefined>(undefined);
   const loader=useRef(loadThumbnail);loader.current=loadThumbnail;
-  useEffect(()=>{
-    if(!slot.current)return;
-    if(typeof IntersectionObserver==='undefined'){setVisible(true);return;}
-    const observer=new IntersectionObserver(entries=>{
-      if(entries.some(entry=>entry.isIntersecting)){observer.disconnect();setVisible(true);}
-    });
-    observer.observe(slot.current);
-    return()=>observer.disconnect();
-  },[]);
+  const visible=useOnceVisible(slot);
   useEffect(()=>{
     if(!visible)return;
     const request=new AbortController();
