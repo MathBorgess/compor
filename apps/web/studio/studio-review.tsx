@@ -115,6 +115,7 @@ export default function StudioReview({
   const locked = useRef(false);
   const url = useObjectUrl(base);
   const availabilityId = useId();
+  const captionCountId = useId();
   const orderedFrames = [...frames].sort((a, b) => a.position - b.position);
   const frameExportKey = JSON.stringify(orderedFrames.map(({id, position, assetId}) => [id, position, assetId]));
   const exportFrameBlobs = Object.keys(frameBlobs).length > 0 ? frameBlobs : EMPTY_FRAME_BLOBS;
@@ -402,10 +403,10 @@ export default function StudioReview({
       {(caption||onCaptionChange) && (
         <div className="studio-review-caption-block">
           <p>
-            <StudioCaptionCount length={caption.length} prefix={`${paragraphCount} ${paragraphCount === 1 ? 'parágrafo' : 'parágrafos'} · `} />
+            <StudioCaptionCount id={captionCountId} length={caption.length} prefix={`${paragraphCount} ${paragraphCount === 1 ? 'parágrafo' : 'parágrafos'} · `} />
           </p>
           {onCaptionChange&&editingCaption
-            ? <label>Legenda<textarea autoFocus rows={5} maxLength={4000} value={caption} onChange={event=>onCaptionChange(event.target.value)} /></label>
+            ? <label>Legenda<textarea autoFocus rows={5} maxLength={4000} aria-describedby={captionCountId} value={caption} onChange={event=>onCaptionChange(event.target.value)} /></label>
             : caption && <p className="studio-review-caption">{caption}</p>}
           {onCaptionChange&&<button type="button" className="studio-button-secondary" onClick={()=>setEditingCaption(value=>!value)}>{editingCaption?'Concluir edição':'Editar legenda'}</button>}
         </div>
