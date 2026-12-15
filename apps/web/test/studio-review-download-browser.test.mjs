@@ -456,6 +456,41 @@ test('Editar a legenda não cancela um ZIP em preparação', { skip: !existsSync
   await capture('zip-concluido');
 });
 
+test('Um ZIP de outra versão não libera nem sobrescreve o ZIP atual', { skip: !existsSync(browserPath) }, async t => {
+  const { page, button } = await openCaptionReview(t, 'Legenda original');
+  await page.evaluate(() => {
+    const read = Blob.prototype.arrayBuffer;
+    window.zipReads = [];
+    Blob.prototype.arrayBuffer = async function () {
+      if (this.type.startsWith('text/plain')) {
+        await new Promise((resolve, reject) => window.zipReads.push({ resolve, reject }));
+      }
+      return read.call(this);
+    };
+  });
+  const zip = button('Baixar carrossel em ZIP');
+  await zip.click();
+  await page.waitForFunction(() => window.zipReads.length === 1);
+  await button('Trocar versão').click();
+  await zip.click();
+  await page.waitForFunction(() => window.zipReads.length === 2);
+
+  await page.evaluate(async () => {
+    window.zipReads[0].reject(new Error('Falha do ZIP anterior.'));
+    await new Promise(requestAnimationFrame);
+  });
+  assert.equal(await zip.isDisabled(), true);
+  assert.equal(await page.getByText('Preparando ZIP…', { exact: true }).count(), 1);
+
+  const [download] = await Promise.all([
+    page.waitForEvent('download'),
+    page.evaluate(() => window.zipReads[1].resolve()),
+  ]);
+  assert.equal(download.suggestedFilename(), 'Feira de sábado-v2.zip');
+  await page.getByText('Download do ZIP iniciado.', { exact: true }).waitFor();
+  assert.equal(await zip.isEnabled(), true);
+});
+
 test('Salvar a legenda como nova versão desmarca a conferência de fatos', { skip: !existsSync(browserPath) }, async t => {
   const { page, button, caption, capture } = await openCaptionReview(t, 'Legenda original');
   const facts = page.getByRole('group', { name: 'Conferência de fatos confirmados' });
