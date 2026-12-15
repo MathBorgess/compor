@@ -93,7 +93,7 @@ function ScopedAssets({userId,projectId,pieceId,version,canSave,canonicalStorage
  async function useImage(){
   if(review.state!=='found'||!review.decoded||typeof onUseImage!=='function')return;
   const selected=review,serial=sequence.current;setUseStateMessage('');
-  try{await onUseImage({blob:selected.blob,pieceId,version});if(mounted.current&&serial===sequence.current)setUseStateMessage('Imagem selecionada para a composição.');}
+  try{if(await onUseImage({blob:selected.blob,pieceId,version})===true&&mounted.current&&serial===sequence.current)setUseStateMessage('Imagem selecionada para a composição.');}
   catch{if(mounted.current&&serial===sequence.current)setUseStateMessage('Não foi possível usar a imagem. Confira a composição.');}
  }
  const blocked=['loading','validating','pending','unknown','unavailable'].includes(upload.state);

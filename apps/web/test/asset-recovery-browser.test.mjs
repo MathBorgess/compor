@@ -14,7 +14,7 @@ const id=n=>`33333333-3333-4333-8333-${String(n).padStart(12,'0')}`;
 const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+nmTkAAAAASUVORK5CYII=','base64');
 
 // Render the production recovery controls without the removed creation flow.
-async function fixture(t,{initialVersion=1}={}){
+async function fixture(t,{initialVersion=1,useResult=true}={}){
  const contents=`import {useState} from 'react';
 import {createRoot} from 'react-dom/client';
 import StudioAssets from './studio/studio-assets.tsx';
@@ -27,7 +27,7 @@ function Fixture(){
   <button onClick={()=>setVersion(value=>value===1?2:1)}>Trocar versão</button>
   <output data-testid="scope">{userId+':'+version}</output>
   <output data-testid="used">{used?JSON.stringify({size:used.blob.size,hash:used.hash,pieceId:used.pieceId,version:used.version}):''}</output>
-  <StudioAssets userId={userId} projectId="${project}" pieceId="${piece}" version={version} canSave={false} preview={null} onUseImage={async image=>{setUsed({...image,hash:await digest(image.blob)});return true;}}/>
+  <StudioAssets userId={userId} projectId="${project}" pieceId="${piece}" version={version} canSave={false} preview={null} onUseImage={async image=>{setUsed({...image,hash:await digest(image.blob)});const result=${JSON.stringify(useResult)};if(result==='reject')throw Error('storage unavailable');return result;}}/>
   <button disabled={!used} onClick={async()=>{const blob=await composeStudioPng({base:used.blob});setPreview({url:URL.createObjectURL(blob),hash:await digest(blob)});}}>Gerar prévia PNG</button>
   {preview&&<><img src={preview.url} alt="Prévia da peça"/><output data-testid="preview-hash">{preview.hash}</output></>}
  </main>;
@@ -119,6 +119,7 @@ test('PNG válido acima de 4,5 MB é recomposto no navegador e pode ser usado',{
  await page.waitForFunction(()=>document.querySelector('img[alt="Imagem recuperada para revisão"]')?.naturalWidth===1152);
  assert.deepEqual(requests,[null,...Array.from({length:parts},(_,index)=>String(index))]);
  await page.getByRole('button',{name:'Usar imagem na composição',exact:true}).click();
+ await page.getByRole('status').getByText('Imagem selecionada para a composição.').waitFor();
  await page.waitForFunction(()=>document.querySelector('[data-testid="used"]').textContent.length>0);
  assert.deepEqual(JSON.parse(await page.getByTestId('used').innerText()),{size:image.length,hash:digest,pieceId:piece,version:1});
  await page.getByRole('button',{name:'Gerar prévia PNG',exact:true}).click();
@@ -127,3 +128,18 @@ test('PNG válido acima de 4,5 MB é recomposto no navegador e pode ser usado',{
  assert.equal(await page.getByTestId('preview-hash').innerText(),digest,'compor o PNG preserva os bytes recuperados');
  assert.deepEqual(errors,[]);assert.deepEqual(external,[]);
 });
+
+for(const useResult of [false,'reject']){
+ test(`não anuncia sucesso ao usar imagem recuperada (${useResult})`,{skip:!existsSync(browserPath),timeout:90000},async t=>{
+  const {page,origin,errors,external}=await fixture(t,{useResult});
+  await page.route('**/api/image-assets**',route=>route.fulfill({json:{assets:[{assetId:id(1),origin:'unknown'}],nextCursor:null}}));
+  await page.route('**/api/images?**',route=>route.fulfill({contentType:'image/png',body:png}));
+  await page.goto(origin);
+  await page.getByRole('button',{name:'Ver imagem recuperada 1',exact:true}).click();
+  await page.getByRole('button',{name:'Usar imagem na composição',exact:true}).click();
+  await page.waitForFunction(()=>document.querySelector('[data-testid="used"]').textContent.length>0);
+  if(useResult==='reject')await page.getByRole('status').getByText('Não foi possível usar a imagem. Confira a composição.').waitFor();
+  assert.equal(await page.getByText('Imagem selecionada para a composição.',{exact:true}).count(),0);
+  assert.deepEqual(errors,[]);assert.deepEqual(external,[]);
+ });
+}
