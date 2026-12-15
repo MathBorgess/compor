@@ -244,6 +244,29 @@ for (const initialCaption of ['', 'Legenda original']) {
   });
 }
 
+test('A legenda na revisão referencia o contador e acompanha o limite do Instagram', { skip: !existsSync(browserPath) }, async t => {
+  const { page, button, caption } = await openCaptionReview(t, '');
+  await button('Editar legenda').click();
+  const count = page.locator('.studio-caption-count');
+  const descriptionId = await caption.getAttribute('aria-describedby');
+  assert.ok(descriptionId, 'a legenda deve referenciar o contador');
+  assert.equal(descriptionId, await count.getAttribute('id'));
+  assert.equal(await caption.getAttribute('maxlength'), '4000');
+
+  for (const [value, status, text] of [
+    ['Feira', null, '1 parágrafo · 5 / 2200 caracteres'],
+    ['x'.repeat(2000), 'near', '1 parágrafo · 2000 / 2200 caracteres · Próximo do limite do Instagram'],
+    ['x'.repeat(2201), 'over', '1 parágrafo · 2201 / 2200 caracteres · Limite do Instagram excedido'],
+    ['Feira', null, '1 parágrafo · 5 / 2200 caracteres'],
+  ]) {
+    await caption.fill(value);
+    assert.equal(await count.textContent(), text);
+    assert.equal(await count.getAttribute('data-status'), status);
+    assert.equal(await count.getAttribute('id'), descriptionId);
+    assert.equal(await caption.getAttribute('aria-describedby'), descriptionId);
+  }
+});
+
 test('Revisão permite escrever uma legenda inicialmente vazia', { skip: !existsSync(browserPath) }, async t => {
   const { page, button, caption, capture } = await openCaptionReview(t, '');
   await capture('legenda-vazia');
