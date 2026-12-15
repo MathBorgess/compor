@@ -130,6 +130,7 @@ export default function StudioReview({
   }));
   const availableFrames = reviewFrames.filter((entry): entry is { frame: PieceFrame; blob: Blob } => entry.blob !== null);
   const missingPositions = reviewFrames.filter(({blob}) => !blob).map(({frame}) => frame.position);
+  const partialCollection = format === 'collection' && availableFrames.length > 0 && missingPositions.length > 0;
   const completeCarousel = isCarousel && missingPositions.length === 0;
   const coverUrl = useObjectUrl(isCarousel ? reviewFrames.find(({frame}) => frame.position === 1)?.blob ?? null : null);
   const formatOption = postFormatOption(format);
@@ -439,7 +440,9 @@ export default function StudioReview({
             disabled={busy || !availableFrames.length || !draft}
             onClick={() => { void downloadAllFrames(); }}
           >
-            {busy ? "Preparando…" : `Baixar todas (${availableFrames.length} PNGs)`}
+            {busy ? "Preparando…" : partialCollection
+              ? `Baixar fotos disponíveis (${availableFrames.length} de ${orderedFrames.length})`
+              : `Baixar todas (${availableFrames.length} PNGs)`}
           </button>
         ) : (
           <button

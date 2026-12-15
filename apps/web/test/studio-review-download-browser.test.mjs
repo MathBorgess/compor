@@ -51,6 +51,54 @@ test('Revisão usa o título do post nos nomes dos PNGs de um mesmo projeto', { 
   assert.deepEqual(downloadNames, ['Feira - Sábado-v1.png', 'Bastidores-v1.png', 'Vitrine-v1-01.png', 'Ateliê da Rua-v1.png']);
 });
 
+test('Revisão distingue coleções parciais, vazias e completas no download', { skip: !existsSync(browserPath) }, async t => {
+  const { outputFiles } = await build({
+    stdin: {
+      resolveDir: process.cwd(),
+      loader: 'tsx',
+      contents: `
+        import { createRoot } from 'react-dom/client';
+        import StudioReview from './studio/studio-review';
+
+        const photo = await new Promise(resolve => document.createElement('canvas').toBlob(resolve, 'image/png'));
+        const draft = { baseVersion: 1, content: {} };
+        const frames = [{ id: 'first', position: 1 }, { id: 'second', position: 2 }, { id: 'third', position: 3 }];
+        createRoot(document.body).render(<>
+          <StudioReview title="Coleção parcial" draft={draft} base={null} format="collection" frames={frames}
+            frameBlobs={{ second: photo }} />
+          <StudioReview title="Coleção vazia" draft={draft} base={null} format="collection" frames={frames} />
+          <StudioReview title="Coleção completa" draft={draft} base={photo} format="collection" frames={frames}
+            frameBlobs={{ second: photo, third: photo }} />
+        </>);
+      `,
+    },
+    jsx: 'automatic',
+    bundle: true,
+    format: 'esm',
+    write: false,
+  });
+  const browser = await chromium.launch({ executablePath: browserPath, headless: true });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  await page.setContent('<!doctype html>');
+  await page.addScriptTag({ type: 'module', content: outputFiles[0].text });
+  const review = title => page.getByRole('region', { name: 'Arte e legenda do projeto' })
+    .filter({ has: page.getByRole('heading', { name: title, exact: true }) });
+
+  const partial = review('Coleção parcial');
+  const downloadAvailable = partial.getByRole('button', { name: 'Baixar fotos disponíveis (1 de 3)', exact: true });
+  await downloadAvailable.waitFor({ timeout: 5000 });
+  assert.equal(await downloadAvailable.isEnabled(), true);
+  const [download] = await Promise.all([page.waitForEvent('download'), downloadAvailable.click()]);
+  assert.equal(download.suggestedFilename(), 'Coleção parcial-v1-02.png');
+  assert.equal(await download.failure(), null);
+
+  const empty = review('Coleção vazia');
+  assert.equal(await empty.getByRole('button', { name: 'Baixar todas (0 PNGs)', exact: true }).isDisabled(), true);
+  const complete = review('Coleção completa');
+  assert.equal(await complete.getByRole('button', { name: 'Baixar todas (3 PNGs)', exact: true }).isEnabled(), true);
+});
+
 test('Revisão oferece o link quando o compartilhamento nativo de imagem não aparece', { skip: !existsSync(browserPath) }, async t => {
   const { outputFiles } = await build({
     stdin: {
