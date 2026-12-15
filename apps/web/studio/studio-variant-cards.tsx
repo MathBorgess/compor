@@ -59,20 +59,13 @@ function VersionImage({userId,projectId,version,assetRevision,loadLocal,onUseIma
   const isLoaded=loadedScope===scope;
   useEffect(()=>{
     if(!frame.current)return;
-    if(!('IntersectionObserver' in window)){setVisible(true);return;}
-    let observer:IntersectionObserver|null=null;
-    const observe=()=>{
-      observer?.disconnect();
-      if(!frame.current)return;
-      if(frame.current.getBoundingClientRect().width>0){setVisible(true);return;}
-      observer=new IntersectionObserver(entries=>{if(entries.some(entry=>entry.isIntersecting)){setVisible(true);observer?.disconnect();}},{rootMargin:'240px'});
-      observer.observe(frame.current);
-    };
-    observe();
-    const resize=typeof ResizeObserver!=='undefined'?new ResizeObserver(()=>{if(!visible&&frame.current&&frame.current.getBoundingClientRect().width>0){setVisible(true);resize?.disconnect();observer?.disconnect();}}):null;
-    if(resize&&frame.current)resize.observe(frame.current);
-    return()=>{observer?.disconnect();resize?.disconnect();};
-  },[visible]);
+    if(typeof IntersectionObserver==='undefined'){setVisible(true);return;}
+    const observer=new IntersectionObserver(entries=>{
+      if(entries.some(entry=>entry.isIntersecting)){observer.disconnect();setVisible(true);}
+    });
+    observer.observe(frame.current);
+    return()=>observer.disconnect();
+  },[]);
   useEffect(()=>{
     if(!visible)return;
     let live=true;const serial=++localSequence.current;
