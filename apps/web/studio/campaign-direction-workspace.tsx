@@ -200,6 +200,15 @@ export default function CampaignDirectionWorkspace({scope, storage, brief, audie
   };
   const close = () => { if (!running.current) void queue.current.then(onClose, onClose); };
 
+  async function copyApprovedMarkdown() {
+    try {
+      await navigator.clipboard.writeText(markdown);
+      setNotice(copied);
+    } catch {
+      setError('Não foi possível copiar automaticamente. Selecione o Markdown e copie manualmente.');
+    }
+  }
+
   return <StudioDialog title={title} className={styles.workspace} closeLabel="Fechar direção de campanha" closeDisabled={busy} onClose={close}>
     {notice && notice !== copied && <p role="status">{notice}</p>}
     {error && <p role="alert">{error}</p>}
@@ -258,10 +267,7 @@ export default function CampaignDirectionWorkspace({scope, storage, brief, audie
       {approved && <section className={styles.flow} aria-label="Exportação aprovada">
         <h3>Exportar versão aprovada</h3>
         <label>Markdown aprovado<textarea aria-label="Markdown aprovado" readOnly rows={8} value={markdown} onFocus={event => event.target.select()}/></label>
-        <Secondary onClick={() => {
-          void navigator.clipboard.writeText(markdown).then(() => setNotice(copied))
-            .catch(() => setError('Não foi possível copiar automaticamente. Selecione o Markdown e copie manualmente.'));
-        }}>Copiar Markdown aprovado</Secondary>
+        <Secondary onClick={copyApprovedMarkdown}>Copiar Markdown aprovado</Secondary>
         <p role="status">{notice === copied ? copied : ''}</p>
       </section>}
     </fieldset>}
