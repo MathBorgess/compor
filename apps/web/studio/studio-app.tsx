@@ -32,6 +32,7 @@ import { recordReferenceSelection } from "../lib/reference-selection";
 import {recordExternalReferenceSelection,recordGeneratedReferenceSelection} from '../lib/studio-reference-client';
 import { StudioStorageError } from '../lib/studio-storage.ts';
 import {readSavedFrameImage,prepareSavedFrameImages,publishSavedFrameImage} from '../lib/piece-version-frame-assets';
+import {unkeyedDraftBase} from '../lib/studio-review-frames.ts';
 import {carouselPreviewId} from '../lib/studio-carousel-client';
 import {sha256Hex} from '../lib/browser-bytes.ts';
 import {bindVersionImage, lookupVersionImage, publishVersionPng, readVersionImage} from '../lib/piece-version-image.ts';
@@ -99,7 +100,7 @@ import StudioAssets from "./studio-assets";
 import type { Project, PieceVersion, ImageSelection } from './studio-ui-types';
 import { createStudioProject, deleteStudioProject, listStudioProjects, renameStudioProject } from '../lib/studio-project-client.ts';
 import { approveStudioVersion, listStudioVersions } from '../lib/studio-piece-client.ts';
-import type { StudioState, StudioReference, ActionResult, PieceFrame, PieceContent } from '../lib/studio-domain';
+import type { StudioState, StudioReference, ActionResult, PieceFrame, PieceContent, PostFormat } from '../lib/studio-domain';
 import type { ActionInputByName, StudioActionName, StudioAction } from '@compor/agents-api/studio-chat-tools';
 
 export {default as ReferenceOnboarding} from './reference-onboarding';
@@ -802,7 +803,9 @@ function ProjectStudio({
         return preview.file;
       }
     }
-    return (await storage.getDraftAsset(scope,{pieceId, baseVersion, kind:'base'}))?.file??null;
+    const file=(await storage.getDraftAsset(scope,{pieceId,baseVersion,kind:'base'}))?.file??null;
+    const frames=baseVersion===0&&local.get().drafts.find(item=>item.pieceId===pieceId&&item.baseVersion===0)?.content.frames;
+    return file&&frames ? unkeyedDraftBase(file,frames,frame=>workingFrameImage(pieceId,baseVersion,frame)) : file;
   }
   async function cacheSavedImage(pieceId:string, version:number, file:Blob, frameId?:string) {
     const storage=local.storage.current;
@@ -848,8 +851,11 @@ function ProjectStudio({
   const {activeFrameId,setActiveFrameId,setFrameBlobs,visibleFrameBlobs,invalidateBaseLoad}=useStudioArtLoader({
     draft,storage:local.storage,inPostCatalog,workingImage,canonicalImage,workingFrameImage,setBase,setNotice,
   });
+  function reportImageStorageError() {
+    if(active.current)setNotice("Não foi possível preservar a imagem no navegador. O arquivo anterior foi mantido.");
+  }
   async function useBase({ blob, pieceId, version, frameId, assetId, creationContext }:ImageSelection) {
-    invalidateBaseLoad();
+    if (!frameId || version >= 1) invalidateBaseLoad();
     try {
       if(!local.storage.current)throw Error("Armazenamento indisponível.");
       const storage=local.storage.current;
@@ -857,46 +863,24 @@ function ProjectStudio({
       if(local.get().drafts.find(item=>item.pieceId===pieceId&&item.baseVersion===version)?.content.carouselPlan)
         throw Error('Use a composição do carrossel para criar as lâminas deste plano.');
       let shown=blob;
-      if (frameId) {
-        await storage.putDraftAsset({
-          ...scope,
-          pieceId,
-          baseVersion: version,
-          kind: "base",
-          frameId,
-          file: blob,
-        });
-        const targetDraft = local.get().drafts.find(item => item.pieceId === pieceId && item.baseVersion === version);
-        const targetFrame = targetDraft?.content.frames?.find(item => item.id === frameId);
-        if (targetFrame?.position === 1) {
-          if (assetId && version >= 1) {
-            const bound = await bindVersionImage({ projectId: project.id, pieceId, version, assetId });
-            if (bound === 'unknown') throw Error('vínculo indisponível');
-            if (bound === 'conflict') {
-              const existing = await storage.getDraftAsset(scope, { pieceId, baseVersion: version, kind: 'base' });
-              if (!existing) throw Error('imagem já vinculada');
-              shown = existing.file;
-            } else await cacheSavedImage(pieceId, version, blob);
-          } else {
-            await storage.putDraftAsset({ ...scope, pieceId, baseVersion: version, kind: version >= 1 ? 'preview' : 'base', file: blob });
-            if(version>=1)setPreviewVersions(current=>({...current,[`${pieceId}:${version}`]:true}));
-          }
+      const address={pieceId,baseVersion:version,kind:'base' as const};
+      if(frameId)await storage.putDraftAsset({...scope,...address,frameId,file:blob});
+      const targetFrame=frameId&&local.get().drafts.find(item=>item.pieceId===pieceId&&item.baseVersion===version)?.content.frames?.find(item=>item.id===frameId);
+      if(!frameId||(version>=1&&targetFrame&&targetFrame.position===1)){
+        if(assetId&&version>=1){
+          const bound=await bindVersionImage({projectId:project.id,pieceId,version,assetId});
+          if(bound==='unknown')throw Error('vínculo indisponível');
+          if(bound==='conflict'){
+            const existing=await storage.getDraftAsset(scope,address);
+            if(!existing)throw Error('imagem já vinculada');
+            shown=existing.file;
+          }else await cacheSavedImage(pieceId,version,blob);
+        }else{
+          await storage.putDraftAsset({...scope,...address,kind:version>=1?'preview':'base',file:blob});
+          if(version>=1)setPreviewVersions(current=>({...current,[`${pieceId}:${version}`]:true}));
         }
-        if (targetDraft && targetFrame && assetId) {
-          local.change(value => updateDraftFrame(value, { pieceId, baseVersion: version, frameId, patch: { assetId } }));
-        }
-      } else if(assetId&&version>=1){
-        const bound=await bindVersionImage({projectId:project.id, pieceId, version, assetId});
-        if(bound==='unknown')throw Error('vínculo indisponível');
-        if(bound==='conflict'){
-          const existing=await storage.getDraftAsset(scope,{pieceId, baseVersion:version, kind:'base'});
-          if(!existing)throw Error('imagem já vinculada');
-          shown=existing.file;
-        }else await cacheSavedImage(pieceId, version, blob);
-      }else{
-        await storage.putDraftAsset({...scope, pieceId, baseVersion:version, kind:version>=1?'preview':'base', file:blob});
-        if(version>=1)setPreviewVersions(current=>({...current,[`${pieceId}:${version}`]:true}));
       }
+      if(frameId&&targetFrame&&assetId)local.change(value=>updateDraftFrame(value,{pieceId,baseVersion:version,frameId,patch:{assetId}}));
       if(local.get().drafts.some(item=>item.pieceId===pieceId&&item.baseVersion===version)){
         local.change(value=>freezeCreationContext(value,pieceId,version,creationContext??{postContext:postContext(value,pieceId),references:[]}));
         await local.flush();
@@ -909,7 +893,7 @@ function ProjectStudio({
       ) {
         if (frameId) {
           setFrameBlobs(prev => ({ ...prev, [frameId]: blob }));
-          if (current.content.frames?.find(item => item.id === frameId)?.position === 1) setBase(shown);
+          if (version >= 1 && current.content.frames?.find(item => item.id === frameId)?.position === 1) setBase(shown);
         } else {
           setBase(shown);
         }
@@ -919,10 +903,7 @@ function ProjectStudio({
       if (creationContext && assetId && shown === blob) recordEvent('prototype_generated');
       return true;
     } catch {
-      if (active.current)
-        setNotice(
-          "Não foi possível preservar a imagem no navegador. O arquivo anterior foi mantido.",
-        );
+      reportImageStorageError();
       return false;
     }
   }
@@ -966,6 +947,20 @@ function ProjectStudio({
     isActive:isStudioActive,isRemoved,
     locks:{creation:creationLock,save:saveLock},
   });
+  async function changePostFormat(pieceId:string,format:PostFormat,frameCount?:number) {
+    const storage=local.storage.current;
+    const {selection,drafts}=local.get();
+    const target=drafts.find(item=>item.pieceId===pieceId&&(selection?.pieceId!==pieceId||selection.baseVersion===item.baseVersion));
+    if(storage&&target?.baseVersion===0&&!target.content.carouselPlan&&target.content.frames&&!postFormatOption(format).multiFrame){
+      const scope={userId,projectId:project.id};
+      const address={pieceId,baseVersion:0,kind:'base' as const};
+      const frameId=target.content.frames.find(frame=>frame.position===1)?.id;
+      if(await storage.copyDraftAsset(scope,{...address,frameId},address,true)==='missing'&&!await workingImage(pieceId,0))
+        await storage.removeDraftAsset(scope,address);
+      if(!isStudioActive())throw Error('context_changed');
+    }
+    journey.setPostFormat(pieceId,format,frameCount);
+  }
   function newPost(pieceId:string = crypto.randomUUID(),fromAgent=false) {
     if(isRemoved(pieceId))throw Error("Post excluído.");
     const value=local.get();
@@ -1079,12 +1074,14 @@ function ProjectStudio({
           const scope={userId:input.userId, projectId:input.projectId};
           const {projectId,pieceId,version}=input;
           const governed=input.content.carouselPlan!==undefined;
-          const frameLookup=(!args||governed)&&input.content.format==='carousel'&&input.content.frames?.length
+          const frames=input.content.frames ?? [];
+          const baseVersion=input.source.baseVersion;
+          const frameLookup=(!args||governed)&&frames.length
+            && (input.content.format==='carousel'||input.content.format==='collection')
             ? await lookupVersionImage({projectId,pieceId,version})
             : null;
           if(frameLookup?.status==='unknown'||(governed&&frameLookup?.status!=='enabled'))return {status:'unknown'};
           if(frameLookup?.status==='enabled'){
-            const baseVersion=input.source.baseVersion;
             const prepared=await prepareSavedFrameImages({
               version:{projectId,pieceId,version},
               content:input.content,
@@ -1115,13 +1112,16 @@ function ProjectStudio({
             }};
           }
           const preview=input.source.baseVersion>=1?await storage.getDraftAsset(scope,{...input.source, kind:'preview'}):null;
-          const source=preview??await storage.getDraftAsset(scope, input.source);
+          const cover=frames.find(frame=>frame.position===1);
+          const source=frameLookup&&baseVersion===0&&cover
+            ? await workingFrameImage(pieceId,baseVersion,cover) ?? await workingImage(pieceId,baseVersion)
+            : (preview??await storage.getDraftAsset(scope, input.source))?.file;
           if(!source)return {status:'absent'};
           const link=frameLookup??await lookupVersionImage({projectId,pieceId,version});
           if(link.status==='unknown')return {status:'unknown'};
           if(link.status==='disabled')return {status:'ready',publish:async savedVersion=>{
             if(!isStudioActive())return 'unknown';
-            await cacheSavedImage(pieceId,savedVersion,source.file);
+            await cacheSavedImage(pieceId,savedVersion,source);
             return 'published';
           }};
           if(link.status==='enabled'&&link.assetId){
@@ -1135,8 +1135,8 @@ function ProjectStudio({
           }
           let png:Blob;
           try{
-            await studioImageDimensions(source.file,{maxDimension:2048,maxPixels:2048**2});
-            png=await composeStudioPng({base:source.file});
+            await studioImageDimensions(source,{maxDimension:2048,maxPixels:2048**2});
+            png=await composeStudioPng({base:source});
           }catch{return {status:'image_unsupported'};}
           if(png.size>4*1024*1024)return {status:'image_unsupported'};
           return {status:'ready',publish:async savedVersion=>{
@@ -1188,7 +1188,7 @@ function ProjectStudio({
       return { status: "completed", local: true };
     },
     compor_definir_formato: async (args) => {
-      local.change(value => setPostFormat(value, args.pieceId, args.format, args.frameCount));
+      await changePostFormat(args.pieceId,args.format,args.frameCount);
       return { status: "completed", local: true, pieceId: args.pieceId };
     },
     compor_definir_plano_laminas: async (args) => {
@@ -1939,7 +1939,11 @@ function ProjectStudio({
   const preparedName=pendingPost?.name??(draft?s.posts[draft.pieceId]?.name??'':'');
   const preparedFormat=pendingPost?.format??(draft?postFormatOf(s,draft.pieceId):'single');
   const preparedFrameCount=pendingPost?.targetFrameCount??(draft?postTargetFrameCountOf(s,draft.pieceId):1);
-  const changePreparation=journey.changePreparation;
+  const changePreparation=(patch:Parameters<typeof journey.changePreparation>[0])=>{
+    if(draft&&patch.format&&!pendingPost){
+      void changePostFormat(draft.pieceId,patch.format,patch.targetFrameCount).catch(reportImageStorageError);
+    }else journey.changePreparation(patch);
+  };
   const validPostName=postNameSchema.safeParse(preparedName).success;
   const initialPost=Boolean(pendingPost?.initial);
   const canGenerateFirstPost=canUseProjectAI&&!visualUnavailable&&(!referenceAuthorityEnabled||authorityStatus==='ready')&&!pendingTurn;
@@ -2052,13 +2056,11 @@ function ProjectStudio({
           {postDeleteTarget&&<StudioDialog title="Excluir post?" onClose={()=>{if(!deletingPost)setPostDeleteTarget(null);}}><p>Excluir “{postDeleteTarget.name}” da lista de posts deste projeto?</p><p>As imagens e o histórico já registrados são preservados.</p>{postDeleteError&&<p role="alert">{postDeleteError}</p>}<div className="guided-actions"><button type="button" className="studio-button-secondary" disabled={deletingPost} onClick={()=>setPostDeleteTarget(null)}>Cancelar</button><button type="button" className="studio-button" disabled={deletingPost} onClick={()=>{void confirmPostDeletion();}}>{deletingPost?'Excluindo…':'Excluir post'}</button></div></StudioDialog>}
           {referencesModal&&referencesModalKind==='post'&&<StudioDialog title="Referências deste post" className="studio-modal-framed reference-post-modal" closeLabel="Fechar referências do post" closeDisabled={proposalsLocked} onClose={()=>{void finishReferences();}}>{renderReferencePanel()}</StudioDialog>}
           {currentSettings&&(currentSettings!=='references'||referencesModal&&referencesModalKind==='project')&&<StudioDialog title="Configurações do projeto" className="studio-modal-framed" closeLabel="Fechar configurações" closeDisabled={proposalsLocked} onClose={()=>{if(currentSettings==='references')void finishReferences();else closeSettings();}}><nav className="guided-settings-tabs" aria-label="Configurações" inert={proposalsLocked}>{settingsSections.map(([tab,label])=><button type="button" className="studio-button-secondary" key={tab} aria-pressed={currentSettings===tab} onClick={()=>{void(async()=>{if(currentSettings==='references'&&tab!=='references'&&!await finishReferences(false))return;setDrawer(null);if(tab==='references')setReferenceScope('references');setSettings(tab,'project');})();}}>{label}</button>)}</nav>{currentSettings==='context'?<><p>Ideia inicial: {idea||'Ainda não informada'}</p><ContextStrip state={s} onBrief={patch=>local.change(value=>updateBrief(value,patch))} onFacts={facts=>local.change(value=>updateOfferFacts(value,facts))}/></>:currentSettings==='ai'?aiPanel:currentSettings==='direction'?directionPanel:currentSettings==='materials'?basesPanel:currentSettings==='references'?renderReferencePanel():<><p>Histórico preservado da versão anterior. Novos pedidos são feitos na conversa de cada post.</p><div className="guided-reference-chat">{renderChat(undefined,false,true)}</div></>}</StudioDialog>}
-          {postSettingsOpen&&draft&&<StudioDialog title="Configurações do Post" closeLabel="Fechar configurações do post" onClose={()=>setPostSettingsOpen(false)}><PostSettings value={postContext(s,draft.pieceId)} format={postFormatOf(s,draft.pieceId)} targetFrameCount={postTargetFrameCountOf(s,draft.pieceId)} legacyAction={s.brief.action} onChange={patch=>{
-            const contextPatch:{objective?:string;message?:string;action?:string}={};
-            if(patch.objective!==undefined)contextPatch.objective=patch.objective;
-            if(patch.message!==undefined)contextPatch.message=patch.message;
-            if(patch.action!==undefined)contextPatch.action=patch.action;
+          {postSettingsOpen&&draft&&<StudioDialog title="Configurações do Post" closeLabel="Fechar configurações do post" onClose={()=>setPostSettingsOpen(false)}><PostSettings value={postContext(s,draft.pieceId)} format={postFormatOf(s,draft.pieceId)} targetFrameCount={postTargetFrameCountOf(s,draft.pieceId)} legacyAction={s.brief.action} onChange={({format,targetFrameCount,...contextPatch})=>{
             if(Object.keys(contextPatch).length)journey.updatePostContext(draft.pieceId,contextPatch);
-            if(patch.format!==undefined||patch.targetFrameCount!==undefined)journey.setPostFormat(draft.pieceId,patch.format??postFormatOf(s,draft.pieceId),patch.targetFrameCount);
+            if(format!==undefined||targetFrameCount!==undefined){
+              void changePostFormat(draft.pieceId,format??postFormatOf(s,draft.pieceId),targetFrameCount).catch(reportImageStorageError);
+            }
           }}/>{s.posts[draft.pieceId]?.direction.criteria.length>0&&<StudioDirection direction={s.posts[draft.pieceId].direction} references={references.filter(reference=>effectiveReferences(s,draft.pieceId).some(item=>item.id===reference.id))} onPropose={criterion=>local.change(value=>addPostCriterion(value,draft.pieceId,criterion))} onDecide={decision=>local.change(value=>decidePostCriterion(value,draft.pieceId,decision))}/>}</StudioDialog>}
           {artPreview&&<StudioDialog title="Arte do post" closeLabel="Fechar visualização" onClose={()=>setArtPreview(null)}><GuidedArtPreview image={artPreview}/></StudioDialog>}
           {dialog && (

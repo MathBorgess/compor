@@ -56,6 +56,12 @@ test('IndexedDB real preserva estado e blobs por conta/projeto, recusa conflito 
   await repo.putDraftAsset({...scope,...framed,file:png});
   result.framedSourceCopied=await repo.copyDraftAsset(scope,framed,unframed)==='copied'
     && (await repo.getDraftAsset(scope,unframed)).metadata.frameId===undefined;
+  const movedCover={...framed,pieceId:id(44)},singleImage={...source,pieceId:id(44)};
+  await repo.putDraftAsset({...scope,...singleImage,file:jpeg});
+  await repo.putDraftAsset({...scope,...movedCover,file:png});
+  result.coverMoved=await repo.copyDraftAsset(scope,movedCover,singleImage,true)==='copied'
+    && await repo.getDraftAsset(scope,movedCover)===null
+    && (await repo.getDraftAsset(scope,singleImage)).file.type==='image/png';
   await second.putDraftAsset({...scope,...otherTarget,file:jpeg});
   result.assetNotOverwritten=await repo.copyDraftAsset(scope,source,otherTarget)==='exists' && (await repo.getDraftAsset(scope,otherTarget)).file.type==='image/jpeg';
   result.savedBaseImmutable=await expectError(repo.putDraftAsset({...scope,...target,file:jpeg}),'studio_draft_asset_exists');

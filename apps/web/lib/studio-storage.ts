@@ -133,6 +133,11 @@ export function createStudioStorage({indexedDB=globalThis.indexedDB, name='compo
     unavailable:()=>new StudioStorageError('studio_storage_unavailable'),
     blocked:()=>new StudioStorageError('studio_storage_blocked'),
   });
+  function queueFile<T>(write:()=>Promise<T>) {
+    const task=fileQueue.then(write).catch(error=>{throw storageError(error);});
+    fileQueue=task.catch(()=>{});
+    return task;
+  }
   const readState=(input:unknown,scope:string):StudioState|null=>{
     const record=z.optional(z.object({scope:z.string(),state:z.unknown()})).parse(input);
     if(record===undefined)return null;
@@ -248,17 +253,13 @@ export function createStudioStorage({indexedDB=globalThis.indexedDB, name='compo
   }
   async function prepareFile({id,file,source}:{id:string;file:File;source?:StudioReference['source']}):Promise<StudioReference> {
     if(!uuid(id)||!(file instanceof Blob)||!['image/png','image/jpeg'].includes(file.type)||file.size<1||file.size>STUDIO_LIMITS.referenceBytes||typeof file.name!=='string'||file.name.length<1||file.name.length>200||/sk-[A-Za-z0-9_-]{20,}/.test(file.name)||typeof decodeImage!=='function')throw new StudioStorageError('studio_reference_invalid');
-    const bytes=new Uint8Array(await file.slice(0,8).arrayBuffer());
-    const png=[137,80,78,71,13,10,26,10].every((value,index)=>bytes[index]===value);
-    const jpeg=bytes[0]===255&&bytes[1]===216&&bytes[2]===255;
-    if((file.type==='image/png'&&!png)||(file.type==='image/jpeg'&&!jpeg))throw new StudioStorageError('studio_reference_invalid');
     let image;
     try{const dimensions=await studioImageDimensions(file);image=await decodeImage(file);if(!await studioImageDimensionsMatch(file,dimensions,image))throw Error();const metadata=referenceSchema.parse({id,name:file.name,mime:file.type,size:file.size,width:image.width,height:image.height,...(source ? {source}: {})});if(!metadataValid(metadata))throw Error();return metadata;}
     catch{throw new StudioStorageError('studio_reference_invalid');}
     finally{try{image?.close();}catch{}}
   }
   function putReference(input:StudioScope & {id:string;file:File;source?:StudioReference['source']}):Promise<StudioReference> {
-    const task=fileQueue.then(async()=>{
+    return queueFile(async()=>{
       const scope=scopeOf(input),key=referenceKey(scope,input.id),metadata=await prepareFile(input);
       return transaction<StudioReference>(['references','imageUsage'],'readwrite',(tx,done,fail)=>{
         const request=tx.objectStore('imageUsage').getAll();
@@ -271,15 +272,18 @@ export function createStudioStorage({indexedDB=globalThis.indexedDB, name='compo
           writeImage(tx,'references','add',{key,scope,metadata,file:input.file});done(Object.freeze(metadata));
         },fail);
       });
-    }).catch(error=>{throw storageError(error);});
-    fileQueue=task.catch(()=>{});
-    return task;
+    });
   }
   async function getReference(scope:StudioScope,id:string):Promise<StoredReference|null> {
     const scopeKey=scopeOf(scope),key=referenceKey(scopeKey,id);
     return transaction(['references'],'readonly',(tx,done,fail)=>{
       const request=tx.objectStore('references').get(key);
-      request.onsuccess=()=>{const raw:unknown=request.result;if(raw===undefined){done(null);return;}let value;try{value=parseRecord(raw);}catch(error){fail(error);return;}if(value.scope!==scopeKey||!("id" in value.metadata)||!metadataValid(value.metadata)||value.metadata.id!==id||!(value.file instanceof Blob)||value.file.size!==value.metadata.size||value.file.type!==value.metadata.mime){fail(new StudioStorageError('studio_storage_corrupt'));return;}done({metadata:Object.freeze({...value.metadata}),file:value.file});};
+      afterRequests([request],()=>{
+        if(request.result===undefined)return done(null);
+        const value=parseRecord(request.result);
+        if(value.scope!==scopeKey||!('id' in value.metadata)||value.metadata.id!==id||!recordValid(value))throw new StudioStorageError('studio_storage_corrupt');
+        done({metadata:Object.freeze({...value.metadata}),file:value.file});
+      },fail);
     });
   }
   async function removeReference(scope:StudioScope,id:string):Promise<boolean> {
@@ -290,7 +294,7 @@ export function createStudioStorage({indexedDB=globalThis.indexedDB, name='compo
     });
   }
   function putDraftAsset(input:StudioScope & DraftAssetAddress & {file:Blob;ifAbsent?:boolean;expectedRevision?:number}):Promise<DraftAssetMetadata> {
-    const task=fileQueue.then(async()=>{
+    return queueFile(async()=>{
       const scope=scopeOf(input),address=draftAddress(scope,input),file=input.file;
       if(!(file instanceof Blob)||typeof decodeImage!=='function')throw new StudioStorageError('studio_draft_asset_invalid');
       let image:Pick<ImageBitmap,"width"|"height"|"close">|undefined,metadata:DraftAssetMetadata;
@@ -318,42 +322,47 @@ export function createStudioStorage({indexedDB=globalThis.indexedDB, name='compo
           writeImage(tx,'draftAssets','put',{key:address.key,scope,metadata,file:blob});done(Object.freeze(metadata));
         },fail);
       });
-    }).catch(error=>{throw storageError(error);});
-    fileQueue=task.catch(()=>{});return task;
+    });
   }
   async function getDraftAsset(scope:StudioScope,input:DraftAssetAddress):Promise<StoredDraftAsset|null> {
     const scopeKey=scopeOf(scope),address=draftAddress(scopeKey,input);
     return transaction(['draftAssets'],'readonly',(tx,done,fail)=>{
       const request=tx.objectStore('draftAssets').get(address.key);
-      request.onsuccess=()=>{const raw:unknown=request.result;if(raw===undefined){done(null);return;}let value;try{value=parseRecord(raw);}catch(error){fail(error);return;}if(!matchesDraftAsset(value,scopeKey,address)){fail(new StudioStorageError('studio_storage_corrupt'));return;}done({metadata:Object.freeze({...value.metadata}),file:value.file});};
+      afterRequests([request],()=>{
+        if(request.result===undefined)return done(null);
+        const value=parseRecord(request.result);
+        if(!matchesDraftAsset(value,scopeKey,address))throw new StudioStorageError('studio_storage_corrupt');
+        done({metadata:Object.freeze({...value.metadata}),file:value.file});
+      },fail);
     });
   }
-  // Preserve an existing destination, including one written by another tab.
-  // Read source and create the destination in the same transaction so a
-  // concurrent upload cannot be silently overwritten between check and copy.
-  function copyDraftAsset(scope:StudioScope,source:DraftAssetAddress,target:DraftAssetAddress):Promise<'copied'|'exists'|'missing'> {
-    const task=fileQueue.then(async()=>{
+  // Preserve an existing destination unless moving a mutable v0 cover.
+  function copyDraftAsset(scope:StudioScope,source:DraftAssetAddress,target:DraftAssetAddress,move=false):Promise<'copied'|'exists'|'missing'> {
+    return queueFile(async()=>{
       const scopeKey=scopeOf(scope),from=draftAddress(scopeKey,source),to=draftAddress(scopeKey,target);
       if(from.pieceId!==to.pieceId || from.kind!==to.kind || from.key===to.key)throw new StudioStorageError('studio_storage_invalid');
+      if(move&&(from.kind!=='base'||from.baseVersion!==0||to.baseVersion!==0||!from.frameId||to.frameId))throw new StudioStorageError('studio_storage_invalid');
       return transaction<'copied'|'exists'|'missing'>(['draftAssets','imageUsage'],'readwrite',(tx,done,fail)=>{
         const store=tx.objectStore('draftAssets');
-        const sourceRequest=store.get(from.key),targetRequest=store.get(to.key),usageRequest=tx.objectStore('imageUsage').getAll();
-        afterRequests([sourceRequest,targetRequest,usageRequest],()=>{
-          if(targetRequest.result!==undefined){
+        const requests=[store.get(from.key)];
+        if(!move)requests.push(store.get(to.key),tx.objectStore('imageUsage').getAll());
+        const [sourceRequest,targetRequest,usageRequest]=requests;
+        afterRequests(requests,()=>{
+          if(targetRequest?.result!==undefined){
             if(!matchesDraftAsset(parseRecord(targetRequest.result),scopeKey,to))throw new StudioStorageError('studio_storage_corrupt');
             done('exists');return;
           }
           if(sourceRequest.result===undefined){done('missing');return;}
           const original=parseRecord(sourceRequest.result);
           if(!matchesDraftAsset(original,scopeKey,from))throw new StudioStorageError('studio_storage_corrupt');
-          checkGlobalBudget(usageRequest.result,null,original.file.size);
+          if(usageRequest)checkGlobalBudget(usageRequest.result,null,original.file.size);
+          else deleteImage(tx,'draftAssets',from.key);
           const {key,...targetAddress}=to;
           const {mime,size,width,height}=original.metadata;
-          writeImage(tx,'draftAssets','add',{key,scope:scopeKey,metadata:{...targetAddress,mime,size,width,height},file:original.file});done('copied');
+          writeImage(tx,'draftAssets',move?'put':'add',{key,scope:scopeKey,metadata:{...targetAddress,mime,size,width,height},file:original.file});done('copied');
         },fail);
       });
-    }).catch(error=>{throw storageError(error);});
-    fileQueue=task.catch(()=>{});return task;
+    });
   }
   async function removeDraftAsset(scope:StudioScope,input:DraftAssetAddress):Promise<boolean> {
     const address=draftAddress(scopeOf(scope),input);
