@@ -424,6 +424,22 @@ test('Editar a legenda mantém os indicadores de exportação da revisão', { sk
   assert.equal(await page.getByText('Legenda copiada.', { exact: true }).count(), 1);
 });
 
+test('Baixar uma lâmina confirma o download na revisão', { skip: !existsSync(browserPath) }, async t => {
+  const { page, button, capture } = await openCaptionReview(t, 'Legenda original');
+  const checklist = page.getByRole('list', { name: 'Passos do kit para postar' });
+  await checklist.getByText('2. Baixar arte', { exact: true }).waitFor();
+  const [download] = await Promise.all([page.waitForEvent('download'), button('Baixar lâmina 1').click()]);
+  assert.equal(download.suggestedFilename(), 'Feira de sábado-v1-01.png');
+  assert.equal(await download.failure(), null);
+  await capture('lamina-baixada');
+  assert.equal(await page.getByRole('status').textContent({ timeout: 3000 }), 'Lâmina 1 baixada.');
+  assert.equal(await checklist.getByText('2. Arte baixada ✓', { exact: true }).getAttribute('data-done'), 'true');
+
+  await button('Trocar versão').click();
+  await checklist.getByText('2. Baixar arte', { exact: true }).waitFor();
+  assert.equal(await page.getByText('Lâmina 1 baixada.', { exact: true }).count(), 0);
+});
+
 test('Editar a legenda não cancela um ZIP em preparação', { skip: !existsSync(browserPath) }, async t => {
   const { page, button, caption, capture } = await openCaptionReview(t, 'Legenda original');
   await page.evaluate(() => {

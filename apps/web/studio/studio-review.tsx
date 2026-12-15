@@ -195,7 +195,10 @@ export default function StudioReview({
     if (!draft) return;
     return exportArt(async isCurrent => {
       const file = governed ? blob : await composeStudioPng({ base: blob });
-      triggerDownload(file, frameFilename(fileBase, frame.position, extension), isCurrent);
+      if (triggerDownload(file, frameFilename(fileBase, frame.position, extension), isCurrent)) {
+        setDownloaded(true);
+        setNotice(`Lâmina ${frame.position} baixada.`);
+      }
     });
   }
 
