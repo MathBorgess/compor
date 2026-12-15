@@ -145,41 +145,45 @@ export function createParallelJournalStore(options?:JournalOptions) {
     const owner=id.parse(userId);
     return transaction('readonly',(store,done,abort)=>{const request=store.get(owner);request.onsuccess=()=>{try{if(request.result===undefined){done(null);return;}const value=parseParallelPreparation(request.result);if(value.userId!==owner)throw Error();done(value);}catch{abort(new ParallelJournalError('parallel_storage_corrupt'));}};},'preparations');
   }
-  /** The owner-wide record is committed before the paid planning request. */
-  async function createBeforePlanning(input:unknown):Promise<ParallelPreparation>{
-    let value:ParallelPreparation;try{value=parseParallelPreparation(input);}catch{throw new ParallelJournalError('parallel_storage_invalid');}
-    if(value.visualInput!==undefined||value.revision!==0||value.stage!=='planning'||(value.intentId!==undefined&&(value.planSubmitted!==false||value.revocationRequested!==false)))throw new ParallelJournalError('parallel_storage_invalid');
-    return transaction('readwrite',(store,done,abort)=>{const request=store.get(value.userId);request.onsuccess=()=>{if(request.result!==undefined){abort(new ParallelJournalError('parallel_storage_exists'));return;}try{store.add(value,value.userId);done(value);}catch(error){abort(error);}};},'preparations');
-  }
-  /** Commit the owner-wide preparation and immutable transport blobs together. */
-  async function createBeforePlanningWithVisual(input:unknown,snapshot:SelectedVisualInput):Promise<ParallelPreparation>{
+  /** Commit the owner-wide preparation and any immutable transport blobs together. */
+  async function createBeforePlanning(input:unknown,snapshot?:SelectedVisualInput):Promise<ParallelPreparation>{
     let value:ParallelPreparation;
     try{
-      value=parseParallelPreparation(structuredClone(input));
-      if(value.visualInput===undefined||JSON.stringify(value.visualInput)!==JSON.stringify(snapshot.manifest)||value.revision!==0||value.stage!=='planning'||(value.intentId!==undefined&&(value.planSubmitted!==false||value.revocationRequested!==false)))throw Error();
-      snapshot={manifest:parseVisualInputManifest(snapshot.manifest),blobs:[...snapshot.blobs]};
-      await validateVisualSnapshot(snapshot);
+      value=parseParallelPreparation(snapshot?structuredClone(input):input);
+      if(value.revision!==0||value.stage!=='planning'||(value.intentId!==undefined&&(value.planSubmitted!==false||value.revocationRequested!==false)))throw Error();
+      if(snapshot){
+        if(value.visualInput===undefined||JSON.stringify(value.visualInput)!==JSON.stringify(snapshot.manifest))throw Error();
+        snapshot={manifest:parseVisualInputManifest(snapshot.manifest),blobs:[...snapshot.blobs]};
+        await validateVisualSnapshot(snapshot);
+        value={...value,visualInput:snapshot.manifest};
+      }else if(value.visualInput!==undefined)throw Error();
     }catch{throw new ParallelJournalError('parallel_storage_invalid');}
-    value={...value,visualInput:snapshot.manifest};
-    const address=key(value),record={userId:value.userId,projectId:value.projectId,batchId:value.batchId,conversationId:value.conversationId,manifest:snapshot.manifest,blobs:snapshot.blobs};
-    return withTransaction<ParallelPreparation>(['preparations','visualSnapshots'],'readwrite',(tx,done,abort)=>{
-      const preparations=tx.objectStore('preparations'),snapshots=tx.objectStore('visualSnapshots');
-      const existing=preparations.get(value.userId),all=snapshots.getAll();
-      afterRequests([existing,all],()=>{
+    return withTransaction<ParallelPreparation>(snapshot?['preparations','visualSnapshots']:'preparations','readwrite',(tx,done,abort)=>{
+      const preparations=tx.objectStore('preparations'),snapshots=snapshot?tx.objectStore('visualSnapshots'):null;
+      const existing=preparations.get(value.userId),all=snapshots?.getAll();
+      afterRequests(all?[existing,all]:[existing],()=>{
         if(existing.result!==undefined)throw new ParallelJournalError('parallel_storage_exists');
-        checkVisualSnapshotQuota(all.result,snapshot);
-        preparations.add(value,value.userId);snapshots.add(record,address);done(value);
+        if(all&&snapshot)checkVisualSnapshotQuota(all.result,snapshot);
+        preparations.add(value,value.userId);
+        if(all&&snapshots&&snapshot){
+          const {userId,projectId,batchId,conversationId}=value;
+          snapshots.add({userId,projectId,batchId,conversationId,...snapshot},key(value));
+        }
+        done(value);
       },abort);
     });
+  }
+  async function loadSnapshot(address:string,scope:(ParallelScope&{conversationId:string})|z.infer<typeof requestVisualScopeSchema>):Promise<SelectedVisualInput|null>{
+    const raw=await transaction('readonly',(store,done)=>{const request=store.get(address);request.onsuccess=()=>done(request.result);},'visualSnapshots');
+    if(raw===undefined)return null;
+    if(!raw||typeof raw!=='object'||!('manifest' in raw)||!('blobs' in raw)||Object.entries(scope).some(([field,value])=>!(field in raw)||Reflect.get(raw,field)!==value))throw new ParallelJournalError('parallel_storage_corrupt');
+    return readVisualSnapshot(raw,scope.projectId);
   }
   /** Missing or corrupt bytes do not prevent the separate read-only receipt path. */
   async function loadVisualSnapshot(scope:ParallelScope,conversationId:string):Promise<SelectedVisualInput|null>{
     const address=scopeSchema.parse(scope);
     if(conversationId!=='references'&&!id.safeParse(conversationId).success)throw new ParallelJournalError('parallel_storage_invalid');
-    const raw=await transaction('readonly',(store,done)=>{const request=store.get(key(address));request.onsuccess=()=>done(request.result);},'visualSnapshots');
-    if(raw===undefined)return null;
-    if(!raw||typeof raw!=='object'||!('userId' in raw)||!('projectId' in raw)||!('batchId' in raw)||!('conversationId' in raw)||!('manifest' in raw)||!('blobs' in raw)||raw.userId!==address.userId||raw.projectId!==address.projectId||raw.batchId!==address.batchId||raw.conversationId!==conversationId)throw new ParallelJournalError('parallel_storage_corrupt');
-    return readVisualSnapshot(raw,address.projectId);
+    return loadSnapshot(key(address),{...address,conversationId});
   }
   /** Standalone request snapshot for chat/artwork, committed before their separate journal permits dispatch. */
   async function saveRequestVisualSnapshot(scope:{userId:string;projectId:string;conversationId:string;requestId:string},input:SelectedVisualInput):Promise<void>{
@@ -196,11 +200,7 @@ export function createParallelJournalStore(options?:JournalOptions) {
   }
   async function loadRequestVisualSnapshot(scope:{userId:string;projectId:string;conversationId:string;requestId:string}):Promise<SelectedVisualInput|null>{
     const parsed=requestVisualScopeSchema.parse(scope);
-    const address=requestVisualKey(parsed);
-    const raw=await transaction('readonly',(store,done)=>{const request=store.get(address);request.onsuccess=()=>done(request.result);},'visualSnapshots');
-    if(raw===undefined)return null;
-    if(!raw||typeof raw!=='object'||!('userId' in raw)||!('projectId' in raw)||!('conversationId' in raw)||!('requestId' in raw)||!('manifest' in raw)||!('blobs' in raw)||raw.userId!==parsed.userId||raw.projectId!==parsed.projectId||raw.conversationId!==parsed.conversationId||raw.requestId!==parsed.requestId)throw new ParallelJournalError('parallel_storage_corrupt');
-    return readVisualSnapshot(raw,parsed.projectId);
+    return loadSnapshot(requestVisualKey(parsed),parsed);
   }
   async function updatePreparation(userId:string,revision:number,operation:{kind:'intent_confirmed';epoch:number}|{kind:'plan_submitted'}|{kind:'revoke'}|{kind:'revoke_confirmed';epoch?:number}|{kind:'planned';plan:unknown}|{kind:'executing'}|{kind:'failed'}|{kind:'completed'}):Promise<ParallelPreparation>{
     const owner=id.parse(userId);
@@ -354,5 +354,5 @@ export function createParallelJournalStore(options?:JournalOptions) {
       }catch(error){abort(error instanceof ParallelJournalError?error:new ParallelJournalError('parallel_storage_invalid'));}};
     });
   }
-  return {load,loadForRecovery,loadPreparation,createBeforePlanning,createBeforePlanningWithVisual,loadVisualSnapshot,saveRequestVisualSnapshot,loadRequestVisualSnapshot,updatePreparation,archiveTerminalPreparation,reissuePlannedIntent,prepareExecution,retireCompleted,prepareReplacement,updateReplacement,abandonReplacement,update,close};
+  return {load,loadForRecovery,loadPreparation,createBeforePlanning,loadVisualSnapshot,saveRequestVisualSnapshot,loadRequestVisualSnapshot,updatePreparation,archiveTerminalPreparation,reissuePlannedIntent,prepareExecution,retireCompleted,prepareReplacement,updateReplacement,abandonReplacement,update,close};
 }

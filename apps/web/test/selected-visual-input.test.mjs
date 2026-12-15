@@ -47,7 +47,7 @@ test('seleção local e snapshots imutáveis preservam bytes, escopo e quota',{s
   const visualContext={idea:'Ideia',offer:'',audience:'',goal:'',direction:'',offerFacts:[],accepted:[],rejected:[],feedback:[]};
   const visualPlan=validateExplorationPlan({version:2,items:[1,2,3].map(position=>({position,creativePrompt:`caminho ${position}`,composition:`composição ${position}`,contrast:`contraste ${position}`,differenceFromOthers:`diferença ${position}`})),referenceIds:[local.id,generated.id]},visualContext,frozenCandidates.manifest);
   const visualBatch={...scope,batchId:id(40)},visualPrep={version:1,...visualBatch,conversationId:id(7),planRequestId:id(41),credentialSource:'byok',context:visualContext,creationContext:{postContext:{objective:'',message:'',action:''},references:[local,external,generated]},plan:null,stage:'planning',revision:0,imageIds:[id(42),id(43),id(44)],intentId:id(45),expectedEpoch:0,planSubmitted:false,revocationRequested:false,visualInput:frozenCandidates.manifest};
-  await candidateRecovery.createBeforePlanningWithVisual(visualPrep,frozenCandidates);
+  await candidateRecovery.createBeforePlanning(visualPrep,frozenCandidates);
   let vp=await candidateRecovery.updatePreparation(scope.userId,0,{kind:'intent_confirmed',epoch:1});
   vp=await candidateRecovery.updatePreparation(scope.userId,vp.revision,{kind:'plan_submitted'});
   let badVisualPlan=false;try{await candidateRecovery.updatePreparation(scope.userId,vp.revision,{kind:'planned',plan:{...visualPlan,referenceIds:[generated.id]}});}catch{badVisualPlan=true;}
@@ -95,18 +95,20 @@ test('seleção local e snapshots imutáveis preservam bytes, escopo e quota',{s
   const prep={version:1,...scope,batchId:id(11),conversationId:id(7),planRequestId:id(12),credentialSource:'byok',context,plan:null,stage:'planning',revision:0,imageIds:[id(13),id(14),id(15)],intentId:id(16),expectedEpoch:0,planSubmitted:false,revocationRequested:false,visualInput:snapshot.manifest};
   let oldPath=false;try{await resumed.createBeforePlanning(prep);}catch(error){oldPath=error.code==='parallel_storage_invalid';}
   const originalAdd=IDBObjectStore.prototype.add;IDBObjectStore.prototype.add=function(...args){if(this.name==='visualSnapshots')throw new DOMException('quota','QuotaExceededError');return originalAdd.apply(this,args);};
-  let quota=false;try{await resumed.createBeforePlanningWithVisual(prep,snapshot);}catch(error){quota=error.code==='parallel_storage_quota';}IDBObjectStore.prototype.add=originalAdd;
+  let quota=false;try{await resumed.createBeforePlanning(prep,snapshot);}catch(error){quota=error.code==='parallel_storage_quota';}IDBObjectStore.prototype.add=originalAdd;
   const atomic=(await resumed.loadPreparation(scope.userId))===null;
-  await resumed.createBeforePlanningWithVisual(prep,snapshot);
+  await resumed.createBeforePlanning(prep,snapshot);
   const batch=await resumed.loadVisualSnapshot({...scope,batchId:id(11)},id(7));
   let cross=false;try{await resumed.loadVisualSnapshot({...scope,batchId:id(11)},id(9));}catch(error){cross=error.code==='parallel_storage_corrupt';}
   let corrupt=false;try{await visualInputImages({manifest:batch.manifest,blobs:[new Blob(['invalid'],{type:'image/png'})]});}catch{corrupt=true;}
   resumed.close();
   const db=await new Promise((resolve,reject)=>{const request=indexedDB.open('compor-parallel-exploration-visual-test');request.onsuccess=()=>resolve(request.result);request.onerror=()=>reject(request.error);});
+  await new Promise((resolve,reject)=>{const tx=db.transaction('visualSnapshots','readwrite'),store=tx.objectStore('visualSnapshots'),key=JSON.stringify([rScope.userId,rScope.projectId,rScope.conversationId,rScope.requestId]),request=store.get(key);request.onsuccess=()=>store.put({...request.result,requestId:id(30)},key);tx.oncomplete=resolve;tx.onabort=()=>reject(tx.error);});
   await new Promise((resolve,reject)=>{const tx=db.transaction('visualSnapshots','readwrite'),store=tx.objectStore('visualSnapshots'),key=JSON.stringify([scope.userId,scope.projectId,id(11)]),request=store.get(key);request.onsuccess=()=>store.put({...request.result,blobs:[]},key);tx.oncomplete=resolve;tx.onabort=()=>reject(tx.error);});db.close();
   const reread=createParallelJournalStore({name:'compor-parallel-exploration-visual-test'});let evicted=false;try{await reread.loadVisualSnapshot({...scope,batchId:id(11)},id(7));}catch(error){evicted=error.code==='parallel_storage_corrupt';}
+  let wrongRequest=false;try{await reread.loadRequestVisualSnapshot(rScope);}catch(error){wrongRequest=error.code==='parallel_storage_corrupt';}
   const retained=Boolean(await reread.loadPreparation(scope.userId));reread.close();storage.close();
-  return {onlyLocal,noInfer,optimized,perImage,badBudget,triage,artworkSnapshot,artworkMissingUpload,artworkCorrupt,consentDenied,missingUpload,unknownId,wrongOrder,wrongProject,badVisualPlan,visualPlanRetained,duplicate,empty:empty.manifest.entries.length===0,mismatch,legacyUnknown,same,wrong,oldJournalClosed,oldJournalRefused,duplicateWrite,oneWriter,oldPath,quota,atomic,batch:batch.manifest.entries[0].transport.sha256===hash,cross,corrupt,evicted,retained};
+  return {onlyLocal,noInfer,optimized,perImage,badBudget,triage,artworkSnapshot,artworkMissingUpload,artworkCorrupt,consentDenied,missingUpload,unknownId,wrongOrder,wrongProject,badVisualPlan,visualPlanRetained,duplicate,empty:empty.manifest.entries.length===0,mismatch,legacyUnknown,same,wrong,oldJournalClosed,oldJournalRefused,duplicateWrite,oneWriter,oldPath,quota,atomic,batch:batch.manifest.entries[0].transport.sha256===hash,cross,corrupt,evicted,wrongRequest,retained};
  });
  assert.deepEqual(result,Object.fromEntries(Object.keys(result).map(key=>[key,true])));
 });

@@ -61,7 +61,7 @@ export function createParallelDispatcher(options:Options){
     const preparation=parseParallelPreparation(input);
     if(!preparation.intentId||preparation.expectedEpoch===undefined||preparation.stage!=='planning'||preparation.planSubmitted||preparation.revocationRequested||(preparation.credentialSource==='byok'&&!/^sk-[^\s]{20,300}$/.test(apiKey)))throw Error('parallel_invalid');
     if(Boolean(snapshot)!==(preparation.visualInput!==undefined))throw Error('visual_snapshot_unavailable');
-    savingIntent=snapshot?store.createBeforePlanningWithVisual(preparation,snapshot):store.createBeforePlanning(preparation);
+    savingIntent=store.createBeforePlanning(preparation,snapshot);
     current=await savingIntent;savingIntent=null;ensure();
     if(snapshot&&options.createVisualAuthoritySnapshot){await options.createVisualAuthoritySnapshot(authorityScope(current),snapshot.manifest);ensure();}
     const intentAuthority=await authority(current);ensure();
