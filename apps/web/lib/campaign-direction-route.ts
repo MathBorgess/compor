@@ -1,6 +1,14 @@
 import type {Actor} from './agent-auth.ts';
-import {campaignGenerationRequestSchema, campaignReadRequestSchema, validateCampaignDirection,
+import * as z from './schema.ts';
+import {campaignLinkSchema, campaignReviewedSchema, uniqueCampaignIds, validateCampaignDirection,
   type CampaignContent, type CampaignReviewed} from './campaign-direction.ts';
+
+const campaignReadRequestSchema = z.strictObject({
+  projectId: z.uuid(), links: z.array(z.strictObject({id: z.uuid(), url: campaignLinkSchema})).check(z.minLength(1), z.maxLength(5), uniqueCampaignIds),
+});
+const campaignGenerationRequestSchema = z.strictObject({
+  projectId: z.uuid(), requestId: z.uuid(), reviewed: campaignReviewedSchema,
+});
 
 type Access = {
   appOrigin: string;

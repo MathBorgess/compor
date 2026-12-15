@@ -154,7 +154,7 @@ export const COMPOSITIONAL_ROLES = [
 
 export type CompositionalRole = (typeof COMPOSITIONAL_ROLES)[number];
 
-export const compositionalRoleSchema = z.enum(COMPOSITIONAL_ROLES);
+export const compositionalRoleSchema = /*#__PURE__*/ z.enum(COMPOSITIONAL_ROLES);
 
 export const ROLE_RECOMMENDED_BOARDS: Record<CompositionalRole, readonly BoardSlug[]> = {
   hook_cover: [

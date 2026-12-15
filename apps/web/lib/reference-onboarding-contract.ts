@@ -1,18 +1,17 @@
 import * as z from './schema.ts';
 
-export const onboardingProvider = z.enum(['pinterest_oauth','browser_clipper']);
-export const onboardingStep = z.enum(['connect_provider','approve_collections','start_soul','review_soul_draft','ready']);
+export const onboardingProviders = ['pinterest_oauth','browser_clipper'] as const;
+const onboardingStep = z.enum(['connect_provider','approve_collections','start_soul','review_soul_draft','ready']);
+const connectUrl = z.string().check(z.superRefine((value, ctx) => {
+  try { new URL(value.trim()); }
+  catch { ctx.addIssue({code:'invalid_format',format:'url',input:value}); }
+}), z.overwrite(value => value.trim().replace(/[\t\n\r]/g, '')));
 export const onboardingStatus = z.strictObject({
   needsOnboarding:z.boolean(), nextStep:onboardingStep,
-  activeConnections:z.array(z.strictObject({id:z.uuid(),provider:z.enum(['pinterest_oauth','browser_clipper','local_mcp'])})),
+  activeConnections:z.array(z.strictObject({id:z.uuid(),provider:z.enum([...onboardingProviders,'local_mcp'])})),
   approvedCollections:z.int().check(z.nonnegative()), analyzableItems:z.int().check(z.nonnegative()),
   soulDraft:z.nullable(z.strictObject({version:z.string(),markdown:z.string()})),
-  activeSoul:z.nullable(z.strictObject({version:z.string()})), connectUrl:z.url(),
+  activeSoul:z.nullable(z.strictObject({version:z.string()})), connectUrl,
 });
-export const onboardingAction = z.discriminatedUnion('action',[
-  z.strictObject({action:z.literal('connect_provider'),provider:onboardingProvider}),
-  z.strictObject({action:z.literal('approve_collection'),connectionId:z.uuid(),externalId:z.string().check(z.minLength(1),z.maxLength(200))}),
-  z.strictObject({action:z.literal('start_soul_draft')}),
-]);
 export type OnboardingStatus = z.infer<typeof onboardingStatus>;
-export type OnboardingProvider = z.infer<typeof onboardingProvider>;
+export type OnboardingProvider = (typeof onboardingProviders)[number];

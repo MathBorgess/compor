@@ -101,6 +101,8 @@ import { createStudioProject, deleteStudioProject, listStudioProjects, renameStu
 import { approveStudioVersion, listStudioVersions } from '../lib/studio-piece-client.ts';
 import type { StudioState, StudioReference, ActionResult, PieceFrame, PieceContent } from '../lib/studio-domain';
 import type { ActionInputByName, StudioActionName, StudioAction } from '@compor/agents-api/studio-chat-tools';
+
+export {default as ReferenceOnboarding} from './reference-onboarding';
 declare global { interface Document { readonly modelContext?: StudioModelContext } }
 type StudioHandlers = {[Name in StudioActionName]:(input:ActionInputByName[Name], context?:{signal?:AbortSignal;conversationId?:string})=>Promise<ActionResult>};
 const carouselSaveHint='Componha as lâminas na revisão antes de salvar esta versão.';
@@ -1331,26 +1333,7 @@ function ProjectStudio({
           revision: value?.revision,
         };
       },
-      handlers: {
-        compor_contexto: args => handlersRef.current.compor_contexto(args),
-        compor_editar_briefing: (args,context) => handlersRef.current.compor_editar_briefing(args,context),
-        compor_editar_voz: args => handlersRef.current.compor_editar_voz(args),
-        compor_definir_formato: args => handlersRef.current.compor_definir_formato(args),
-        compor_definir_plano_laminas: args => handlersRef.current.compor_definir_plano_laminas(args),
-        compor_editar_lamina: args => handlersRef.current.compor_editar_lamina(args),
-        compor_editar_persona: args => handlersRef.current.compor_editar_persona(args),
-        compor_registrar_afirmacao_persona: args => handlersRef.current.compor_registrar_afirmacao_persona(args),
-        compor_registrar_feedback_visual: (args, context) => handlersRef.current.compor_registrar_feedback_visual(args, context),
-        compor_comentar_imagem_gerada: (args, context) => handlersRef.current.compor_comentar_imagem_gerada(args, context),
-        compor_propor_criterio: (args,context) => handlersRef.current.compor_propor_criterio(args,context),
-        compor_novo_post: args => handlersRef.current.compor_novo_post(args),
-        compor_editar_peca: args => handlersRef.current.compor_editar_peca(args),
-        compor_adicionar_campo: args => handlersRef.current.compor_adicionar_campo(args),
-        compor_abrir_versao: args => handlersRef.current.compor_abrir_versao(args),
-        compor_salvar_versao: args => handlersRef.current.compor_salvar_versao(args),
-        compor_renomear_projeto: args => handlersRef.current.compor_renomear_projeto(args),
-        compor_propor_imagem: args => handlersRef.current.compor_propor_imagem(args),
-      },
+      handlers: () => handlersRef.current,
       confirm: confirmAction,
       getReceipt: (id) =>
         local.get()?.actionReceipts.find((receipt) => receipt.requestId === id),
