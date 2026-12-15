@@ -217,6 +217,33 @@ test('SCRUM-86: curadoria, resumo fiel, recuperação, revisão, aprovação exp
   assert.ok(calls.every(call => call.value.projectId === project), 'nenhuma operação de outro projeto');
   assert.deepEqual(unexpected, [], 'nenhum tráfego externo, promoção ao SOUL ou publicação');
   assert.deepEqual(errors, []);
+
+  for (const [name, mode] of [
+    ['clipboard indisponível', 'missing'],
+    ['writeText indisponível', 'missing-write'],
+    ['writeText rejeita a cópia', 'reject'],
+  ]) {
+    await t.test(name, async () => {
+      await open(project);
+      await page.evaluate(mode => {
+        const value = mode === 'missing' ? undefined : mode === 'missing-write' ? {} : {
+          writeText: () => Promise.reject(new DOMException('Cópia não permitida', 'NotAllowedError')),
+        };
+        Object.defineProperty(navigator, 'clipboard', {configurable: true, value});
+      }, mode);
+      const errorCount = errors.length;
+      try {
+        await button('Copiar Markdown aprovado').click();
+        await dialog.getByRole('alert').getByText(
+          'Não foi possível copiar automaticamente. Selecione o Markdown e copie manualmente.', {exact: true},
+        ).waitFor();
+        assert.equal(await field('Markdown aprovado').inputValue(), approved);
+      } finally {
+        await page.evaluate(() => {delete navigator.clipboard;});
+        assert.deepEqual(errors.slice(errorCount), []);
+      }
+    });
+  }
 });
 
 test('leitura de referências recusa endereços internos e geração exige origem, identidade e escopo', async () => {
