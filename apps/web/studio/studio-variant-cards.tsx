@@ -24,12 +24,13 @@ export default function VariantCards(props:Props) {
 
 function VariantCard({group,index,...props}:Props&{group:ReturnType<typeof groupVariants<PieceVersion>>[number];index:number}) {
   const versionId=useId();
+  const openButton=useRef<HTMLButtonElement>(null);
   const selected=group.versions.some(item=>item.version===props.selectedVersion);
   const viewingHistory=selected&&props.selectedVersion!==group.latest.version;
   const status=group.latest.metadata?(group.latest.metadata.approval.status==='approved'?'★ Pronto para postar':'Em criação'):null;
   return <article className="studio-variant-card" data-selected={selected} aria-label={`Variante ${index+1}`}>
     <h3>{index===0?'Primeira direção':`Variante ${index+1}`}{group.dimension?` · ${labels[group.dimension]}`:''}</h3>
-    <VersionImage {...props} version={group.latest} />
+    <VersionImage {...props} version={group.latest} focusOpen={()=>openButton.current?.focus()} />
     {group.latest.content.format && group.latest.content.format !== 'single' && (
       <p className="studio-variant-format">
         {postFormatSummary(group.latest.content.format)}
@@ -40,7 +41,7 @@ function VariantCard({group,index,...props}:Props&{group:ReturnType<typeof group
       <span>Prévia da versão {group.latest.version} (mais recente){status&&` · ${status}`}</span><br />
       <strong>Aberta no editor: versão {props.selectedVersion}</strong>
     </p>:<p>{status&&`${status} · `}Versão {group.latest.version}</p>}
-    <button type="button" aria-pressed={selected} onClick={()=>void props.onOpenVersion(group.latest)}>Abrir variante {index+1}</button>
+    <button ref={openButton} type="button" aria-pressed={selected} onClick={()=>void props.onOpenVersion(group.latest)}>Abrir variante {index+1}</button>
     <label htmlFor={versionId}>Versões da variante {index+1}</label>
     <select id={versionId} value={selected?props.selectedVersion:group.latest.version} onChange={event=>{
       const version=group.versions.find(item=>item.version===Number(event.target.value));if(version)void props.onOpenVersion(version);
@@ -48,7 +49,7 @@ function VariantCard({group,index,...props}:Props&{group:ReturnType<typeof group
   </article>;
 }
 
-function VersionImage({userId,projectId,version,assetRevision,loadLocal,onUseImage}:Pick<Props,'userId'|'projectId'|'assetRevision'|'loadLocal'|'onUseImage'>&{version:PieceVersion}) {
+function VersionImage({userId,projectId,version,assetRevision,loadLocal,onUseImage,focusOpen}:Pick<Props,'userId'|'projectId'|'assetRevision'|'loadLocal'|'onUseImage'>&{version:PieceVersion;focusOpen:()=>void}) {
   const frame=useRef<HTMLDivElement>(null),loader=useRef(loadLocal);
   loader.current=loadLocal;
   const [asset,setAsset]=useState<{scope:string;blob:Blob}|null>(null);
@@ -82,13 +83,14 @@ function VersionImage({userId,projectId,version,assetRevision,loadLocal,onUseIma
       setCandidate({scope,blob:found,decoded:false});setNotice('');
     }catch{if(current===sequence.current&&!controller.signal.aborted)setNotice('Não foi possível confirmar esta imagem.');}
   }
-  async function useCandidate(){
+  async function useCandidate(button:HTMLButtonElement){
     if(!candidate?.decoded||candidate.scope!==scope||recovering)return;
     const current=sequence.current,selected=candidate;localSequence.current++;setRecovering(true);
     try{
       if(await onUseImage({blob:selected.blob,pieceId:version.piece_id,version:version.version})&&current===sequence.current){
         const saved=await loader.current(version);
         if(current!==sequence.current)return;
+        if(document.activeElement===button)focusOpen();
         setAsset(saved?{scope,blob:saved.file}:null);
         setCandidate(null);setRecovery(false);
         setNotice(saved?'A versão salva mantém sua imagem. A escolha ficou no rascunho.':'A imagem ficou no rascunho. A versão salva não foi alterada.');
@@ -100,7 +102,7 @@ function VersionImage({userId,projectId,version,assetRevision,loadLocal,onUseIma
     {url?<img src={url} alt={`Arte da versão ${version.version}`} />:!isLoaded||blob?<p className="studio-hint">Carregando miniatura…</p>:<p>Imagem da versão {version.version} ainda não disponível neste navegador.</p>}
     {!governed&&!blob&&isLoaded&&<button type="button" onClick={()=>setRecovery(value=>!value)}>Recuperar imagem da versão {version.version}</button>}
     {!governed&&recovery&&<AssetRecovery userId={userId} projectId={projectId} pieceId={version.piece_id} version={version.version} onSelect={assetId=>void select(assetId)} />}
-    {!governed&&candidate&&candidate.scope===scope&&<div><p>Origem desconhecida. Confira a imagem antes de usá-la nesta versão.</p>{candidateUrl&&<img src={candidateUrl} alt={`Imagem recuperada para a versão ${version.version}`} onLoad={()=>setCandidate(value=>value===candidate?{...value,decoded:true}:value)} onError={()=>{setCandidate(null);setNotice('A imagem recuperada não pôde ser exibida.');}} />}<button type="button" disabled={!candidate.decoded||recovering} onClick={()=>void useCandidate()}>Usar imagem nesta versão</button></div>}
+    {!governed&&candidate&&candidate.scope===scope&&<div><p>Origem desconhecida. Confira a imagem antes de usá-la nesta versão.</p>{candidateUrl&&<img src={candidateUrl} alt={`Imagem recuperada para a versão ${version.version}`} onLoad={()=>setCandidate(value=>value===candidate?{...value,decoded:true}:value)} onError={()=>{setCandidate(null);setNotice('A imagem recuperada não pôde ser exibida.');}} />}<button type="button" disabled={!candidate.decoded} aria-disabled={recovering} onClick={event=>void useCandidate(event.currentTarget)}>Usar imagem nesta versão</button></div>}
     {notice&&<p role="status">{notice}</p>}
   </div>;
 }
