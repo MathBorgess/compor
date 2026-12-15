@@ -37,6 +37,9 @@ test('entrada Studio oferece Google, preserva rascunho anterior e permite recupe
   const page = await browser.newPage({ viewport: { width: 1440, height: 960 } });
   const errors = [], external = [];
   page.on('pageerror', error => errors.push(error.message));
+  page.on('console', message => {
+    if (message.text().includes('Encountered two children with the same key')) errors.push(message.text());
+  });
   let session = 'signed-out', loginCount = 0;
   await page.route('**/*', async route => {
     const url = new URL(route.request().url());

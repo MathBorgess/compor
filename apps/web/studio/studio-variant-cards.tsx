@@ -3,6 +3,7 @@
 import {useEffect,useId,useRef,useState} from 'react';
 import {groupVariants} from '../lib/studio-variants';
 import {fetchPrivateImage} from '../lib/private-image-fetch';
+import {postFormatSummary} from '../lib/studio-post-formats';
 import type {StoredImage} from '../lib/studio-domain';
 import type {ImageSelection,PieceVersion} from './studio-ui-types';
 import AssetRecovery from './asset-recovery';
@@ -10,7 +11,6 @@ import {useObjectUrl} from './use-object-url.ts';
 
 type Props={userId:string;projectId:string;pieceId:string;versions:PieceVersion[];selectedVersion:number;assetRevision?:Blob|number|null;onOpenVersion:(version:PieceVersion)=>void|Promise<void>;loadLocal:(version:PieceVersion)=>Promise<StoredImage|null|undefined>;onUseImage:(image:ImageSelection)=>Promise<boolean>};
 const labels={style:'Estilo',composition:'Composição',hook:'Gancho'};
-const formatLabels={single:'Post único 4:5',carousel:'Carrossel 4:5',collection:'Coleção 4:5',story:'Story 9:16'};
 
 export default function VariantCards(props:Props) {
   const groups=groupVariants(props.versions,props.pieceId);
@@ -29,7 +29,7 @@ function VariantCard({group,index,...props}:Props&{group:ReturnType<typeof group
     <VersionImage {...props} version={group.latest} />
     {group.latest.content.format && group.latest.content.format !== 'single' && (
       <p className="studio-variant-format">
-        {formatLabels[group.latest.content.format]}
+        {postFormatSummary(group.latest.content.format)}
         {group.latest.content.frames ? ` · ${group.latest.content.frames.length} lâminas` : ''}
       </p>
     )}

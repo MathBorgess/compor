@@ -4,7 +4,7 @@ import {digest, id, triageInputSchema, type TriageInput} from './taste-rsi-contr
 const provider = z.enum(['pinterest_oauth', 'browser_clipper', 'local_mcp']);
 const storageMode = z.enum(['live_pointer', 'user_snapshot']);
 const scope = z.enum(['read', 'analyze_metadata', 'analyze_pixels', 'generation']);
-const timestamp = z.iso.datetime({offset:true});
+const timestamp = z.datetimeWithOffset;
 const metadata = (max:number) => z.string().check(z.maxLength(max),
   z.refine(value => !/[\x00-\x1f\x7f]|(?:data|blob):|\bsk-[\w-]+/i.test(value)));
 const externalId = metadata(200).check(z.minLength(1));

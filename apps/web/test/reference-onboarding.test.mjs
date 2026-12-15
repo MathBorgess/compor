@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createReferenceOnboarding,createSupabaseReferenceOnboarding} from '../lib/reference-onboarding.ts';
-import {onboardingAction,onboardingStatus} from '../lib/reference-onboarding-contract.ts';
+import {onboardingStatus} from '../lib/reference-onboarding-contract.ts';
+import {onboardingAction} from '../lib/reference-onboarding-request.ts';
 import {createReferenceOnboardingHandler} from '../handlers/api/reference-onboarding/route.ts';
 
 const uuid = n => `00000000-0000-4000-8000-${String(n).padStart(12,'0')}`;
@@ -16,6 +17,7 @@ test('onboarding schemas retain strict response validation and approval limits',
     connectUrl:appOrigin+'/?reference-onboarding=1',
   };
   assert.deepEqual(onboardingStatus.parse(status),status);
+  assert.equal(onboardingStatus.parse({...status,connectUrl:' \thttps://compor.\nexample/?reference-onboarding=1\r '}).connectUrl,status.connectUrl);
   for (const invalid of [
     {approvedCollections:-1},{approvedCollections:2**53},{analyzableItems:0.5},{connectUrl:'/relative'},
     {activeConnections:[{id:'invalid',provider:'local_mcp'}]},{soulDraft:{...status.soulDraft,extra:true}},
