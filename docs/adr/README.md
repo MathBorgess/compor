@@ -111,5 +111,6 @@ Para entender o código atual, comece pelo [mapa da arquitetura](../architecture
 | [0097](0097-cota-indexeddb-imagens.md) | implementação local | Metadados transacionais para a cota local de imagens |
 | [0098](0098-direcao-criativa-de-campanha.md) | implementação em validação | Direção de campanha, versões locais e Markdown da versão aprovada |
 | [0099](0099-arte-local-por-lamina.md) | implementação local | Arte local de rascunhos v0 por lâmina, sem cópia de capa |
+| [0100](0100-autosalvamento-da-direcao-de-campanha.md) | implementação local | Digitação agrupada no salvamento local da direção de campanha |
 
 Mudanças posteriores não apagam registros anteriores. Registre a parte substituída, sua razão, a fonte da decisão e a evidência disponível. Não promova um status por inferência a partir da existência de código. Em especial, o uso atual da Agents API está documentado no ADR 0016, enquanto o status histórico do ADR 0011 permanece inalterado.

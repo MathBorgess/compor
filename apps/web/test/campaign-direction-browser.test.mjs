@@ -16,6 +16,7 @@ const readable = 'https://referencias.example/grid', unreadable = 'https://refer
 const replacement = 'https://referencias.example/contraste';
 const example = 'Entrega em duas frases. O Festival Farol cobra 79 reais por ingresso.';
 const brief = 'Campanha do Clube do Livro Aurora. Inscrições abertas. Sem vermelho.';
+const campaignKey = JSON.stringify([actor.userId, project]);
 const providerDraft = {
   concept: 'Clube do Livro em página aberta',
   rationale: 'Uma conversa editorial acolhe quem quer retomar a leitura e combina com o Clube Aurora.',
@@ -51,6 +52,21 @@ function fixtures() {
       content: [{type:'output_text', text: JSON.stringify(draft)}]}]);
   };
   return {providerInputs, generate: createCampaignDirectionProvider(fetchProvider)};
+}
+
+function campaignRow({key, record}) {
+  return new Promise((resolve, reject) => {
+    const open = indexedDB.open('compor-studio-v1');
+    open.onerror = () => reject(open.error);
+    open.onsuccess = () => {
+      const db = open.result;
+      const tx = db.transaction('campaignDirections', record ? 'readwrite' : 'readonly');
+      const store = tx.objectStore('campaignDirections');
+      const request = record ? store.put({scope: key, record}) : store.get(key);
+      tx.oncomplete = () => {db.close(); resolve(record ? null : request.result?.record);};
+      tx.onabort = () => {db.close(); reject(tx.error);};
+    };
+  });
 }
 
 async function studio(t) {
@@ -94,7 +110,8 @@ async function studio(t) {
     if (url.pathname === '/api/ai/credential-status') return route.fulfill({json: {defaultAvailable: true}});
     if (url.pathname === '/api/studio/campaign-direction') {
       const method = request.method(), body = request.postData();
-      calls.push({method, value: JSON.parse(body)});
+      const saved = await page.evaluate(campaignRow, {key: campaignKey});
+      calls.push({method, value: JSON.parse(body), saved});
       const input = new Request(request.url(), {method, body, headers: await request.allHeaders()});
       const output = method === 'PUT' ? await handlers.read(input) : await handlers.generate(input, 'sk-fixture-not-a-real-provider-key');
       return route.fulfill({status: output.status, json: await output.json()});
@@ -107,6 +124,76 @@ async function studio(t) {
   });
   return {page, origin, errors, unexpected, calls, read, providerInputs};
 }
+
+test('digitação coalesce gravações no IndexedDB e preserva o texto ao fechar ou sair do projeto', {timeout: 90000}, async t => {
+  const {page, origin, errors, unexpected} = await studio(t);
+  const dialog = page.getByRole('dialog', {name: 'Direção criativa de campanha'});
+  const briefing = dialog.getByLabel('Briefing da campanha', {exact: true});
+  async function open() {
+    await page.getByRole('button', {name: 'Direção criativa de campanha', exact: true}).click();
+    await briefing.waitFor();
+  }
+  const close = () => dialog.getByRole('button', {name: 'Fechar direção de campanha', exact: true}).click();
+  const saved = () => page.evaluate(campaignRow, {key: campaignKey});
+  await page.goto(`${origin}/projetos/${project}`);
+  await open();
+  await close();
+  await dialog.waitFor({state: 'hidden'});
+  const data = Buffer.alloc(256 * 1024, 0xab).toString('base64');
+  const references = Array.from({length: 5}, (_, index) => ({
+    id: id(index + 10), url: '', note: 'Observe a composição.',
+    file: {name: `referencia-${index + 1}.png`, content: {kind: 'image', image: {mime: 'image/png', data}}},
+  }));
+  await page.evaluate(campaignRow, {key: campaignKey, record: {
+    revision: 1, input: {brief: '', audience: '', example, exampleAuthorized: true, references},
+    summary: null, attemptId: null, versions: [], approvedIds: [], refusedIds: [],
+  }});
+  await page.evaluate(() => {
+    const put = IDBObjectStore.prototype.put;
+    window.campaignWrites = [];
+    IDBObjectStore.prototype.put = function(value, ...args) {
+      if (this.name === 'campaignDirections') {
+        const length = JSON.stringify(value.record).length;
+        this.transaction.addEventListener('complete', () => {
+          window.campaignWrites.push({length, brief: value.record.input.brief});
+        });
+      }
+      return put.call(this, value, ...args);
+    };
+  });
+  await open();
+  const text = 'Editorial em azul-marinho'.slice(0, 24);
+  await briefing.pressSequentially(text);
+  assert.equal(await briefing.inputValue(), text, 'a digitação é otimista');
+  await page.waitForFunction(text => window.campaignWrites.at(-1)?.brief === text, text);
+  const writes = await page.evaluate(() => window.campaignWrites);
+  console.log(`24 teclas, 5 referências: ${writes.length} gravações, ${writes.reduce((sum, {length}) => sum + length, 0)} caracteres`);
+  assert.equal(writes.length, 1, 'a rajada de digitação produz uma única gravação');
+  assert.equal((await saved()).revision, 2);
+
+  const closingText = `${text}, com café e ação. `;
+  await briefing.fill(closingText);
+  await close();
+  await dialog.waitFor({state: 'hidden'});
+  assert.equal((await saved()).input.brief, closingText, 'fechar aguarda o IndexedDB');
+  await open();
+  assert.equal(await briefing.inputValue(), closingText);
+
+  const unmountingText = `${closingText}Até a próxima!`;
+  await page.evaluate(({text, projectId}) => {
+    const briefing = document.querySelector('textarea[aria-label="Briefing da campanha"]');
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(briefing, text);
+    briefing.dispatchEvent(new Event('input', {bubbles: true}));
+    history.pushState(null, '', `/projetos/${projectId}`);
+    window.dispatchEvent(new PopStateEvent('popstate'));
+  }, {text: unmountingText, projectId: other});
+  await dialog.waitFor({state: 'hidden'});
+  // IndexedDB is asynchronous even if flushing starts during React cleanup.
+  await page.waitForFunction(() => window.campaignWrites.length === 3);
+  assert.equal((await saved()).input.brief, unmountingText, 'sair sem usar o botão também preserva a digitação');
+  assert.deepEqual(unexpected, []);
+  assert.deepEqual(errors, []);
+});
 
 test('SCRUM-86: curadoria, resumo fiel, recuperação, revisão, aprovação explícita, Markdown e isolamento', {timeout: 90000}, async t => {
   const {page, origin, errors, unexpected, calls, read, providerInputs} = await studio(t);
@@ -133,6 +220,7 @@ test('SCRUM-86: curadoria, resumo fiel, recuperação, revisão, aprovação exp
   await button('Conferir resumo').click();
   const summary = dialog.getByRole('region', {name:'Resumo antes de gerar'});
   await summary.waitFor();
+  assert.equal(calls[0].saved.input.brief, brief, 'conferir o resumo aguarda as entradas persistidas');
   assert.deepEqual(read, [readable, unreadable]);
   assert.equal(providerInputs.length, 0, 'inspecionar não gera');
   assert.match(await summary.innerText(), /hierarquia\.txt — Observe a tipografia\. — Será usada na leitura/);
@@ -170,6 +258,9 @@ test('SCRUM-86: curadoria, resumo fiel, recuperação, revisão, aprovação exp
   await dialog.getByRole('heading', {name: 'Rascunho de direção'}).waitFor();
   const attempts = calls.filter(call => call.method === 'POST').map(call => call.value);
   assert.equal(attempts.length, 4);
+  const firstGeneration = calls.find(call => call.method === 'POST');
+  assert.equal(firstGeneration.saved.input.audience, firstGeneration.value.reviewed.audience);
+  assert.equal(firstGeneration.saved.attemptId, firstGeneration.value.requestId);
   assert.deepEqual(attempts.map(call => call.requestId), Array(4).fill(attempts[0].requestId));
   assert.equal(attempts[0].reviewed.brief, brief);
   assert.equal(attempts[0].reviewed.example, example);
@@ -182,8 +273,17 @@ test('SCRUM-86: curadoria, resumo fiel, recuperação, revisão, aprovação exp
   await button('Editar direção').click();
   await field('Conceito recomendado').fill('Conceito editado para o Clube Aurora');
   await button('Salvar revisão').click();
+  await dialog.getByText('Revisão salva como rascunho.', {exact: true}).waitFor();
+  const beforeApproval = await page.evaluate(campaignRow, {key: campaignKey});
+  await button('Entradas').click();
+  const approvedBrief = `${brief} Compare a hierarquia.`;
+  await field('Briefing da campanha').fill(approvedBrief);
+  await button('Direção e histórico').click();
   await button('Aprovar esta versão').click();
   await dialog.getByText('Versão aprovada. Nada foi publicado.', {exact: true}).waitFor();
+  const afterApproval = await page.evaluate(campaignRow, {key: campaignKey});
+  assert.equal(afterApproval.input.brief, approvedBrief);
+  assert.equal(afterApproval.revision, beforeApproval.revision + 2, 'entradas persistidas antes da revisão de aprovação');
   const approved = await field('Markdown aprovado').inputValue();
   assert.match(approved, /## Conceito recomendado\n\nConceito editado para o Clube Aurora/);
   assert.match(approved, /grid.*Use a hierarquia, não a cor\./);
@@ -212,6 +312,7 @@ test('SCRUM-86: curadoria, resumo fiel, recuperação, revisão, aprovação exp
   assert.match(await field('Histórico de versões').locator('option').last().innerText(), /Recusada/);
   assert.equal(await field('Markdown aprovado').inputValue(), approved);
   await button('Entradas').click();
+  assert.equal(await field('Briefing da campanha').inputValue(), approvedBrief);
   assert.equal(await field('Nota da referência 2').inputValue(), 'Confronte a preferência visual.');
   assert.equal(await field('Nota da referência 3').inputValue(), 'Observe a tipografia.');
   assert.ok(calls.every(call => call.value.projectId === project), 'nenhuma operação de outro projeto');
