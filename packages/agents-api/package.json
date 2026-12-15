@@ -95,6 +95,11 @@
       "import": "./src/image-proposal.mjs",
       "default": "./src/image-proposal.mjs"
     },
+    "./uuid-text": {
+      "types": "./src/uuid-text.d.ts",
+      "import": "./src/uuid-text.mjs",
+      "default": "./src/uuid-text.mjs"
+    },
     "./artwork-input": {
       "types": "./src/artwork-input.d.ts",
       "import": "./src/artwork-input.mjs",

@@ -1,6 +1,6 @@
 import { POST_FORMATS, isPostFormat } from './creative-skills/format-limits.mjs';
+import { isUuidText as uuid } from './uuid-text.mjs';
 
-const uuid = value => typeof value === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value);
 const proposalFields = ['prompt', 'operation', 'baseImageId', 'referenceIds', 'changedDimension', 'format', 'frameId', 'frameIndex'];
 
 export const IMAGE_PROPOSAL_SCHEMA = /*#__PURE__*/Object.freeze({

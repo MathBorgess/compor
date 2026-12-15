@@ -1,4 +1,5 @@
 import {sha256Hex} from './browser-bytes.ts';
+import {isUuidText as uuid} from '@compor/agents-api/uuid-text';
 import type {ActionInputByName,StudioActionName,StudioAction,StudioTool} from '@compor/agents-api/studio-chat-tools';
 import type {ActionResult,ActionReceipt} from './studio-domain.ts';
 export type StudioHandlers = {[Name in StudioActionName]?: (input:ActionInputByName[Name],context:{signal?:AbortSignal;conversationId?:string})=>ActionResult|Promise<ActionResult>};
@@ -9,9 +10,6 @@ import {
   parseStudioAction,
 } from "@compor/agents-api/studio-chat-tools";
 export { STUDIO_TOOLS };
-const uuid = (value:unknown):value is string =>
-  typeof value === "string" &&
-  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value);
 
 /** The same command handlers serve native WebMCP and the chat fallback. */
 export function createStudioTools({
