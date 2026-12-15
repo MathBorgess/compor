@@ -24,6 +24,8 @@ export default function VariantCards(props:Props) {
 function VariantCard({group,index,...props}:Props&{group:ReturnType<typeof groupVariants<PieceVersion>>[number];index:number}) {
   const versionId=useId();
   const selected=group.versions.some(item=>item.version===props.selectedVersion);
+  const viewingHistory=selected&&props.selectedVersion!==group.latest.version;
+  const status=group.latest.metadata?(group.latest.metadata.approval.status==='approved'?'★ Pronto para postar':'Em criação'):null;
   return <article className="studio-variant-card" data-selected={selected} aria-label={`Variante ${index+1}`}>
     <h3>{index===0?'Primeira direção':`Variante ${index+1}`}{group.dimension?` · ${labels[group.dimension]}`:''}</h3>
     <VersionImage {...props} version={group.latest} />
@@ -33,7 +35,10 @@ function VariantCard({group,index,...props}:Props&{group:ReturnType<typeof group
         {group.latest.content.frames ? ` · ${group.latest.content.frames.length} lâminas` : ''}
       </p>
     )}
-    <p>{group.latest.metadata?(group.latest.metadata.approval.status==='approved'?'★ Pronto para postar':'Em criação')+' · ':''}Versão {group.latest.version}</p>
+    {viewingHistory?<p>
+      <span>Prévia da versão {group.latest.version} (mais recente){status&&` · ${status}`}</span><br />
+      <strong>Aberta no editor: versão {props.selectedVersion}</strong>
+    </p>:<p>{status&&`${status} · `}Versão {group.latest.version}</p>}
     <button type="button" aria-pressed={selected} onClick={()=>void props.onOpenVersion(group.latest)}>Abrir variante {index+1}</button>
     <label htmlFor={versionId}>Versões da variante {index+1}</label>
     <select id={versionId} value={selected?props.selectedVersion:group.latest.version} onChange={event=>{
