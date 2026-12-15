@@ -90,6 +90,33 @@ test('perfil consulta projeto excluído e critérios locais sem expor outra cont
   await open.click();await page.getByText('Excluído da lista',{exact:true}).waitFor();assert.ok(calls>previousReads,'reabrir o perfil consulta novamente a conta');
 });
 
+test('perfil mantém a ordem e o projeto dos sinais ao carregar mais projetos',options,async t=>{
+  const {page,origin}=await fixture(t);
+  const second=id(10),empty=id(11),firstSignal=pageData.signals[0];
+  const correction={...firstSignal,id:id(6),supersedes:firstSignal.id};
+  const generated={kind:'generated',id:firstSignal.id,projectId:second,pieceId:null,action:'selected',comment:'',supersedes:null,createdAt:at,imageId:id(12)};
+  await page.route('**/api/profile',route=>route.fulfill({json:route.request().postDataJSON().offset===0
+    ?{...pageData,signals:[firstSignal,correction],nextOffset:25}
+    :{...pageData,projects:[{id:second,title:'Segundo projeto',deletedAt:null},{id:empty,title:'Sem sinais',deletedAt:null}],
+      signals:[generated,{...firstSignal,title:'Café atualizado'}]}}));
+  await page.goto(origin);
+  await page.getByRole('button',{name:'Seu perfil',exact:true}).click();
+  const dialog=page.getByRole('dialog',{name:'Seu perfil'});
+  const firstRow=dialog.locator(`[data-project-id="${project}"]`);
+  await firstRow.locator('summary').first().click();
+  await firstRow.getByText('Contraste suave',{exact:true}).waitFor();
+  await dialog.getByRole('button',{name:'Carregar mais projetos',exact:true}).click();
+  const secondRow=dialog.locator(`[data-project-id="${second}"]`);
+  await secondRow.locator('summary').click();
+  await secondRow.getByText('Nenhum critério salvo neste navegador para este projeto.',{exact:true}).waitFor();
+  assert.deepEqual(await firstRow.locator('[data-signal-id]').evaluateAll(rows=>rows.map(row=>row.dataset.signalId)),[firstSignal.id,correction.id]);
+  assert.equal(await firstRow.getByText('Café atualizado',{exact:true}).isVisible(),true);
+  assert.equal(await firstRow.getByText('Registro corrigido depois',{exact:true}).isVisible(),true);
+  assert.deepEqual(await secondRow.locator('[data-signal-id]').evaluateAll(rows=>rows.map(row=>row.dataset.signalId)),[generated.id]);
+  await dialog.getByText('Sem sinais',{exact:true}).click();
+  assert.equal(await dialog.getByText('Nenhuma escolha ou comentário registrado neste projeto.',{exact:true}).isVisible(),true);
+});
+
 test('falha e resposta de outra conta nunca aparecem como perfil vazio ou próprio',options,async t=>{
   const {page,origin}=await fixture(t);let outcome='failure';
   await page.route('**/api/profile',route=>outcome==='failure'?route.fulfill({status:503,json:{error:'unavailable'}}):route.fulfill({json:outcome==='foreign'?{...pageData,userId:bob}:pageData}));

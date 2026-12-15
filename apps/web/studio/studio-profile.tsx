@@ -82,7 +82,17 @@ export default function StudioProfile({userId,isAuthenticated,onClose,referenceO
   const pages=view.status==='ready'?view.pages:[];
   const nextOffset=pages.at(-1)?.nextOffset??null;
   const projects=[...new Map(pages.flatMap(page=>page.projects).map(project=>[project.id,project])).values()];
-  const signals=[...new Map(pages.flatMap(page=>page.signals).map(signal=>[`${signal.kind}:${signal.id}`,signal])).values()];
+  const signals=new Map(pages.flatMap(page=>page.signals).map(signal=>[`${signal.kind}:${signal.id}`,signal]));
+  const signalsByProject=new Map<string,ProfileSignal[]>();
+  for(const signal of signals.values()){
+    const bucket=signalsByProject.get(signal.projectId);
+    if(bucket)bucket.push(signal);
+    else signalsByProject.set(signal.projectId,[signal]);
+  }
+  const localByProject=new Map<string,LocalLearning>();
+  if(view.status==='ready')for(const local of view.local){
+    if(!localByProject.has(local.projectId))localByProject.set(local.projectId,local);
+  }
   return <StudioDialog title="Seu perfil" closeLabel="Fechar perfil" className="studio-profile" onClose={onClose}>
     {referenceOnboardingEnabled&&<details open={referenceOpen} onToggle={event=>{if(event.target===event.currentTarget)setReferenceOpen(event.currentTarget.open);}}>
       <summary ref={referenceSummary}>Fontes e SOUL</summary>
@@ -95,7 +105,7 @@ export default function StudioProfile({userId,isAuthenticated,onClose,referenceO
     {view.status==='ready'&&<>
       {!projects.length&&<p>Os aprendizados dos seus projetos aparecerão aqui.</p>}
       {pages.some(page=>page.limitedSources.length>0)&&<p role="status">Esta página mostra até 500 registros recentes de cada fonte. Registros anteriores permanecem armazenados e não foram apagados.</p>}
-      {projects.map(project=><ProjectLearnings key={project.id} project={project} signals={signals.filter(signal=>signal.projectId===project.id)} local={view.local.find(local=>local.projectId===project.id)}/>)}
+      {projects.map(project=><ProjectLearnings key={project.id} project={project} signals={signalsByProject.get(project.id)??[]} local={localByProject.get(project.id)}/>)}
       {view.error&&<p role="alert">Não foi possível carregar mais projetos. Tente novamente.</p>}
       {nextOffset!==null&&<button type="button" disabled={view.loadingMore} onClick={()=>void load(nextOffset)}>{view.loadingMore?'Carregando projetos…':view.error?'Tentar carregar mais projetos':'Carregar mais projetos'}</button>}
     </>}
