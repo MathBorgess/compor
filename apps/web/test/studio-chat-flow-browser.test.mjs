@@ -59,7 +59,9 @@ async function app(t,{defaultAvailable=false}={}){
     if(url.pathname==='/api/studio/explorations'&&request.method()==='GET')return route.fulfill({json:{images:[]}});
   if(url.pathname==='/api/projects'){
    if(request.method()==='GET'){projectReads.count++;return route.fulfill({json:{projects}});}
-   assert.equal(request.method(),'PATCH');const body=request.postDataJSON();calls.push({path:url.pathname,body});const index=projects.findIndex(project=>project.id===body.projectId),previous=projects[index];
+   assert.equal(request.method(),'PATCH');const body=request.postDataJSON();calls.push({path:url.pathname,body});
+   const response=await flow.renameProject?.(body);if(response)return route.fulfill(response);
+   const index=projects.findIndex(project=>project.id===body.projectId),previous=projects[index];
    if(!previous||body.expectedRevision!==previous.revision)return route.fulfill({status:409,json:{error:'revision_conflict'}});
    const project={...previous,title:body.title,revision:previous.revision+1};projects[index]=project;return route.fulfill({json:{status:'renamed',project}});
   }
@@ -375,6 +377,51 @@ test('nome confirmado pelo chat permanece na navegação e a segunda renomeaçã
  ]);
  assert.equal(await menu.getByRole('button',{name:finalName,exact:true}).getAttribute('aria-current'),'page');assert.equal(await menu.getByRole('button',{name:renamed,exact:true}).count(),0);
  assert.equal(projects.find(project=>project.id===projectId).revision,3);assert.deepEqual(errors,[]);assert.deepEqual(external,[]);
+});
+
+test('Enter repetido durante a renomeação envia um PATCH sem aviso de falha',{skip:!existsSync(browserPath),timeout:60000},async t=>{
+ const {page,origin,calls,flow}=await app(t);
+ const title='Nome salvo uma vez',patches=()=>calls.filter(call=>call.path==='/api/projects');
+ const {promise:pending,resolve:release}=Promise.withResolvers();
+ flow.renameProject=()=>pending;
+ await page.goto(origin);await page.getByRole('button',{name:/Projeto integrado/}).click();
+ await page.getByRole('button',{name:'Renomear projeto Projeto integrado',exact:true}).click();
+ const menu=page.getByRole('navigation',{name:'Menu do projeto',exact:true});
+ const input=menu.getByLabel('Renomear',{exact:true});
+ const save=menu.getByRole('button',{name:'Salvar nome',exact:true});
+ await input.fill(title);
+ let disabled;
+ try{
+  await input.press('Enter');
+  await eventually(patches,requests=>requests.length===1);
+  await input.press('Enter');
+  disabled=await save.isDisabled();
+ }finally{release();}
+ await page.getByRole('button',{name:`Renomear projeto ${title}`,exact:true}).waitFor();
+ assert.equal(patches().length,1,'apenas um PATCH deve usar a revisão atual');
+ assert.equal(disabled,true,'Salvar nome fica desabilitado enquanto aguarda o PATCH');
+ assert.equal(await page.getByText(/Não foi possível confirmar a alteração do nome/).count(),0);
+});
+
+test('falha no PATCH mantém o nome editável e libera Salvar nome para nova tentativa',{skip:!existsSync(browserPath),timeout:60000},async t=>{
+ const {page,origin,calls,flow}=await app(t);
+ flow.renameProject=()=>({status:500,json:{error:'rename_failed'}});
+ await page.goto(origin);await page.getByRole('button',{name:/Projeto integrado/}).click();
+ await page.getByRole('button',{name:'Renomear projeto Projeto integrado',exact:true}).click();
+ const menu=page.getByRole('navigation',{name:'Menu do projeto',exact:true});
+ const input=menu.getByLabel('Renomear',{exact:true}),save=menu.getByRole('button',{name:'Salvar nome',exact:true});
+ const title='Nome salvo após nova tentativa';
+ await input.fill(title);await save.click();
+ await page.getByText(/Não foi possível confirmar a alteração do nome/).waitFor();
+ assert.equal(await input.inputValue(),title);
+ await eventually(()=>save.isEnabled(),Boolean);
+ flow.renameProject=undefined;
+ await save.click();
+ await page.getByRole('button',{name:`Renomear projeto ${title}`,exact:true}).waitFor();
+ assert.deepEqual(calls.filter(call=>call.path==='/api/projects').map(call=>call.body),[
+  {projectId,title,expectedRevision:1},
+  {projectId,title,expectedRevision:1},
+ ]);
 });
 
 test('formato real da versão salva é aceito pelo estúdio',{skip:!existsSync(browserPath),timeout:60000},async t=>{
