@@ -34,7 +34,7 @@ export default function ReferenceSelectionTray({ items, limit, onRemove, availab
     // Keep keyboard and screen reader users in the tray after a removal.
     const active = document.activeElement;
     if (active && active !== document.body && document.contains(active)) return;
-    const buttons = list.current ? Array.from(list.current.querySelectorAll<HTMLButtonElement>("button")) : [];
+    const buttons = list.current ? list.current.querySelectorAll<HTMLButtonElement>(".reference-selection-remove") : [];
     (buttons[Math.min(index, buttons.length - 1)] ?? heading.current)?.focus();
   }, [ids]);
   return <section className="reference-selection-tray" aria-labelledby="reference-selection-title">
