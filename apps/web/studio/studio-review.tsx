@@ -1,6 +1,6 @@
 "use client";
 
-import { useId, useLayoutEffect, useRef, useState } from "react";
+import { useId, useLayoutEffect, useState } from "react";
 import type { PieceFrame, PostFormat, StudioDraft } from "../lib/studio-domain";
 import { createStudioZip } from '../lib/studio-zip';
 import { composeStudioPng } from "../lib/studio-compose";
@@ -10,6 +10,7 @@ import ReviewArtPreview from "./review-art-preview";
 import StudioCaptionCount from './studio-caption-count';
 import { errorMessage } from "./studio-ui-types";
 import { useObjectUrl } from './use-object-url.ts';
+import { useReviewExportSession } from "./use-review-export-session";
 
 const EMPTY_FRAMES: readonly PieceFrame[] = [];
 const EMPTY_FRAME_BLOBS: Readonly<Record<string, Blob>> = {};
@@ -104,16 +105,12 @@ export default function StudioReview({
   onSave?: () => void;
   onApprove?: () => void;
 }) {
-  const [busy, setBusy] = useState(false);
   const [downloaded, setDownloaded] = useState(false);
   const [copied, setCopied] = useState(false);
   const [linkCopyStatus, setLinkCopyStatus] = useState<'copied' | 'manual' | null>(null);
   const [postedLocal, setPostedLocal] = useState(false);
   const [editingCaption,setEditingCaption]=useState(false);
-  const controlsBusy=busy||saving||composing||uploadingArt;
   const [notice, setNotice] = useState("");
-  const generation = useRef(0);
-  const locked = useRef(false);
   const url = useObjectUrl(base);
   const availabilityId = useId();
   const captionCountId = useId();
@@ -149,19 +146,19 @@ export default function StudioReview({
     setEditingCaption(false);
   }, [draft?.pieceId, draft?.baseVersion]);
 
-  useLayoutEffect(() => {
-    generation.current++;
-    locked.current = false;
-    setBusy(false);
+  const { busy, capture, tryStart } = useReviewExportSession({
+    base, pieceId: draft?.pieceId, baseVersion: draft?.baseVersion, downloadTitle, format,
+    frameExportKey, exportFrameBlobs, extension, planSha256: render?.planSha256, postUrl,
+  }, () => {
     setDownloaded(false);
     setCopied(false);
     setLinkCopyStatus(null);
     setNotice("");
-    return () => { generation.current++; };
-  }, [base, draft?.pieceId, draft?.baseVersion, downloadTitle, format, frameExportKey, exportFrameBlobs, extension, render?.planSha256, postUrl]);
+  });
+  const controlsBusy=busy||saving||composing||uploadingArt;
 
-  function triggerDownload(file: Blob, filename: string, current: number) {
-    if (current !== generation.current) return false;
+  function triggerDownload(file: Blob, filename: string, isCurrent: () => boolean) {
+    if (!isCurrent()) return false;
     const object = URL.createObjectURL(file);
     const anchor = document.createElement("a");
     anchor.href = object;
@@ -171,25 +168,23 @@ export default function StudioReview({
     return true;
   }
 
-  async function exportArt(prepare: (current: number) => Promise<void>, message = "") {
-    if (locked.current) return;
-    const current = generation.current;
-    locked.current = true;
-    setBusy(true);
+  async function exportArt(prepare: (isCurrent: () => boolean) => Promise<void>, message = "") {
+    const session = tryStart();
+    if (!session) return;
     setNotice(message);
     try {
-      await prepare(current);
+      await prepare(session.isCurrent);
     } catch (error) {
-      if (current === generation.current) setNotice(errorMessage(error));
+      if (session.isCurrent()) setNotice(errorMessage(error));
     } finally {
-      if (current === generation.current) { locked.current = false; setBusy(false); }
+      session.release();
     }
   }
 
   function download(prepared?: Blob) {
     if (!base || !draft) return;
-    return exportArt(async current => {
-      if (triggerDownload(prepared ?? await composeStudioPng({ base }), `${fileBase}.png`, current)) {
+    return exportArt(async isCurrent => {
+      if (triggerDownload(prepared ?? await composeStudioPng({ base }), `${fileBase}.png`, isCurrent)) {
         setDownloaded(true);
         setNotice("Arte baixada.");
       }
@@ -198,27 +193,27 @@ export default function StudioReview({
 
   function downloadFrame(frame: PieceFrame, blob: Blob) {
     if (!draft) return;
-    return exportArt(async current => {
+    return exportArt(async isCurrent => {
       const file = governed ? blob : await composeStudioPng({ base: blob });
-      triggerDownload(file, frameFilename(fileBase, frame.position, extension), current);
+      triggerDownload(file, frameFilename(fileBase, frame.position, extension), isCurrent);
     });
   }
 
   function downloadAllFrames() {
     if (!draft || !availableFrames.length) return;
-    return exportArt(async current => {
+    return exportArt(async isCurrent => {
       const entries = [];
       for (const { frame, blob } of availableFrames) {
-        if (current !== generation.current) return;
+        if (!isCurrent()) return;
         const file = await composeStudioPng({ base: blob }).catch(() => {
           throw new Error(`Não foi possível preparar a foto ${frame.position} de ${orderedFrames.length}. Nenhum download foi iniciado.`);
         });
         entries.push({ file, name: frameFilename(fileBase, frame.position) });
       }
       for (const { file, name } of entries) {
-        if (!triggerDownload(file, name, current)) return;
+        if (!triggerDownload(file, name, isCurrent)) return;
       }
-      if (current === generation.current) {
+      if (isCurrent()) {
         setDownloaded(true);
         setNotice(`${availableFrames.length} ${availableFrames.length === 1 ? 'lâmina preparada' : 'lâminas preparadas'} para download em ordem.`);
       }
@@ -227,8 +222,7 @@ export default function StudioReview({
 
   function downloadCarousel() {
     if (!draft || !completeCarousel || saving) return;
-    return exportArt(async current => {
-      const isCurrent = () => current === generation.current;
+    return exportArt(async isCurrent => {
       const entries = [];
       for (const {frame, blob} of availableFrames) {
         if (!isCurrent()) return;
@@ -240,7 +234,7 @@ export default function StudioReview({
         entries.push({name:'alt-text.json',file:new Blob([JSON.stringify(alt,null,2)+'\n'],{type:'application/json'})});
       }
       const archive = await createStudioZip(entries, isCurrent);
-      if (archive && triggerDownload(archive, `${fileBase}.zip`, current)) {
+      if (archive && triggerDownload(archive, `${fileBase}.zip`, isCurrent)) {
         setDownloaded(true);
         setNotice('Download do ZIP iniciado.');
       }
@@ -250,16 +244,16 @@ export default function StudioReview({
   async function copyText(link: boolean) {
     const text = link ? postUrl : caption;
     if (text === undefined || (link && !text)) return;
-    const current = generation.current;
+    const isCurrent = capture();
     try {
       await navigator.clipboard.writeText(text);
-      if (current === generation.current) {
+      if (isCurrent()) {
         if (link) setLinkCopyStatus('copied');
         else setCopied(true);
         setNotice(link ? "Link do post copiado." : "Legenda copiada.");
       }
     } catch {
-      if (current === generation.current) {
+      if (isCurrent()) {
         if (link) setLinkCopyStatus('manual');
         setNotice(link ? "Selecione e copie o link do post manualmente." : "Selecione e copie a legenda manualmente.");
       }
@@ -267,12 +261,11 @@ export default function StudioReview({
   }
 
   async function shareNative() {
-    if (!base || !draft || !canNativeShare || locked.current) return;
-    const current = generation.current;
-    const isCurrent = () => current === generation.current;
+    if (!base || !draft || !canNativeShare) return;
+    const session = tryStart();
+    if (!session) return;
+    const { isCurrent, release } = session;
     let prepared: Blob | undefined;
-    locked.current = true;
-    setBusy(true);
     setNotice("");
     try {
       prepared = await composeStudioPng({ base });
@@ -289,7 +282,7 @@ export default function StudioReview({
     } catch (error) {
       if (error instanceof DOMException && error.name === 'AbortError') return;
     } finally {
-      if (isCurrent()) { locked.current = false; setBusy(false); }
+      release();
     }
     if (isCurrent()) await download(prepared);
   }
