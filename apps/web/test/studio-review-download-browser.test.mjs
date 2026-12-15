@@ -51,6 +51,64 @@ test('Revisão usa o título do post nos nomes dos PNGs de um mesmo projeto', { 
   assert.deepEqual(downloadNames, ['Feira - Sábado-v1.png', 'Bastidores-v1.png', 'Vitrine-v1-01.png', 'Ateliê da Rua-v1.png']);
 });
 
+test('Baixar PNG preserva as dimensões exibidas de JPEG com orientação EXIF 6', { skip: !existsSync(browserPath) }, async t => {
+  const { outputFiles } = await build({
+    stdin: {
+      resolveDir: process.cwd(),
+      loader: 'tsx',
+      contents: `
+        import { createRoot } from 'react-dom/client';
+        import { studioImageDimensions } from './lib/studio-image';
+        import StudioReview from './studio/studio-review';
+
+        const canvas = document.createElement('canvas');
+        canvas.width = 64;
+        canvas.height = 32;
+        const jpeg = await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg'));
+        const exif = new Uint8Array([
+          0xff, 0xe1, 0, 34, 69, 120, 105, 102, 0, 0,
+          0x4d, 0x4d, 0, 42, 0, 0, 0, 8, 0, 1,
+          1, 0x12, 0, 3, 0, 0, 0, 1, 0, 6, 0, 0, 0, 0, 0, 0,
+        ]);
+        const base = new Blob([jpeg.slice(0, 2), exif, jpeg.slice(2)], { type: 'image/jpeg' });
+        const raw = await studioImageDimensions(base);
+        const bitmap = await createImageBitmap(base);
+        document.body.dataset.dimensions = [raw.width, raw.height, bitmap.width, bitmap.height].join(',');
+        bitmap.close();
+        createRoot(document.body).render(
+          <StudioReview title="Foto do celular" draft={{ baseVersion: 1, content: {} }} base={base} />
+        );
+      `,
+    },
+    jsx: 'automatic',
+    bundle: true,
+    format: 'esm',
+    write: false,
+  });
+  const browser = await chromium.launch({ executablePath: browserPath, headless: true });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  await page.setContent('<!doctype html>');
+  await page.addScriptTag({ type: 'module', content: outputFiles[0].text });
+
+  const button = page.getByRole('button', { name: 'Baixar PNG', exact: true });
+  await button.waitFor();
+  assert.equal(await page.locator('body').getAttribute('data-dimensions'), '64,32,32,64');
+  const [download] = await Promise.all([
+    Promise.race([
+      page.waitForEvent('download'),
+      page.getByText('Dimensões de imagem inválidas.', { exact: true }).waitFor().then(() => {
+        assert.fail('Dimensões de imagem inválidas.');
+      }),
+    ]),
+    button.click(),
+  ]);
+  assert.equal(download.suggestedFilename(), 'Foto do celular-v1.png');
+  const png = await readFile(await download.path());
+  assert.equal(png.subarray(0, 8).toString('hex'), '89504e470d0a1a0a');
+  assert.deepEqual([png.readUInt32BE(16), png.readUInt32BE(20)], [32, 64]);
+});
+
 test('Revisão distingue coleções parciais, vazias e completas no download', { skip: !existsSync(browserPath) }, async t => {
   const { outputFiles } = await build({
     stdin: {
