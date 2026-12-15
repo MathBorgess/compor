@@ -1,7 +1,7 @@
 import { IMAGE_PROPOSAL_SCHEMA } from './image-proposal.mjs';
 import { POST_FORMATS, FORMAT_FRAME_LIMITS } from './creative-skills/format-limits.mjs';
+import { isUuidText as uuid } from './uuid-text.mjs';
 
-const uuid = value => typeof value === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value);
 const string = maxLength => ({ type: 'string', maxLength });
 const fields = (properties, required = Object.keys(properties)) => ({ type: 'object', properties, required, additionalProperties: false });
 const scopeProperties = { projectId: string(36), revision: { type: 'integer', minimum: 0 }, requestId: string(36) };

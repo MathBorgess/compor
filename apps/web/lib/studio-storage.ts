@@ -1,3 +1,4 @@
+import {isUuidText as uuid} from '@compor/agents-api/uuid-text';
 import * as z from './schema.ts';
 import {afterRequests,createStudioDatabase} from './studio-indexed-db.ts';
 import {referenceSchema, type StudioReference, type StudioState, type StudioScope} from './studio-domain.ts';
@@ -22,7 +23,6 @@ export class StudioStorageError extends Error {
   code:string; currentRevision?:number;
   constructor(code:string, {currentRevision}: {currentRevision?:number} = {}) { super(code); this.name='StudioStorageError'; this.code=code; if(Number.isSafeInteger(currentRevision))this.currentRevision=currentRevision; }
 }
-const uuid = (value:unknown):value is string => typeof value==='string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value);
 function scopeOf({userId,projectId}: Partial<StudioScope>={}) { if(!uuid(userId)||!uuid(projectId))throw new StudioStorageError('studio_storage_invalid');return JSON.stringify([userId,projectId]); }
 const referenceKey = (scope:string,id:string) => {if(!uuid(id))throw new StudioStorageError('studio_storage_invalid');return JSON.stringify([scope,id]);};
 function draftAddress(scope:string,{pieceId,baseVersion,kind,frameId}:Partial<DraftAssetAddress>={}) {

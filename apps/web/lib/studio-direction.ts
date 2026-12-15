@@ -1,7 +1,7 @@
+import { isUuidText as uuid } from '@compor/agents-api/uuid-text';
 import { directionSchema, type CreativeDirection, type CreativeCriterion, type CreativeDecision } from './studio-domain.ts';
 export type { CreativeDirection, CreativeCriterion, CreativeDecision } from './studio-domain.ts';
 export const DIRECTION_LIMITS = Object.freeze({ criteria: 16, decisions: 100, bytes: 14_000 });
-const uuid = (value: unknown) => typeof value === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value);
 const text = (value: unknown, limit: number, required = false) => typeof value === 'string' && value.length <= limit && (!required || value.trim()) && !/[\u0000-\u0008\u000b\u000c\u000e-\u001f]|sk-[^\s]+/i.test(value);
 function invalid(): never { throw new Error('invalid_creative_direction'); }
 const exampleValid = (value: CreativeCriterion["example"]) => text(value.description, 500, true) && (value.referenceId === null || uuid(value.referenceId));
