@@ -127,7 +127,7 @@ As rotas Next são adaptadores HTTP. Validação de origem, sessão e propriedad
 
 Projetos, versões salvas, ativos privados e metadados técnicos de tentativas ficam no Supabase. Briefing, persona, referências e conversa do estúdio permanecem locais no primeiro marco. A OpenAI também pode reter a sessão e o conteúdo enviado para execução. Metadados de tentativa não são uma cópia completa do estado criativo local.
 
-A [direção criativa de campanha](adr/0098-direcao-criativa-de-campanha.md) é um documento opcional dentro do projeto. As entradas anotadas, o resumo revisado e o histórico de direção ficam no IndexedDB, por conta e projeto. A geração de texto é explícita e autenticada; a aprovação não publica e apenas a versão aprovada alimenta a cópia em Markdown.
+A [direção criativa de campanha](adr/0098-direcao-criativa-de-campanha.md) é um documento opcional dentro do projeto. As entradas anotadas, o resumo revisado e o histórico de direção ficam no IndexedDB, por conta e projeto. A digitação aparece imediatamente e [o salvamento agrupa as edições](adr/0100-autosalvamento-da-direcao-de-campanha.md), gravando as entradas pendentes antes das ações que as exigem e ao desmontar a tela. A geração de texto é explícita e autenticada; a aprovação não publica e apenas a versão aprovada alimenta a cópia em Markdown.
 
 O catálogo carrega imagens locais ou miniaturas privadas quando os cartões entram na área visível. A miniatura WebP usa a mesma leitura autorizada da versão, sem substituir nem gravar a arte integral. Ver [ADR 0093](adr/0093-miniaturas-privadas-do-catalogo.md).
 

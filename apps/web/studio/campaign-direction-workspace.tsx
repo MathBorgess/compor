@@ -17,7 +17,46 @@ type Step = 'intake' | 'summary' | 'review';
 const title = 'Direção criativa de campanha';
 const copied = 'Markdown copiado.';
 const errorSaving = 'Não foi possível salvar neste navegador. Reabra a direção para tentar novamente.';
+const autosaveDelay = 300;
 const makeReference = () => ({id: crypto.randomUUID(), note: '', url: '', file: null});
+
+function createCampaignWriter({storage, scope, revision, onError}: Pick<Props, 'storage' | 'scope'> & {
+  revision: number | null; onError: () => void;
+}) {
+  let queue: Promise<CampaignRecord | void> = Promise.resolve();
+  let pending: CampaignRecord | null = null;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+
+  function save(value: CampaignRecord) {
+    const saving = queue.then(async () => {
+      const nextRevision = (revision ?? 0) + 1;
+      const saved = await storage.saveCampaign(scope, {...value, revision: nextRevision}, revision);
+      revision = nextRevision;
+      return saved;
+    });
+    queue = saving;
+    void saving.catch(onError);
+    return saving;
+  }
+  function flush() {
+    clearTimeout(timer);
+    if (pending) {
+      const snapshot = pending;
+      pending = null;
+      return save(snapshot);
+    }
+    return queue;
+  }
+  function enqueue(value: CampaignRecord, immediate: boolean) {
+    pending = value;
+    if (immediate) void flush();
+    else {
+      clearTimeout(timer);
+      timer = setTimeout(flush, autosaveDelay);
+    }
+  }
+  return {save, flush, enqueue};
+}
 
 function TextField({label, value, onChange, required = true, rows = 2, maxLength}: {
   label: string; value: string; onChange: (value: string) => void; rows?: number; maxLength: number; required?: boolean;
@@ -29,8 +68,9 @@ function Secondary(props: ComponentProps<'button'>) {
   return <button className="studio-button-secondary" type="button" {...props}/>;
 }
 
-function CampaignIntake({input, onChange, onInspect, onFile}: {
-  input: CampaignInput; onChange: (patch: Partial<CampaignInput>) => void; onInspect: () => void; onFile: (id: string, file: File) => void;
+function CampaignIntake({input, onChange, onCommit, onInspect, onFile}: {
+  input: CampaignInput; onChange: (patch: Partial<CampaignInput>) => void; onCommit: (patch: Partial<CampaignInput>) => void;
+  onInspect: () => void; onFile: (id: string, file: File) => void;
 }) {
   function updateReference(id: string, patch: Partial<CampaignInput['references'][number]>) {
     onChange({references: input.references.map(ref => ref.id === id ? {...ref, ...patch} : ref)});
@@ -53,13 +93,13 @@ function CampaignIntake({input, onChange, onInspect, onFile}: {
         }}/></label>
         {ref.file && <p>Arquivo: {ref.file.name}</p>}
         <TextField label={`Nota da referência ${index + 1}`} maxLength={1200} value={ref.note} onChange={note => updateReference(ref.id, {note})}/>
-        <Secondary onClick={() => onChange({references: input.references.filter(item => item.id !== ref.id)})}>Remover referência {index + 1}</Secondary>
+        <Secondary onClick={() => onCommit({references: input.references.filter(item => item.id !== ref.id)})}>Remover referência {index + 1}</Secondary>
       </fieldset>)}
       <Secondary disabled={input.references.length === 5}
-        onClick={() => onChange({references: [...input.references, makeReference()]})}>Adicionar referência</Secondary>
+        onClick={() => onCommit({references: [...input.references, makeReference()]})}>Adicionar referência</Secondary>
     </section>
     <TextField label="Exemplo de entrega" maxLength={6000} rows={4} value={input.example} onChange={example => onChange({example})}/>
-    <label className={styles.check}><input type="checkbox" checked={input.exampleAuthorized} onChange={event => onChange({exampleAuthorized: event.target.checked})}/> O exemplo é meu ou tenho autorização para usá-lo.</label>
+    <label className={styles.check}><input type="checkbox" checked={input.exampleAuthorized} onChange={event => onCommit({exampleAuthorized: event.target.checked})}/> O exemplo é meu ou tenho autorização para usá-lo.</label>
     <p>O exemplo orienta formato e tom, não fornece fatos da campanha.</p>
     <button type="submit" className="studio-button" disabled={!campaignIntakeSchema.safeParse(input).success}>Conferir resumo</button>
   </form>;
@@ -94,7 +134,7 @@ function DirectionFields({version, edit, onChange}: {
 
 export default function CampaignDirectionWorkspace({scope, storage, brief, audience, getApiKey, canGenerate, onClose}: Props) {
   const [record, setRecord] = useState<CampaignRecord | null>(null), current = useRef(record);
-  const queue = useRef<Promise<unknown>>(Promise.resolve()), savedRevision = useRef<number | null>(null);
+  const writer = useRef<ReturnType<typeof createCampaignWriter> | null>(null);
   const [step, setStep] = useState<Step>('intake');
   const [selectedId, setSelectedId] = useState('');
   const [edit, setEdit] = useState<CampaignDirection | null>(null);
@@ -108,42 +148,47 @@ export default function CampaignDirectionWorkspace({scope, storage, brief, audie
   useEffect(() => {
     const lifecycle = new AbortController();
     controller.current = lifecycle;
-    void storage.loadCampaign({userId, projectId}).then(existing => {
+    const address = {userId, projectId};
+    void storage.loadCampaign(address).then(existing => {
       if (lifecycle.signal.aborted) return;
       const next = existing ?? campaignStart(initial.current.brief, initial.current.audience);
-      current.current = next; savedRevision.current = existing?.revision ?? null; setRecord(next);
+      writer.current = createCampaignWriter({storage, scope: address, revision: existing?.revision ?? null, onError: () => {
+        if (!lifecycle.signal.aborted) {setStorageFailed(true); setError(errorSaving);}
+      }});
+      current.current = next; setRecord(next);
       setSelectedId(next.versions.at(-1)?.id ?? '');
       setStep(next.attemptId && next.summary ? 'summary' : next.versions.length ? 'review' : next.summary ? 'summary' : 'intake');
     }).catch(() => {if (!lifecycle.signal.aborted) setError(errorSaving);});
-    return () => lifecycle.abort();
+    return () => {
+      lifecycle.abort();
+      void writer.current?.flush();
+      writer.current = null;
+    };
   }, [storage, userId, projectId]);
   useEffect(() => {
     if (step === 'intake' && replaceId.current) document.getElementById(`campaign-link-${replaceId.current}`)?.focus();
   }, [step]);
 
-  function persist(change: (record: CampaignRecord) => CampaignRecord, optimistic = false) {
-    const previous = current.current;
-    if (!previous) return Promise.reject(Error('campaign_not_loaded'));
-    const next = {...change(previous), revision: previous.revision + 1};
-    current.current = next;
-    if (optimistic) setRecord(next);
-    const pending = queue.current.then(async () => {
-      await storage.saveCampaign({userId, projectId}, next, savedRevision.current);
-      savedRevision.current = next.revision;
-      if (!optimistic) setRecord(next);
-    });
-    queue.current = pending;
-    void pending.catch(() => {setStorageFailed(true); setError(errorSaving);});
-    return pending;
+  async function persist(change: (record: CampaignRecord) => CampaignRecord) {
+    const previous = current.current, activeWriter = writer.current;
+    if (!previous || !activeWriter) throw Error('campaign_not_loaded');
+    const next = await activeWriter.save(change(previous));
+    if (writer.current === activeWriter) {current.current = next; setRecord(next);}
   }
-  function updateInputs(patch: Partial<CampaignInput>, keepSummary = false) {
-    void persist(value => ({...value, input: {...value.input, ...patch}, summary: keepSummary ? value.summary : null, attemptId: null}), true);
+  function updateInputs(patch: Partial<CampaignInput>, {keepSummary = false, immediate = false} = {}) {
+    const previous = current.current, activeWriter = writer.current;
+    if (!previous || !activeWriter || running.current) return;
+    const next = {...previous, input: {...previous.input, ...patch}, summary: keepSummary ? previous.summary : null, attemptId: null};
+    current.current = next;
+    setRecord(next);
+    activeWriter.enqueue(next, immediate);
   }
   async function run(operation: (signal: AbortSignal) => Promise<void>, failure: string) {
     const signal = controller.current?.signal;
-    if (!signal || running.current) return;
+    const activeWriter = writer.current;
+    if (!signal || !activeWriter || running.current) return;
     running.current = true; setBusy(true); setError(''); setNotice('');
-    try { await queue.current; await operation(signal); } catch {
+    try { await activeWriter.flush(); if (!signal.aborted) await operation(signal); } catch {
       if (!signal.aborted) setError(previous => previous || failure);
     } finally {
       running.current = false;
@@ -198,7 +243,14 @@ export default function CampaignDirectionWorkspace({scope, storage, brief, audie
       setSelectedId(id); setEdit(null); setNotice('Revisão salva como rascunho.');
     }, errorSaving);
   };
-  const close = () => { if (!running.current) void queue.current.then(onClose, onClose); };
+  function close() {
+    if (running.current) return;
+    const activeWriter = writer.current;
+    if (!activeWriter) {onClose(); return;}
+    running.current = true;
+    setBusy(true);
+    void activeWriter.flush().then(onClose, onClose);
+  }
 
   async function copyApprovedMarkdown() {
     try {
@@ -219,12 +271,13 @@ export default function CampaignDirectionWorkspace({scope, storage, brief, audie
         {record.summary && <Secondary aria-current={step === 'summary' ? 'step' : undefined} onClick={() => {setStep('summary'); setEdit(null);}}>Resumo</Secondary>}
         {selected && <Secondary aria-current={step === 'review' ? 'step' : undefined} onClick={() => setStep('review')}>Direção e histórico</Secondary>}
       </nav>
-      {step === 'intake' && <CampaignIntake input={record.input} onChange={updateInputs} onInspect={inspect} onFile={loadFile}/>}
+      {step === 'intake' && <CampaignIntake input={record.input} onChange={updateInputs}
+        onCommit={patch => updateInputs(patch, {immediate: true})} onInspect={inspect} onFile={loadFile}/>}
       {step === 'summary' && record.summary && <section className={styles.flow} aria-label="Resumo antes de gerar">
         <h3>Resumo antes de gerar</h3>
         <h4>Briefing</h4><p className={styles.prose}>{record.input.brief}</p>
         {!record.input.audience.trim() && <p>Para quem é esta campanha?</p>}
-        <TextField label="Público da campanha" maxLength={1000} value={record.input.audience} onChange={audience => updateInputs({audience}, true)}/>
+        <TextField label="Público da campanha" maxLength={1000} value={record.input.audience} onChange={audience => updateInputs({audience}, {keepSummary: true})}/>
         <h4>Referências</h4>
         <ul>{record.summary.map(source => <li key={source.id}>
           <strong title={source.url ?? undefined}>{source.label}</strong> — {source.note} — {source.content ? 'Será usada na leitura' : 'Não lido'}
