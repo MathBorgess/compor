@@ -3,10 +3,10 @@ import {pinOriginSchema} from './reference-exploration-contract.ts';
 
 export const PROFILE_PROJECT_PAGE = 25;
 export const PROFILE_SIGNAL_LIMIT = 500;
-export const profileProjectSchema = z.strictObject({id:z.uuid(),title:z.string().check(z.minLength(1)).check(z.maxLength(200)),deletedAt:z.nullable(z.iso.datetime({offset:true}))});
+export const profileProjectSchema = z.strictObject({id:z.uuid(),title:z.string().check(z.minLength(1)).check(z.maxLength(200)),deletedAt:z.nullable(z.datetimeWithOffset)});
 const signalShape = {
   id:z.uuid(),projectId:z.uuid(),pieceId:z.nullable(z.uuid()),action:z.enum(['selected','rejected','comment']),
-  comment:z.string().check(z.maxLength(1000)),supersedes:z.nullable(z.uuid()),createdAt:z.iso.datetime({offset:true}),
+  comment:z.string().check(z.maxLength(1000)),supersedes:z.nullable(z.uuid()),createdAt:z.datetimeWithOffset,
 };
 export const profileSignalSchema = z.discriminatedUnion('kind',[
   z.strictObject({...signalShape,kind:z.literal('reference'),originUrl:pinOriginSchema,title:z.string().check(z.maxLength(300))}),

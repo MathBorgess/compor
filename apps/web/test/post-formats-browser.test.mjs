@@ -9,6 +9,7 @@ import { waitForApp, stopApp } from './wait-for-app.mjs';
 import {mockPostCatalog} from './mock-post-catalog.mjs';
 import { sessionCookie } from './session-cookie.mjs';
 import { closeSettings } from './guided-navigation.mjs';
+import { connectOwnOpenAiKey } from './openai-credentials.mjs';
 
 const id = n => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 const alice = id(1), project = id(3);
@@ -193,6 +194,66 @@ test('trocar de lâmina encerra a marcação de área da lâmina anterior', { ti
     await chip(1).click();
     assert.equal(await draftMark.count(), 0);
     assert.deepEqual(errors, []);
+  } finally {
+    await page.close();
+  }
+});
+
+test('Gerar demais lâminas envia só as posições pendentes após a âncora', { timeout: 90000 }, async () => {
+  const page = await browser.newPage({ viewport: { width: 1440, height: 950 } });
+  try {
+    await page.context().addCookies([sessionCookie(origin)]);
+    let projects = [];
+    await page.route('**/*', route => {
+      const request = route.request(), url = new URL(request.url());
+      if (url.origin !== origin) return route.abort();
+      if (url.pathname === '/auth/session') return route.fulfill({json:{state:'connected', userId:alice}});
+      if (url.pathname === '/api/projects') {
+        if (request.method() === 'POST') projects = [{id:project, title:request.postDataJSON().title, revision:1}];
+        return route.fulfill({json:request.method() === 'POST' ? {project:projects[0]} : {projects}});
+      }
+      if (url.pathname === '/api/ai/credential-status') return route.fulfill({json:{defaultAvailable:false}});
+      if (url.pathname === '/api/pieces') return route.fulfill({json:{versions:[], posts:[...catalog.records.values()]}});
+      if (url.pathname === '/api/studio/chat') return route.fulfill({json:{status:'completed', text:'Turno simulado.'}});
+      if (url.pathname === '/api/agent/image/hold') return route.fulfill({json:{screen:'none'}});
+      if (url.pathname.startsWith('/api/')) return route.fulfill({status:503, json:{error:'unexpected'}});
+      return route.continue();
+    });
+    const catalog = await mockPostCatalog(page);
+    const button = name => page.getByRole('button', {name, exact:true});
+    await page.goto(origin);
+    await page.getByLabel('Nome do projeto', {exact:true}).fill('Estúdio Editorial');
+    await button('Criar projeto e continuar').click();
+    await page.getByRole('heading', {name:'Crie seu primeiro post', exact:true}).waitFor();
+    await button('Posts do projeto').click();
+    await button('Criar novo post').click();
+    await page.getByLabel('Nome do post', {exact:true}).fill('Carrossel com lacunas');
+    await page.getByRole('combobox', {name:'Formato', exact:true}).selectOption('carousel');
+    await page.getByLabel('Quantas lâminas no carrossel?', {exact:true}).fill('5');
+    await button('Abrir no editor').click();
+    await page.locator('.studio-frame-chip').nth(4).waitFor();
+    await connectOwnOpenAiKey(page, 'sk-synthetic-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx');
+    await closeSettings(page);
+
+    const png = await page.evaluate(() => document.createElement('canvas').toDataURL('image/png').split(',')[1]);
+    async function uploadFrame(position) {
+      const frame = page.locator('.studio-frame-chip').nth(position - 1);
+      await frame.click();
+      const input = page.getByLabel('Imagem-base PNG ou JPEG', {exact:true});
+      if (!await input.isVisible()) await button('Imagem-base').click();
+      await input.setInputFiles({name:`lamina-${position}.png`, mimeType:'image/png', buffer:Buffer.from(png, 'base64')});
+      await frame.getByText('Gerada', {exact:true}).waitFor();
+    }
+
+    await uploadFrame(3);
+    await page.getByRole('button', {name:/^Gerar demais lâminas/}).waitFor({state:'hidden'});
+    await uploadFrame(1);
+    await uploadFrame(4);
+    const [chat] = await Promise.all([
+      page.waitForRequest(request => new URL(request.url()).pathname === '/api/studio/chat' && request.method() === 'POST'),
+      button('Gerar demais lâminas (2)').click(),
+    ]);
+    assert.equal(chat.postDataJSON().message, 'A Lâmina 1 (âncora visual) está aprovada como referência de estilo. Gere a próxima lâmina pendente (2, 5) mantendo a coesão visual da Lâmina 1 e os textos revisados de cada lâmina.');
   } finally {
     await page.close();
   }

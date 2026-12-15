@@ -55,6 +55,19 @@ test("chat e WebMCP usam o mesmo efeito e repetição não duplica alteração",
   registration.dispose();
   assert.ok(native.every((t) => t.o.signal.aborted));
 });
+test("a ação usa o handler atual após persistir o recibo", async () => {
+  let handler = () => assert.fail("handler anterior");
+  const scope = { userId, projectId, revision: 1 };
+  const tools = createStudioTools({
+    getScope: () => scope,
+    handlers: () => ({ compor_editar_briefing: handler }),
+    saveReceipt: async ({ result }) => {
+      handler = () => ({ status: "completed" });
+      return result;
+    },
+  });
+  assert.equal((await tools.execute("compor_editar_briefing", args)).status, "completed");
+});
 test("contexto alterado, credencial e schema inesperado são recusados antes do efeito", async () => {
   let calls = 0;
   const tools = createStudioTools({

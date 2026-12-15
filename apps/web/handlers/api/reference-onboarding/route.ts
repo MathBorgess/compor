@@ -1,7 +1,7 @@
 import {authClient,authConfig} from '../../../lib/supabase.ts';
 import {resolveSupabaseActor,type Actor} from '../../../lib/agent-auth.ts';
 import {createSupabaseReferenceOnboarding,type createReferenceOnboarding} from '../../../lib/reference-onboarding.ts';
-import {onboardingAction} from '../../../lib/reference-onboarding-contract.ts';
+import {onboardingAction} from '../../../lib/reference-onboarding-request.ts';
 
 const noStore = {'Cache-Control':'no-store'};
 const json = (value:unknown,status=200) => Response.json(value,{status,headers:noStore});
