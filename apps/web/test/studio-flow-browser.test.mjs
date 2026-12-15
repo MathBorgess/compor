@@ -365,6 +365,39 @@ test('Workspace preserva conversa, marcações e referências e exporta a arte i
  await page.getByRole('button',{name:'Todos os projetos',exact:true}).click();await page.waitForFunction(()=>window.liveObjectUrls.size===0);
 });
 
+test('Remover lâmina descarta as marcações dessa lâmina do pedido e do contador', {skip:!existsSync(browserPath),timeout:90000},async t=>{
+ const {page,origin,errors,external}=await app(t);
+ await page.goto(origin);await page.getByRole('button',{name:'Projeto sintético Abrir projeto',exact:true}).click();await page.getByRole('button',{name:'Criar novo post',exact:true}).click();await openEditor(page);
+ await page.getByRole('button',{name:'Configurações do Post',exact:true}).click();
+ const settings=page.getByRole('dialog',{name:'Configurações do Post',exact:true});
+ await settings.getByRole('button',{name:/^Carrossel/}).click();
+ await settings.getByRole('button',{name:'Fechar configurações do post',exact:true}).click();
+ const strip=page.getByLabel('Lâminas deste post',{exact:true});
+ await strip.getByRole('button',{name:/^2\. /}).click();
+ await page.getByLabel('Arte da lâmina 2 de 5',{exact:true}).waitFor();
+ const png=await page.evaluate(()=>{const c=document.createElement('canvas');c.width=128;c.height=160;const ctx=c.getContext('2d');ctx.fillStyle='#2244aa';ctx.fillRect(0,0,128,160);return c.toDataURL('image/png').split(',')[1];});
+ await chooseFiles(page,'Imagem-base PNG ou JPEG',{name:'lamina-2.png',mimeType:'image/png',buffer:Buffer.from(png,'base64')});
+ const frame=page.getByLabel('Arte da lâmina 2 de 5',{exact:true});
+ await frame.locator('img').waitFor();
+ await page.getByRole('button',{name:'Marcar área',exact:true}).click();
+ const rect=await frame.boundingBox();
+ await page.mouse.move(rect.x+rect.width*0.2,rect.y+rect.height*0.2);await page.mouse.down();await page.mouse.move(rect.x+rect.width*0.6,rect.y+rect.height*0.5,{steps:4});await page.mouse.up();
+ await page.getByLabel('O que deve mudar nesta área?',{exact:true}).fill('Clarear o fundo da lâmina 2');
+ await page.getByRole('button',{name:'Adicionar ao pedido',exact:true}).click();
+ const counter=page.getByRole('region',{name:'Conversa deste post',exact:true}).getByText(/marcações no post$/);
+ const removed=await eventually(()=>stored(page),value=>value?.marks?.length===1);
+ assert.match(await counter.textContent(),/· 1 marcações no post$/);
+
+ await page.getByRole('button',{name:'Ver grade (5)',exact:true}).click();
+ await page.getByRole('button',{name:'Remover lâmina 2',exact:true}).click();
+ await page.getByRole('button',{name:'Ver grade (4)',exact:true}).waitFor();
+ const state=await eventually(()=>stored(page),value=>value?.drafts?.[0]?.content.frames?.length===4);
+ assert.equal(state.drafts[0].content.frames.some(item=>item.id===removed.marks[0].frameId),false);
+ assert.deepEqual(state.marks,[],'a marcação da lâmina removida não fica órfã no estado enviado ao modelo');
+ assert.match(await counter.textContent(),/· 0 marcações no post$/);
+ assert.deepEqual(errors,[]);assert.deepEqual(external,[]);
+});
+
 test('Revisão mostra o link para cópia manual quando o navegador bloqueia a área de transferência', {skip:!existsSync(browserPath),timeout:60000},async t=>{
  const {page,origin,errors,external}=await app(t);
  const postUrl=`${origin}/projetos/${projectId}/posts/${existingPiece}`;

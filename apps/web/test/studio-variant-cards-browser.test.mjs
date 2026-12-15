@@ -16,7 +16,7 @@ test('cards carregam a imagem mais recente por variante e recuperação privada 
  await writeFile(new URL('index.jsx',`file://${fixture}/`),`'use client';
 import {useState,useRef} from 'react';import VariantCards from '../../studio/studio-variant-cards';
 const piece='${piece}',project='${project}',content={headline:'Post',price:'',date:'',caption:'',captionOrigin:'user'};
-const versions=[{project_id:project,piece_id:piece,version:1,content},{project_id:project,piece_id:piece,version:2,content,metadata:{revision:0,approval:{status:'unapproved'},baseVersion:1,changedDimension:'style',operation:'create'}},{project_id:project,piece_id:piece,version:3,content:{...content,format:'story'},metadata:{revision:0,approval:{status:'unapproved'},baseVersion:2,changedDimension:null,operation:'edit'}}];
+const versions=[{project_id:project,piece_id:piece,version:1,content},{project_id:project,piece_id:piece,version:2,content,metadata:{revision:0,approval:{status:'unapproved'},baseVersion:1,changedDimension:'style',operation:'create'}},{project_id:project,piece_id:piece,version:3,content:{...content,format:'story'},metadata:{revision:1,approval:{status:'approved'},baseVersion:2,changedDimension:null,operation:'edit'}}];
 export default function Fixture(){const[selected,setSelected]=useState(1),[used,setUsed]=useState('');const cache=useRef(new Map([[1,new Blob([Uint8Array.from(atob('${png}'),c=>c.charCodeAt(0))],{type:'image/png'})]]));return <main><output data-testid="selected">{selected}</output><output data-testid="used">{used}</output><VariantCards userId="alice" projectId={project} pieceId={piece} versions={versions} selectedVersion={selected} loadLocal={async version=>cache.current.has(version.version)?{file:cache.current.get(version.version)}:null} onOpenVersion={version=>setSelected(version.version)} onUseImage={async image=>{cache.current.set(image.version,image.blob);setUsed(String(image.version));return true;}}/></main>;}`);
  const socket=createServer();await new Promise(resolve=>socket.listen(0,'127.0.0.1',resolve));const port=socket.address().port;await new Promise(resolve=>socket.close(resolve));const origin=`http://127.0.0.1:${port}`;
  const child=spawn(process.execPath,['node_modules/next/dist/bin/next','dev','-p',String(port),'-H','127.0.0.1'],{stdio:'ignore',env:{...process.env,SUPABASE_URL:'',SUPABASE_PUBLISHABLE_KEY:''}});
@@ -42,5 +42,13 @@ export default function Fixture(){const[selected,setSelected]=useState(1),[used,
  assert.equal(await page.getByTestId('used').textContent(),'3');
  await page.getByLabel('Versões da variante 2',{exact:true}).selectOption('2');assert.equal(await page.getByTestId('selected').textContent(),'2');
  assert.equal(await page.getByRole('img',{name:'Arte da versão 3',exact:true}).isVisible(),true,'abrir um histórico preserva a última imagem do card');
+ const selectedCard=page.getByRole('article',{name:'Variante 2',exact:true});
+ assert.equal(await selectedCard.getAttribute('data-selected'),'true');
+ assert.equal(await selectedCard.getByText('Prévia da versão 3 (mais recente) · ★ Pronto para postar',{exact:true}).isVisible(),true);
+ assert.equal(await selectedCard.getByText('Aberta no editor: versão 2',{exact:true}).isVisible(),true);
+ await selectedCard.getByRole('button',{name:'Abrir variante 2',exact:true}).click();
+ assert.equal(await page.getByTestId('selected').textContent(),'3');
+ assert.equal(await selectedCard.getByText('★ Pronto para postar · Versão 3',{exact:true}).isVisible(),true);
+ assert.equal(await selectedCard.getByText('Aberta no editor:',{exact:false}).count(),0);
  assert.deepEqual(errors,[]);
 });

@@ -11,7 +11,25 @@ import { useObjectUrl } from './use-object-url.ts';
 type Region = { x: number; y: number; width: number; height: number };
 export type NewMark = Region & { kind: "area"; note: string; frameId?: string };
 export type EditorPanel = { id: string; label: string; title: string; className?: string; content: ReactNode };
+type GridFocusControl = "prev" | "next" | "remove";
+type PendingGridFocus = { frameId: string; control: GridFocusControl; previousOrder: string; fallbackIndex: number };
 const elementLabels: Record<string, string> = { headline: "título", price: "preço", date: "data" };
+const gridFocusOrder: Record<GridFocusControl, readonly string[]> = {
+  prev: ["prev", "next", "preview"],
+  next: ["next", "prev", "preview"],
+  remove: ["remove", "preview"],
+};
+
+function focusGridCardControl(card: HTMLElement | undefined, control: GridFocusControl) {
+  if (!card) return;
+  for (const name of gridFocusOrder[control]) {
+    const button = card.querySelector<HTMLButtonElement>(`button[data-frame-control="${name}"]:not(:disabled)`);
+    if (button) {
+      button.focus();
+      return;
+    }
+  }
+}
 
 function FrameThumb({
   frame,
@@ -50,6 +68,7 @@ function FrameGridCard({
   minFrames,
   blob,
   active,
+  cardRef,
   onSelect,
   onMove,
   onRemove,
@@ -60,14 +79,15 @@ function FrameGridCard({
   minFrames: number;
   blob: Blob | null;
   active: boolean;
+  cardRef?: (node: HTMLElement | null) => void;
   onSelect: () => void;
   onMove?: (from: number, to: number) => void;
   onRemove?: () => void;
 }) {
   const thumbUrl = useObjectUrl(blob);
   return (
-    <article className="studio-frame-grid-card" data-active={active || undefined} aria-label={`Lâmina ${frame.position}`}>
-      <button type="button" className="studio-frame-grid-preview" onClick={onSelect}>
+    <article ref={cardRef} className="studio-frame-grid-card" data-active={active || undefined} aria-label={`Lâmina ${frame.position}`}>
+      <button type="button" data-frame-control="preview" className="studio-frame-grid-preview" onClick={onSelect}>
         {thumbUrl ? (
           <img src={thumbUrl} alt={`Arte da lâmina ${frame.position}`} />
         ) : (
@@ -82,12 +102,12 @@ function FrameGridCard({
         <div className="studio-frame-grid-controls">
           {onMove && (
             <>
-              <button type="button" className="studio-button-secondary" disabled={index === 0} aria-label={`Mover lâmina ${frame.position} para antes`} onClick={() => onMove(index, index - 1)}>←</button>
-              <button type="button" className="studio-button-secondary" disabled={index === total - 1} aria-label={`Mover lâmina ${frame.position} para depois`} onClick={() => onMove(index, index + 1)}>→</button>
+              <button type="button" data-frame-control="prev" className="studio-button-secondary" disabled={index === 0} aria-label={`Mover lâmina ${frame.position} para antes`} onClick={() => onMove(index, index - 1)}>←</button>
+              <button type="button" data-frame-control="next" className="studio-button-secondary" disabled={index === total - 1} aria-label={`Mover lâmina ${frame.position} para depois`} onClick={() => onMove(index, index + 1)}>→</button>
             </>
           )}
           {onRemove && total > minFrames && (
-            <button type="button" className="studio-button-secondary" aria-label={`Remover lâmina ${frame.position}`} onClick={onRemove}>×</button>
+            <button type="button" data-frame-control="remove" className="studio-button-secondary" aria-label={`Remover lâmina ${frame.position}`} onClick={onRemove}>×</button>
           )}
         </div>
       </div>
@@ -173,6 +193,10 @@ export default function StudioEditor({
   const artRatio = artSize?.url === url ? artSize.ratio : null;
   const start = useRef<{ x: number; y: number } | null>(null);
   const areaToggle = useRef<HTMLButtonElement>(null);
+  const gridRef = useRef<HTMLElement>(null);
+  const gridCards = useRef(new Map<string, HTMLElement>());
+  const pendingGridFocus = useRef<PendingGridFocus | null>(null);
+  const frameOrderKey = orderedFrames.map(frame => frame.id).join("\0");
   const approveLock = useRef(false);
   const needsSave = Boolean(draft && (draft.dirty || hasLocalPreview || draft.baseVersion < 1));
   const isApproved = Boolean(draft && !needsSave && draft.approval?.status === "approved");
@@ -203,7 +227,24 @@ export default function StudioEditor({
     setNewFieldLabel("");
     setError("");
     setGridView(false);
+    pendingGridFocus.current = null;
   }, [draft?.pieceId, draft?.baseVersion]);
+  useEffect(() => {
+    if (!gridView) {
+      pendingGridFocus.current = null;
+      return;
+    }
+    const request = pendingGridFocus.current;
+    if (!request || request.previousOrder === frameOrderKey) return;
+    pendingGridFocus.current = null;
+    const active = document.activeElement;
+    if (active && active !== document.body && !gridRef.current?.contains(active)) return;
+    const ids = frameOrderKey ? frameOrderKey.split("\0") : [];
+    const targetId = gridCards.current.has(request.frameId)
+      ? request.frameId
+      : ids[Math.min(request.fallbackIndex, ids.length - 1)];
+    if (targetId) focusGridCardControl(gridCards.current.get(targetId), request.control);
+  }, [gridView, frameOrderKey]);
   useEffect(() => {
     setMode("select");
     setRegion(null);
@@ -349,7 +390,7 @@ export default function StudioEditor({
       {wrapFrame(
         <div className="studio-frame-column">
           {gridView && isMultiFrame ? (
-            <section className="studio-frame-grid" aria-label="Grade de lâminas do post">
+            <section ref={gridRef} className="studio-frame-grid" aria-label="Grade de lâminas do post">
               {orderedFrames.map((item, index) => (
                 <FrameGridCard
                   key={item.id}
@@ -359,12 +400,33 @@ export default function StudioEditor({
                   minFrames={formatOption.minFrames}
                   blob={frameImage(item, frameBlobs, base)}
                   active={item.id === activeFrame?.id}
+                  cardRef={node => {
+                    if (node) gridCards.current.set(item.id, node);
+                    else gridCards.current.delete(item.id);
+                  }}
                   onSelect={() => {
                     onSelectFrame?.(item.id);
                     setGridView(false);
                   }}
-                  onMove={onReorderFrame}
-                  onRemove={onRemoveFrame ? () => onRemoveFrame(item.id) : undefined}
+                  onMove={onReorderFrame ? (from, to) => {
+                    pendingGridFocus.current = {
+                      frameId: item.id,
+                      control: to < from ? "prev" : "next",
+                      previousOrder: frameOrderKey,
+                      fallbackIndex: to,
+                    };
+                    onReorderFrame(from, to);
+                  } : undefined}
+                  onRemove={onRemoveFrame ? () => {
+                    const neighbor = orderedFrames[index + 1] ?? orderedFrames[index - 1];
+                    pendingGridFocus.current = {
+                      frameId: neighbor?.id ?? "",
+                      control: "remove",
+                      previousOrder: frameOrderKey,
+                      fallbackIndex: Math.min(index, Math.max(0, orderedFrames.length - 2)),
+                    };
+                    onRemoveFrame(item.id);
+                  } : undefined}
                 />
               ))}
             </section>
