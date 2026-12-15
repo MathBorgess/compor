@@ -8,6 +8,7 @@ import {
   updateDraftFrame,
   reorderDraftFrames,
   parseStudioState,
+  addMark,
 } from '../lib/studio-state.ts';
 import {
   startPostPreparation,
@@ -69,6 +70,29 @@ test('preparação de post preserva formato, contagem de lâminas e Voz da marca
   state = setPostFormat(state, pieceId, 'story');
   assert.equal(postFormatOf(state, pieceId), 'story');
   assert.equal(state.drafts[0].content.frames, undefined);
+  assert.doesNotThrow(() => parseStudioState(JSON.parse(JSON.stringify(state))));
+});
+
+test('remover lâminas descarta só as marcações das lâminas removidas', () => {
+  const userId = uuid(1), projectId = uuid(2), pieceId = uuid(3);
+  let state = createStudioState({ userId, projectId });
+  state = startPostPreparation(state, pieceId);
+  state = updatePostPreparation(state, { name: 'Carrossel com marcações', format: 'carousel', targetFrameCount: 4 });
+  state = completePostPreparation(state);
+  const [first, second, third, fourth] = state.drafts[0].content.frames;
+  const area = (id, frameId) => ({ id, kind: 'area', x: .1, y: .1, width: .2, height: .2, note: 'Ajustar', ...(frameId ? { frameId } : {}) });
+  for (const [index, frame] of [first, second, third, fourth].entries()) state = addMark(state, area(uuid(10 + index), frame.id));
+  state = addMark(state, area(uuid(20)));
+  const markIds = () => state.marks.map(mark => mark.id);
+
+  state = setDraftFrames(state, { pieceId, baseVersion: 0, frames: [first, third, fourth].map((frame, index) => ({ ...frame, position: index + 1 })) });
+  assert.deepEqual(markIds(), [uuid(10), uuid(12), uuid(13), uuid(20)], 'Remover lâmina descarta a marcação da lâmina removida');
+
+  state = setPostFormat(state, pieceId, 'collection', 2);
+  assert.deepEqual(markIds(), [uuid(10), uuid(12), uuid(20)], 'reduzir a contagem descarta marcações das lâminas cortadas');
+
+  state = setPostFormat(state, pieceId, 'single');
+  assert.deepEqual(markIds(), [uuid(20)], 'post sem lâminas mantém só marcações sem lâmina');
   assert.doesNotThrow(() => parseStudioState(JSON.parse(JSON.stringify(state))));
 });
 
