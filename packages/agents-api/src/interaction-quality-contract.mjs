@@ -1,8 +1,8 @@
 const phases = new Set(['submit', 'authorize', 'reserve', 'upload', 'provider', 'poll', 'first_token', 'first_visible_text', 'review', 'storage', 'render', 'first_visible_art', 'terminal']);
 const states = new Set(['started', 'ok', 'failed', 'unknown']);
 const clocks = new Set(['browser', 'server']);
-const signalActions = new Set(['accept', 'reject', 'regenerate', 'edit', 'pairwise_pick']);
-const reasonCodes = new Set(['taste', 'fact', 'text', 'layout', 'other']);
+const signalActions = /*#__PURE__*/ new Set(['accept', 'reject', 'regenerate', 'edit', 'pairwise_pick']);
+const reasonCodes = /*#__PURE__*/ new Set(['taste', 'fact', 'text', 'layout', 'other']);
 const splits = new Set(['dev', 'calibration', 'holdout']);
 const tasks = new Set(['chat', 'art', 'taste']);
 const outcomes = new Set(['deliver', 'clarify', 'refuse']);
@@ -69,8 +69,8 @@ export function validateTraceEvent(event) {
   return event;
 }
 
-const signalBase = { v: version, id: text, taskId: text, requestId: text, projectId: text, at: timestamp, action: oneOf(signalActions) };
-const signalOptional = { supersedes: text, reasonCode: oneOf(reasonCodes) };
+const signalBase = { v: version, id: text, taskId: text, requestId: text, projectId: text, at: timestamp, action: /*#__PURE__*/ oneOf(signalActions) };
+const signalOptional = { supersedes: text, reasonCode: /*#__PURE__*/ oneOf(reasonCodes) };
 const exposure = value => shape(value, {
   setId: text,
   shown: listOf(item => shape(item, { artifactId: text, position: count })),
