@@ -38,8 +38,12 @@ export default function Fixture(){const[selected,setSelected]=useState(1),[used,
  const candidate=page.getByRole('img',{name:'Imagem recuperada para a versão 3',exact:true});await candidate.waitFor();
  await page.waitForFunction(()=>document.querySelector('img[alt="Imagem recuperada para a versão 3"]')?.naturalWidth===1);
  assert.equal(await page.getByTestId('used').textContent(),'');assert.equal(reads[0].version,'3');assert.equal(reads[0].pieceId,piece);
- await page.getByRole('button',{name:'Usar imagem nesta versão',exact:true}).click();await page.getByRole('img',{name:'Arte da versão 3',exact:true}).waitFor();
+ const useImage=page.getByRole('button',{name:'Usar imagem nesta versão',exact:true});
+ await useImage.locator(':scope:enabled').focus();
+ await page.keyboard.press('Enter');
+ await page.getByRole('img',{name:'Arte da versão 3',exact:true}).waitFor();
  assert.equal(await page.getByTestId('used').textContent(),'3');
+ assert.equal(await page.evaluate(()=>document.activeElement===document.body?'BODY':document.activeElement?.textContent),'Abrir variante 2');
  await page.getByLabel('Versões da variante 2',{exact:true}).selectOption('2');assert.equal(await page.getByTestId('selected').textContent(),'2');
  assert.equal(await page.getByRole('img',{name:'Arte da versão 3',exact:true}).isVisible(),true,'abrir um histórico preserva a última imagem do card');
  const selectedCard=page.getByRole('article',{name:'Variante 2',exact:true});
