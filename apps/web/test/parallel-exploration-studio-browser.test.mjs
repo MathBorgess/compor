@@ -128,7 +128,8 @@ test('um único lote abre seleção fora de inert, pausa no timer sem segunda ro
   await page.clock.install({time:new Date('2026-11-21T20:45:00Z')});
   const calls=[],batches=new Map(),errors=[];
   const revocation=Promise.withResolvers();
-  t.after(()=>revocation.resolve());
+  const batchCompletion=Promise.withResolvers();
+  t.after(()=>{revocation.resolve();batchCompletion.resolve();});
   let confirmedSlots=0,createdProject=false;
   page.on('pageerror',error=>errors.push(error.message));
   await page.route('**/api/**',async route=>{
@@ -161,6 +162,7 @@ test('um único lote abre seleção fora de inert, pausa no timer sem segunda ro
    }
    if(path.endsWith('/execute')){batches.set(body.batchId,body);return route.fulfill({json:{status:'running',batchId:body.batchId,retryAutomatically:false}});}
    if(path==='/api/studio/exploration-batches/status'){
+    if(!composerEntry)await batchCompletion.promise;
     const batch=batches.get(body.batchId);
     if(!batch)return route.fulfill({json:{status:'absent',projectId,batchId:body.batchId}});
     const completed=confirmedSlots===3;
@@ -239,9 +241,9 @@ test('um único lote abre seleção fora de inert, pausa no timer sem segunda ro
   }
   assert.equal(await page.locator('.reference-gallery-surface').evaluate(el=>el.hasAttribute('inert')),true,'galeria permanece inert durante a geração');
 
-  // Confirma as 3 imagens e avança o intervalo de observação (3s) para entrar na janela entre lotes
+  // Libera a primeira observação do lote com as 3 imagens confirmadas, sem avançar o relógio
   confirmedSlots=3;
-  await page.clock.fastForward(3000);
+  batchCompletion.resolve();
   const timer=page.locator('.reference-exploration-status [role="timer"]');
   await timer.waitFor();
   assert.match(await timer.innerText(),/Próximo lote em 15s\./);
