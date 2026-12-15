@@ -113,6 +113,7 @@ export default function StudioEditor({
   onGenerateRemainingFrames,
   canTriggerAI = false,
   hasLocalPreview = false,
+  approving = false,
   onEdit,
   onSetField,
   onRemoveField,
@@ -140,12 +141,13 @@ export default function StudioEditor({
   onGenerateRemainingFrames?: (pendingPositions: readonly number[]) => void;
   canTriggerAI?: boolean;
   hasLocalPreview?: boolean;
+  approving?: boolean;
   onEdit?: (field: "headline" | "price" | "date" | "caption", value: string) => void;
   onSetField?: (field: CreativeField) => void;
   onRemoveField?: (id: string) => void;
   onMark?: (mark: NewMark) => void;
   onRemoveMark?: (id: string) => void;
-  onApprove?: () => void;
+  onApprove?: () => void | Promise<void>;
   onViewArt?: (image: Blob) => void;
   panels?: EditorPanel[];
   panelRequest?: { id: string; nonce: number } | null;
@@ -159,7 +161,8 @@ export default function StudioEditor({
     [openPanels, setOpenPanels] = useState<string[]>([]),
     [safeZones, setSafeZones] = useState(false),
     [gridView, setGridView] = useState(false),
-    [artSize, setArtSize] = useState<{ url: string; ratio: number } | null>(null);
+    [artSize, setArtSize] = useState<{ url: string; ratio: number } | null>(null),
+    [approvingLocal, setApprovingLocal] = useState(false);
 
   const orderedFrames = [...frames].sort((a, b) => a.position - b.position);
   const formatOption = postFormatOption(format);
@@ -170,6 +173,21 @@ export default function StudioEditor({
   const artRatio = artSize?.url === url ? artSize.ratio : null;
   const start = useRef<{ x: number; y: number } | null>(null);
   const areaToggle = useRef<HTMLButtonElement>(null);
+  const approveLock = useRef(false);
+  const needsSave = Boolean(draft && (draft.dirty || hasLocalPreview || draft.baseVersion < 1));
+  const isApproved = Boolean(draft && !needsSave && draft.approval?.status === "approved");
+  const isApproving = approving || approvingLocal;
+  async function handleApprove() {
+    if (!onApprove || !draft || needsSave || isApproved || isApproving || approveLock.current) return;
+    approveLock.current = true;
+    setApprovingLocal(true);
+    try {
+      await onApprove();
+    } finally {
+      approveLock.current = false;
+      setApprovingLocal(false);
+    }
+  }
   const approvalHint = useId(), panelId = useId(), captionCountId = useId();
   const visibleMarks = activeFrame
     ? marks.filter(mark => !mark.frameId || mark.frameId === activeFrame.id)
@@ -689,15 +707,15 @@ export default function StudioEditor({
         <div className="studio-editor-actions">
           <button
             type="button"
-            disabled={draft.dirty || hasLocalPreview || draft.baseVersion < 1}
-            aria-describedby={draft.dirty || hasLocalPreview || draft.baseVersion < 1 ? approvalHint : undefined}
-            onClick={() => onApprove?.()}
+            disabled={isApproving || needsSave || isApproved}
+            aria-describedby={needsSave ? approvalHint : undefined}
+            onClick={() => { void handleApprove(); }}
           >
-            Aprovar esta versão
+            {isApproving ? "Aprovando…" : isApproved ? "★ Aprovada" : "Aprovar esta versão"}
           </button>
         </div>
         {draft.approval?.status === "approved" && draft.approval.kind === "inherited" && <p className="studio-hint">Aprovação herdada da versão {draft.approval.sourceVersion}. Esta herança não representa uma nova revisão humana.</p>}
-        {(draft.dirty || hasLocalPreview || draft.baseVersion < 1) && (
+        {needsSave && (
           <p id={approvalHint} className="studio-hint">Salve a versão para aprovar este post.</p>
         )}
         {error && <p role="alert">{error}</p>}

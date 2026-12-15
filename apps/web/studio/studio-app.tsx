@@ -517,6 +517,7 @@ function ProjectStudio({
     [versions, setVersions] = useState<PieceVersion[]>([]),
     [notice, setNotice] = useState(""),
     [saving, setSaving] = useState(false),
+    [approving, setApproving] = useState(false),
     [base, setBase] = useState<Blob|null>(null),
     [previewVersions, setPreviewVersions] = useState<Record<string,boolean>>({}),
     [chatPromptRequest, setChatPromptRequest] = useState<{conversationId:string;text:string;nonce:number}|null>(null),
@@ -546,6 +547,7 @@ function ProjectStudio({
     confirmResolver = useRef<((value:boolean)=>void)|null>(null),
     active = useRef(true),
     saveLock = useRef(false),
+    approveLock = useRef(false),
     creationLock = useRef(false),
     versionsReadSequence=useRef(0),
     proposalRequest=useRef({scope:'',sequence:0,pending:false});
@@ -1549,6 +1551,7 @@ function ProjectStudio({
       frameBlobs={visibleFrameBlobs}
       canTriggerAI={canUseProjectAI}
       hasLocalPreview={hasLocalPreview}
+      approving={approving}
       onSelectFrame={setActiveFrameId}
       onUpdateFrame={(frameId, patch) => {
         if (!draft) return;
@@ -1629,25 +1632,26 @@ function ProjectStudio({
         )
       }
       onRemoveMark={(id) => local.change((value) => removeMark(value, id))}
-      onApprove={() => { void approveCurrentDraft(); }}
+      onApprove={() => approveCurrentDraft()}
     />
   );
   async function approveCurrentDraft() {
+    if (approveLock.current) return;
     const selected = getCurrentDraft(local.get());
     const version = versionRef.current.find(
       (v) =>
         v.piece_id === selected?.pieceId &&
         v.version === selected?.baseVersion,
     );
-    const hasPreview = Boolean(
-      selected &&
-        selected.baseVersion >= 1 &&
-        previewVersions[`${selected.pieceId}:${selected.baseVersion}`],
-    );
-    if (!selected || selected.dirty || hasPreview || !version) {
+    if (!selected || selected.dirty || hasPreview(selected.pieceId, selected.baseVersion) || !version) {
       setNotice("Salve a versão antes de aprovar.");
       return;
     }
+    if (selected.approval?.status === "approved" || version.metadata?.approval.status === "approved") {
+      return;
+    }
+    approveLock.current = true;
+    setApproving(true);
     try {
       const approved=await approveStudioVersion({
         projectId:project.id,
@@ -1681,6 +1685,9 @@ function ProjectStudio({
       setNotice(
         "Não foi possível confirmar a aprovação. Consulte as versões antes de repetir.",
       );
+    } finally {
+      approveLock.current = false;
+      if (active.current) setApproving(false);
     }
   }
   const parallelRecovery=referencesOpen&&(!usingParallel||!explorationRequested||parallel.phase==='blocked'||parallel.paused||parallel.awaitingFeedback)&&<ParallelExplorationRecovery {...(referenceAuthorityEnabled?{createVisualAuthoritySnapshot,visualAuthorityHeaders}:{})} userId={userId} projectId={project.id} conversationId={referenceScope} credentialSource={credentialSource} credentialEpoch={credentialEpoch} replacementAvailable={usingParallel&&!visualUnavailable} allowReplacement={!referenceUploading&&usingParallel&&!visualUnavailable&&(!referenceAuthorityEnabled||authorityStatus==='ready')&&canUseProjectAI&&parallel.ready&&Boolean(s&&!s.adjustments.some(item=>!['completed','failed'].includes(item.status)))} getReplacementReferences={getReplacementReferences} generationFingerprint={s?JSON.stringify({idea,post:referenceScope==='references'?null:postContext(s,referenceScope),brief:s.brief,persona:s.persona,direction:s.direction,offerFacts:s.offerFacts,references:s.references}):undefined} getReplacementContext={async()=>{const value=session.get();if(!value)throw Error('context_unavailable');const state=conversationContext(value,referenceScope);const currentIdea=referenceScope==='references'?idea:postContext(state,referenceScope).message||idea;return parallelExplorationContext(state,project.id,referenceScope,currentIdea);}} getApiKey={getApiKey} isAuthenticated={isAuthenticated} onCompleted={async (...args)=>{await onExplorationCompleted(...args);if(active.current)setRecoveredCompletions(value=>value+1);}} onContinuePlan={!pendingTurn&&!referenceUploading&&canUseProjectAI&&usingParallel&&!parallel.running&&!visualUnavailable&&(!referenceAuthorityEnabled||authorityStatus==='ready')&&parallel.ready&&parallel.epochReady?runProposalRequest:undefined}/>;
