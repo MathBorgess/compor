@@ -275,8 +275,8 @@ export default function Workspace({ loginAvailable, localAuth = false, developer
           inert={authState !== "connected"}
           data-testid="studio-auth-boundary"
         >
-          <Suspense fallback={<StudioLoading>Abrindo seu espaço de criação…</StudioLoading>}>
-            {referenceOnboardingEnabled&&<ReferenceOnboarding key={authenticatedUser} active={authState==='connected'} automatic/>}
+          <Suspense key={authenticatedUser} fallback={<StudioLoading>Abrindo seu espaço de criação…</StudioLoading>}>
+            {referenceOnboardingEnabled&&<ReferenceOnboarding active={authState==='connected'} automatic/>}
             <StudioApp
               developerMode={developerMode}
               parallelAvailable={parallelAvailable}
@@ -285,7 +285,6 @@ export default function Workspace({ loginAvailable, localAuth = false, developer
               referenceAuthorityEnabled={referenceAuthorityEnabled}
               carouselRenderAvailable={carouselRenderAvailable}
               referenceOnboardingEnabled={referenceOnboardingEnabled}
-              key={authenticatedUser}
               userId={authenticatedUser}
               accountLabel={account?.label ?? "Conta conectada"}
               localAccount={account?.local ?? localAuth}
