@@ -1,7 +1,32 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {parseStudioAction,AGENT_STUDIO_TOOLS,SHORT_PROJECT_TITLE_LENGTH,isCarouselSlideComposition} from '../src/studio-chat-tools.mjs';
+import {IMAGE_PROPOSAL_SCHEMA} from '../src/image-proposal.mjs';
+import {parseStudioAction,AGENT_STUDIO_TOOLS,STUDIO_TOOLS,SHORT_PROJECT_TITLE_LENGTH,isCarouselSlideComposition} from '../src/studio-chat-tools.mjs';
 const scope={projectId:'11111111-1111-4111-8111-111111111111',requestId:'22222222-2222-4222-8222-222222222222'};
+test('agente mantém ferramentas, schemas e instruções detalhadas',()=>{
+ const browserTools=STUDIO_TOOLS.filter(tool=>tool.name!=='compor_propor_imagem');
+ assert.equal(AGENT_STUDIO_TOOLS.length,18);
+ assert.deepEqual(AGENT_STUDIO_TOOLS.map(tool=>tool.name),[...browserTools.map(tool=>tool.name),'generate_image']);
+ const agentGuidance={
+  compor_editar_voz:/Não invente exemplos sem base na conversa/,
+  compor_registrar_afirmacao_persona:/a fonte não autentica a afirmação/,
+  compor_propor_criterio:/Use campos vazios quando não houver fonte, referência ou tensão/,
+  compor_registrar_feedback_visual:/Não invente avaliação nem trate seleção como aprovação/,
+  compor_comentar_imagem_gerada:/Se houver vários números ou a imagem for ambígua, pergunte/,
+  compor_definir_formato:/single, carousel e collection usam 4:5/,
+  compor_definir_plano_laminas:/inclua compositionMode e composition com alt em cada lâmina/,
+  compor_adicionar_campo:/A pessoa pode preenchê-lo ou removê-lo/,
+ };
+ for(const [index,tool] of browserTools.entries()){
+  const agentTool=AGENT_STUDIO_TOOLS[index];
+  assert.equal(agentTool.type,'function');
+  assert.deepEqual(agentTool.parameters,tool.inputSchema);
+  if(agentGuidance[tool.name])assert.match(agentTool.description,agentGuidance[tool.name]);
+  else assert.equal(agentTool.description,tool.description);
+  assert.throws(()=>parseStudioAction(tool.name,{}),/invalid_action/);
+ }
+ assert.deepEqual(AGENT_STUDIO_TOOLS.at(-1).parameters,IMAGE_PROPOSAL_SCHEMA);
+});
 test('contexto permite descobrir revisão; mutações exigem revisão e campos próprios',()=>{
  assert.deepEqual(parseStudioAction('compor_contexto',scope),scope);
  assert.throws(()=>parseStudioAction('compor_novo_post',scope));
