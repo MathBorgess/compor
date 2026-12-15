@@ -8,6 +8,7 @@ import type {StoredImage} from '../lib/studio-domain';
 import type {ImageSelection,PieceVersion} from './studio-ui-types';
 import AssetRecovery from './asset-recovery';
 import {useObjectUrl} from './use-object-url.ts';
+import {useOnceVisible} from './use-once-visible';
 
 type Props={userId:string;projectId:string;pieceId:string;versions:PieceVersion[];selectedVersion:number;assetRevision?:Blob|number|null;onOpenVersion:(version:PieceVersion)=>void|Promise<void>;loadLocal:(version:PieceVersion)=>Promise<StoredImage|null|undefined>;onUseImage:(image:ImageSelection)=>Promise<boolean>};
 const labels={style:'Estilo',composition:'Composição',hook:'Gancho'};
@@ -50,7 +51,6 @@ function VariantCard({group,index,...props}:Props&{group:ReturnType<typeof group
 function VersionImage({userId,projectId,version,assetRevision,loadLocal,onUseImage}:Pick<Props,'userId'|'projectId'|'assetRevision'|'loadLocal'|'onUseImage'>&{version:PieceVersion}) {
   const frame=useRef<HTMLDivElement>(null),loader=useRef(loadLocal);
   loader.current=loadLocal;
-  const [visible,setVisible]=useState(false);
   const [asset,setAsset]=useState<{scope:string;blob:Blob}|null>(null);
   const [loadedScope,setLoadedScope]=useState('');
   const [recovery,setRecovery]=useState(false);
@@ -62,15 +62,7 @@ function VersionImage({userId,projectId,version,assetRevision,loadLocal,onUseIma
   const scope=`${userId}:${projectId}:${version.piece_id}:${version.version}`;
   const blob=asset?.scope===scope?asset.blob:null,url=useObjectUrl(blob),candidateUrl=useObjectUrl(candidate?.scope===scope?candidate.blob:null);
   const isLoaded=loadedScope===scope;
-  useEffect(()=>{
-    if(!frame.current)return;
-    if(typeof IntersectionObserver==='undefined'){setVisible(true);return;}
-    const observer=new IntersectionObserver(entries=>{
-      if(entries.some(entry=>entry.isIntersecting)){observer.disconnect();setVisible(true);}
-    });
-    observer.observe(frame.current);
-    return()=>observer.disconnect();
-  },[]);
+  const visible=useOnceVisible(frame);
   useEffect(()=>{
     if(!visible)return;
     let live=true;const serial=++localSequence.current;
