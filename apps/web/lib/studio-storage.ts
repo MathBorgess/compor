@@ -15,6 +15,7 @@ import {studioImageDimensions,studioImageDimensionsMatch} from './studio-image.t
 import { parseStudioState, STUDIO_LIMITS } from './studio-state.ts';
 import {effectiveReferences,selectScopedReference,unselectScopedReference} from './studio-post-context.ts';
 import {referenceSelectionProjection,referenceSelectionWriteSchema} from './reference-selection-projection.ts';
+import {campaignRecordSchema, type CampaignRecord} from './campaign-direction.ts';
 
 export class StudioStorageError extends Error {
   code:string; currentRevision?:number;
@@ -99,8 +100,17 @@ function afterRequests(requests:IDBRequest[],run:()=>void,fail:(error:unknown)=>
   };
 }
 
+const archiveStateSchema=z.optional(z.object({state:z.catchall(z.object({schemaVersion:z.number()}),z.unknown())}));
+function archiveState(tx:IDBTransaction,scope:string,input:unknown) {
+  const previous=archiveStateSchema.parse(input)?.state;
+  if(previous&&[1,2,3].includes(previous.schemaVersion)){
+    tx.objectStore('stateArchives').put({key:JSON.stringify([scope,previous.schemaVersion]),scope,state:previous});
+    if(previous.schemaVersion===1)tx.objectStore('legacyStates').put({scope,state:previous});
+  }
+}
+
 /**
- * Browser-only content. IDB v7 retains state/reference/draft asset stores and archives schemas 1–3 before their first converted save.
+ * Browser-only content. IDB retains state/reference/draft asset stores and archives schemas 1–3 before their first converted save.
  * References and draft assets share an atomic 256 MiB / 500 blob budget for this database;
  * existing per-project reference limits still apply. Quota errors never evict content.
  * State is limited to 512 KiB per project, without a global project/state count limit.
@@ -116,7 +126,7 @@ export function createStudioStorage({indexedDB=globalThis.indexedDB, name='compo
     opening=new Promise<IDBDatabase>((resolve,reject)=>{
       let request:IDBOpenDBRequest,settled=false;
       const rejectOnce=(error:unknown)=>{if(!settled){settled=true;reject(storageError(error));}};
-      try{request=indexedDB.open(name,7);}catch(error){rejectOnce(error);return;}
+      try{request=indexedDB.open(name,8);}catch(error){rejectOnce(error);return;}
       request.onupgradeneeded=()=>{
         const db=request.result;
         if(!db.objectStoreNames.contains('states'))db.createObjectStore('states',{keyPath:'scope'});
@@ -126,10 +136,13 @@ export function createStudioStorage({indexedDB=globalThis.indexedDB, name='compo
         if(!db.objectStoreNames.contains('draftAssets'))db.createObjectStore('draftAssets',{keyPath:'key'}).createIndex('scope','scope');
         if(!db.objectStoreNames.contains('referenceCommands'))db.createObjectStore('referenceCommands',{keyPath:'scope'});
         if(!db.objectStoreNames.contains('referenceSync'))db.createObjectStore('referenceSync',{keyPath:'scope'});
-        db.createObjectStore('imageUsage',{keyPath:['store','key']});
-        const tx=request.transaction!;
-        backfillImageUsage(tx,'references');
-        backfillImageUsage(tx,'draftAssets');
+        if(!db.objectStoreNames.contains('campaignDirections'))db.createObjectStore('campaignDirections',{keyPath:'scope'});
+        if(!db.objectStoreNames.contains('imageUsage')){
+          db.createObjectStore('imageUsage',{keyPath:['store','key']});
+          const tx=request.transaction!;
+          backfillImageUsage(tx,'references');
+          backfillImageUsage(tx,'draftAssets');
+        }
       };
       request.onerror=()=>rejectOnce(request.error);
       request.onblocked=()=>rejectOnce(new StudioStorageError('studio_storage_blocked'));
@@ -156,7 +169,7 @@ export function createStudioStorage({indexedDB=globalThis.indexedDB, name='compo
   };
   async function load(scope:StudioScope):Promise<StudioState|null> {
     const key=scopeOf(scope);
-    return transaction(['states'],'readonly',(tx,done,fail)=>{const request=tx.objectStore('states').get(key);request.onsuccess=()=>{try{done(readState(request.result,key));}catch(error){fail(error);}};});
+    return transaction(['states'],'readonly',(tx,done,fail)=>{const request=tx.objectStore('states').get(key);afterRequests([request],()=>done(readState(request.result,key)),fail);});
   }
   async function save(value:unknown,{expectedRevision}: {expectedRevision?:number|null}={}):Promise<StudioState> {
     let state;try{state=parseStudioState(value);}catch{throw new StudioStorageError('studio_storage_invalid');}
@@ -164,16 +177,13 @@ export function createStudioStorage({indexedDB=globalThis.indexedDB, name='compo
     const scope=scopeOf(state);
     return transaction(['states','legacyStates','stateArchives'],'readwrite',(tx,done,fail)=>{
       const store=tx.objectStore('states'),request=store.get(scope);
-      request.onsuccess=()=>{
-        try{
-          const existing=readState(request.result,scope);
-          if((existing?.revision??null)!==expectedRevision)throw new StudioStorageError('studio_storage_conflict',{currentRevision:existing?.revision});
-          if(existing && state.revision<=existing.revision){if(JSON.stringify(existing)===JSON.stringify(state)){done(state);return;}throw new StudioStorageError('studio_storage_invalid');}
-          const previous=z.optional(z.object({state:z.catchall(z.object({schemaVersion:z.number()}),z.unknown())})).parse(request.result);
-          if(previous&&[1,2,3].includes(previous.state.schemaVersion)){tx.objectStore('stateArchives').put({key:JSON.stringify([scope,previous.state.schemaVersion]),scope,state:previous.state});if(previous.state.schemaVersion===1)tx.objectStore('legacyStates').put({scope,state:previous.state});}
-          store.put({scope,state});done(state);
-        }catch(error){fail(error);}
-      };
+      afterRequests([request],()=>{
+        const existing=readState(request.result,scope);
+        if((existing?.revision??null)!==expectedRevision)throw new StudioStorageError('studio_storage_conflict',{currentRevision:existing?.revision});
+        if(existing && state.revision<=existing.revision){if(JSON.stringify(existing)===JSON.stringify(state)){done(state);return;}throw new StudioStorageError('studio_storage_invalid');}
+        archiveState(tx,scope,request.result);
+        store.put({scope,state});done(state);
+      },fail);
     });
   }
   /** Selection changes and their pending command commit in one local transaction. */
@@ -193,9 +203,8 @@ export function createStudioStorage({indexedDB=globalThis.indexedDB, name='compo
     const address=scopeOf(scope),expected=referenceSelectionWriteSchema.parse(selection);
     if(!Number.isSafeInteger(localRevision)||localRevision<0||!Number.isSafeInteger(remoteRevision)||remoteRevision<0)throw new StudioStorageError('studio_storage_invalid');
     return transaction<void>(['states','referenceCommands','referenceSync'],'readwrite',(tx,done,fail)=>{
-      const requests=[tx.objectStore('states').get(address),tx.objectStore('referenceCommands').get(address),tx.objectStore('referenceSync').get(address)];let remaining=requests.length;
-      const finish=()=>{if(--remaining)return;try{const state=readState(requests[0].result,address),old=requests[2].result===undefined?null:authoritySync.parse(requests[2].result);if(!state||state.revision!==localRevision||requests[1].result!==undefined||JSON.stringify(referenceSelectionProjection(state))!==JSON.stringify(expected)||old&&(old.scope!==address||old.revision!==remoteRevision||JSON.stringify(old.selection)!==JSON.stringify(expected)))throw new StudioStorageError('studio_storage_conflict');tx.objectStore('referenceSync').put({scope:address,revision:remoteRevision,selection:expected});done();}catch(error){fail(error);}};
-      requests.forEach(request=>{request.onsuccess=finish;});
+      const requests=[tx.objectStore('states').get(address),tx.objectStore('referenceCommands').get(address),tx.objectStore('referenceSync').get(address)];
+      afterRequests(requests,()=>{const state=readState(requests[0].result,address),old=requests[2].result===undefined?null:authoritySync.parse(requests[2].result);if(!state||state.revision!==localRevision||requests[1].result!==undefined||JSON.stringify(referenceSelectionProjection(state))!==JSON.stringify(expected)||old&&(old.scope!==address||old.revision!==remoteRevision||JSON.stringify(old.selection)!==JSON.stringify(expected)))throw new StudioStorageError('studio_storage_conflict');tx.objectStore('referenceSync').put({scope:address,revision:remoteRevision,selection:expected});done();},fail);
     });
   }
   type ReferenceChange={kind:'select';reference:StudioReference;target:string}|{kind:'unselect';id:string;target:string};
@@ -204,56 +213,52 @@ export function createStudioStorage({indexedDB=globalThis.indexedDB, name='compo
     const address=scopeOf(scope),expected=referenceSelectionWriteSchema.parse(selection);
     if(!uuid(commandId)||!Number.isSafeInteger(expectedLocalRevision)||expectedLocalRevision<0)throw new StudioStorageError('studio_storage_invalid');
     return transaction<AuthorityCommand>(['states','referenceCommands'],'readwrite',(tx,done,fail)=>{
-      const requests=[tx.objectStore('states').get(address),tx.objectStore('referenceCommands').get(address)];let remaining=requests.length;
-      const finish=()=>{if(--remaining)return;try{
+      const requests=[tx.objectStore('states').get(address),tx.objectStore('referenceCommands').get(address)];
+      afterRequests(requests,()=>{
         const state=readState(requests[0].result,address);
         if(!state||state.revision!==expectedLocalRevision||requests[1].result!==undefined||JSON.stringify(referenceSelectionProjection(state))!==JSON.stringify(expected))throw new StudioStorageError('studio_storage_conflict');
         const command=authorityRecord.parse({scope:address,commandId,expectedRemoteRevision,localRevision:state.revision,selection:expected});
         tx.objectStore('referenceCommands').add(command);done(command);
-      }catch(error){fail(error);}};
-      requests.forEach(request=>{request.onsuccess=finish;});
+      },fail);
     });
   }
   async function beginReferenceAuthorityChange(scope:StudioScope,{commandId,expectedLocalRevision,expectedRemoteRevision,change}:{commandId:string;expectedLocalRevision:number;expectedRemoteRevision:number;change:ReferenceChange}){
     const address=scopeOf(scope);
     if(!uuid(commandId)||!Number.isSafeInteger(expectedLocalRevision)||expectedLocalRevision<0||!Number.isSafeInteger(expectedRemoteRevision)||expectedRemoteRevision<0||expectedRemoteRevision>=Number.MAX_SAFE_INTEGER||!change||!['select','unselect'].includes(change.kind)||(change.target!=='references'&&!uuid(change.target)))throw new StudioStorageError('studio_storage_invalid');
     return transaction<{state:StudioState;command:AuthorityCommand|null}>(['states','references','referenceCommands','referenceSync','stateArchives','legacyStates'],'readwrite',(tx,done,fail)=>{
-      const requests=[tx.objectStore('states').get(address),tx.objectStore('referenceCommands').get(address),tx.objectStore('referenceSync').get(address)];let remaining=requests.length;
-      const finish=()=>{if(--remaining)return;try{
+      const requests=[tx.objectStore('states').get(address),tx.objectStore('referenceCommands').get(address),tx.objectStore('referenceSync').get(address)];
+      afterRequests(requests,()=>{
         const state=readState(requests[0].result,address),synced=requests[2].result===undefined?null:authoritySync.parse(requests[2].result);
         if(!state||state.revision!==expectedLocalRevision||requests[1].result!==undefined||!synced||synced.scope!==address||synced.revision!==expectedRemoteRevision||JSON.stringify(referenceSelectionProjection(state))!==JSON.stringify(synced.selection))throw new StudioStorageError('studio_storage_conflict');
-        const apply=(reference?:StudioReference)=>{try{
+        const apply=(reference?:StudioReference)=>{
           if(change.kind==='unselect'&&!effectiveReferences(state,change.target).some(item=>item.id===change.id))throw new StudioStorageError('studio_storage_invalid');
           const next=change.kind==='select'?selectScopedReference(state,reference!,change.target):unselectScopedReference(state,change.id,change.target);
           const selection=referenceSelectionProjection(next);
-          const previous=z.optional(z.object({state:z.catchall(z.object({schemaVersion:z.number()}),z.unknown())})).parse(requests[0].result);
-          if(previous&&[1,2,3].includes(previous.state.schemaVersion)){tx.objectStore('stateArchives').put({key:JSON.stringify([address,previous.state.schemaVersion]),scope:address,state:previous.state});if(previous.state.schemaVersion===1)tx.objectStore('legacyStates').put({scope:address,state:previous.state});}
+          archiveState(tx,address,requests[0].result);
           tx.objectStore('states').put({scope:address,state:next});
           if(JSON.stringify(selection)===JSON.stringify(synced.selection)){done({state:next,command:null});return;}
           const command=authorityRecord.parse({scope:address,commandId,expectedRemoteRevision,localRevision:next.revision,selection});
           tx.objectStore('referenceCommands').add(command);done({state:next,command});
-        }catch(error){fail(error);}};
+        };
         if(change.kind==='select'){
           const metadata=referenceSchema.parse(change.reference);if(!uuid(metadata.id))throw new StudioStorageError('studio_storage_invalid');
           const request=tx.objectStore('references').get(referenceKey(address,metadata.id));request.onsuccess=()=>{try{const stored=parseRecord(request.result);if(stored.scope!==address||!('id' in stored.metadata)||!recordValid(stored)||JSON.stringify(stored.metadata)!==JSON.stringify(metadata))throw new StudioStorageError('studio_storage_corrupt');apply(metadata);}catch(error){fail(error);}};
         }else apply();
-      }catch(error){fail(error);}};
-      requests.forEach(request=>{request.onsuccess=finish;});
+      },fail);
     });
   }
   /** Clear only the exact confirmed command and retain its synchronized revision. */
   async function confirmReferenceAuthorityChange(scope:StudioScope,commandId:string,remoteRevision:number){
     const address=scopeOf(scope);if(!uuid(commandId)||!Number.isSafeInteger(remoteRevision)||remoteRevision<1)throw new StudioStorageError('studio_storage_invalid');
     return transaction<void>(['states','referenceCommands','referenceSync'],'readwrite',(tx,done,fail)=>{
-      const requests=[tx.objectStore('states').get(address),tx.objectStore('referenceCommands').get(address)];let remaining=requests.length;
-      const finish=()=>{if(--remaining)return;try{
+      const requests=[tx.objectStore('states').get(address),tx.objectStore('referenceCommands').get(address)];
+      afterRequests(requests,()=>{
         const state=readState(requests[0].result,address);
         const parsed=authorityRecord.safeParse(requests[1].result);
         if(!state||!parsed.success||parsed.data.scope!==address||parsed.data.commandId!==commandId||remoteRevision!==parsed.data.expectedRemoteRevision+1||JSON.stringify(referenceSelectionProjection(state))!==JSON.stringify(parsed.data.selection))throw new StudioStorageError('studio_storage_conflict');
         tx.objectStore('referenceSync').put({scope:address,revision:remoteRevision,selection:parsed.data.selection});
         tx.objectStore('referenceCommands').delete(address);done();
-      }catch(error){fail(error);}};
-      requests.forEach(request=>{request.onsuccess=finish;});
+      },fail);
     });
   }
   /** The server has either applied or permanently fenced the exact command. */
@@ -383,5 +388,31 @@ export function createStudioStorage({indexedDB=globalThis.indexedDB, name='compo
     const address=draftAddress(scopeOf(scope),input);
     return transaction(['draftAssets','imageUsage'],'readwrite',(tx,done)=>{deleteImage(tx,'draftAssets',address.key);done(true);});
   }
-  return Object.freeze({load,save,readReferenceAuthority,establishReferenceAuthority,beginReferenceAuthorityAdoption,beginReferenceAuthorityChange,confirmReferenceAuthorityChange,clearResolvedReferenceCommand,putReference,getReference,removeReference,putDraftAsset,getDraftAsset,copyDraftAsset,removeDraftAsset,close(){connection?.close();connection=null;}});
+  function campaignAt(input: unknown, scope: string): CampaignRecord | null {
+    if (input === undefined) return null;
+    const row = z.object({scope: z.literal(scope), record: campaignRecordSchema}).safeParse(input);
+    if (!row.success) throw new StudioStorageError('studio_storage_corrupt');
+    return row.data.record;
+  }
+  function loadCampaign(scope: StudioScope): Promise<CampaignRecord | null> {
+    const key = scopeOf(scope);
+    return transaction(['campaignDirections'], 'readonly', (tx, done, fail) => {
+      const request = tx.objectStore('campaignDirections').get(key);
+      afterRequests([request], () => done(campaignAt(request.result, key)), fail);
+    });
+  }
+  function saveCampaign(scope: StudioScope, value: CampaignRecord, expectedRevision: number | null): Promise<CampaignRecord> {
+    const key = scopeOf(scope), record = campaignRecordSchema.parse(value);
+    if (record.revision !== (expectedRevision ?? 0) + 1) throw new StudioStorageError('studio_storage_invalid');
+    return transaction(['campaignDirections'], 'readwrite', (tx, done, fail) => {
+      const store = tx.objectStore('campaignDirections'), request = store.get(key);
+      afterRequests([request], () => {
+        const existing = campaignAt(request.result, key);
+        if ((existing?.revision ?? null) !== expectedRevision) throw new StudioStorageError('studio_storage_conflict');
+        store.put({scope: key, record});
+        done(record);
+      }, fail);
+    });
+  }
+  return Object.freeze({load,save,loadCampaign,saveCampaign,readReferenceAuthority,establishReferenceAuthority,beginReferenceAuthorityAdoption,beginReferenceAuthorityChange,confirmReferenceAuthorityChange,clearResolvedReferenceCommand,putReference,getReference,removeReference,putDraftAsset,getDraftAsset,copyDraftAsset,removeDraftAsset,close(){connection?.close();connection=null;}});
 }

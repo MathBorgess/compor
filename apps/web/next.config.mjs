@@ -4,6 +4,7 @@ const nextConfig = {
   // Reduce production chunk overhead; see the measured cache trade-off in docs/quality.
   experimental: {
     turbopackCjsTreeShaking: true,
+    turbopackCjsScopeHoisting: true,
     turbopackChunking: { minChunkSize: 1000000, maxMergeChunkSize: 3000000 },
     // The studio has one page. Project and post history use the browser History API.
     optimisticRouting: false,
@@ -51,7 +52,7 @@ const nextConfig = {
         as: '*.js',
       },
       '*.js': {
-        condition: { all: ['browser', 'production', { path: /(?:^|\/)node_modules\/next\/dist\/(?:lib|shared\/lib)\// }] },
+        condition: { all: ['browser', 'production', { path: /(?:^|\/)node_modules\/next\/dist\/(?:lib|shared\/lib|client|pages)\// }] },
         loaders: ['./build/next-browser-esm-loader.cjs'],
         as: '*.js',
       },

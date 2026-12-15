@@ -7,6 +7,7 @@ import {useProjectNameDisclosure} from "./project-name-tooltip";
 import {recordEvent} from "../lib/product-events";
 import PersonaStep from "./persona-step";
 import StudioDirection from "./studio-direction";
+import CampaignDirectionWorkspace from './campaign-direction-workspace';
 import StudioEditor from "./studio-editor";
 import StudioReview from "./studio-review";
 import VariantCards from "./studio-variant-cards";
@@ -478,6 +479,7 @@ function ProjectStudio({
   const session = useStudioState({ userId, projectId: project.id, prepare:initialPrepare,projectIdea:initialObjective }), s=session.state;
   const local = {...session,get:():StudioState=>{const value=session.get();if(!value)throw Error("O estúdio ainda está carregando.");return value;}};
   const [projectIntent, setProjectIntent] = useState(false);
+  const [campaignOpen, setCampaignOpen] = useState(false);
   const [referenceScope,setReferenceScope]=useState('references');
   const [serialInspection,setSerialInspection]=useState<{scope:string;message:string}|null>(null);
   const currentReferenceScope=useRef(referenceScope);currentReferenceScope.current=referenceScope;
@@ -2018,6 +2020,7 @@ function ProjectStudio({
   const canvas=<>
     {referencesOpen&&!referencesModal&&renderReferencePanel()}
     <div className="studio-workspace-host" hidden={referencesOpen&&!referencesModal}>
+      {(preparing || inPostCatalog || preparingPost || composer) && <button type="button" className="studio-button-secondary" onClick={() => setCampaignOpen(true)}>Direção criativa de campanha</button>}
       {onReturnToDraft&&!composer&&stage==='studio'&&<button type="button" className="studio-button-secondary" onClick={()=>{void returnToDraft();}}>Voltar ao rascunho</button>}
       {pendingTurn&&!preparing&&!composer&&!viewingPendingConversation&&<p className="studio-hint" role="status">Há um pedido ainda não confirmado. <button type="button" onClick={()=>{if(!pendingTurn.context.conversationId){setSettings('history');}else if(pendingTurn.context.conversationId==='references'){setReferenceScope('references');setSettings('references');}else{setChatMinimized(false);openPost(pendingTurn.context.pieceId);}}}>Abrir a conversa desse pedido</button></p>}
       {preparing&&s.workflow.phase!=='references'&&<><PreparationSteps phase={s.workflow.phase}/>{s.workflow.phase==='context'?<ProjectQuestions state={s} defaultAvailable={defaultAvailable} canSkipToPost={defaultAvailable||canUseAI} aiBadgeLabel={credentialSource==='byok'&&canUseAI?'✦ Sua chave OpenAI conectada':defaultAvailable?'✦ IA do Compor incluída':undefined} onChange={patch=>local.change(value=>updateWorkflow(updateBrief(value,patch),{contextStarted:true}))} onStep={contextStep=>local.change(value=>updateWorkflow(value,{contextStep}))} onContinue={()=>local.change(value=>updateWorkflow(value,{phase:'ai'}))} onSkipToPost={()=>prepareInitialComposer(credentialSource)}/>:aiPanel}</>}
@@ -2059,6 +2062,11 @@ function ProjectStudio({
       overlays={
         <>
           {accountOverlays}
+          {campaignOpen && session.storage.current && <CampaignDirectionWorkspace
+            scope={{userId, projectId: project.id}} storage={session.storage.current}
+            brief={s.brief.offer || s.projectIdea} audience={s.brief.audience}
+            canGenerate={canUseProjectAI} getApiKey={getApiKey} onClose={() => setCampaignOpen(false)}
+          />}
           <div hidden>{renderChat('references',false,false,true)}</div>
           {postDeleteTarget&&<StudioDialog title="Excluir post?" onClose={()=>{if(!deletingPost)setPostDeleteTarget(null);}}><p>Excluir “{postDeleteTarget.name}” da lista de posts deste projeto?</p><p>As imagens e o histórico já registrados são preservados.</p>{postDeleteError&&<p role="alert">{postDeleteError}</p>}<div className="guided-actions"><button type="button" className="studio-button-secondary" disabled={deletingPost} onClick={()=>setPostDeleteTarget(null)}>Cancelar</button><button type="button" className="studio-button" disabled={deletingPost} onClick={()=>{void confirmPostDeletion();}}>{deletingPost?'Excluindo…':'Excluir post'}</button></div></StudioDialog>}
           {referencesModal&&referencesModalKind==='post'&&<StudioDialog title="Referências deste post" className="studio-modal-framed reference-post-modal" closeLabel="Fechar referências do post" closeDisabled={proposalsLocked} onClose={()=>{void finishReferences();}}>{renderReferencePanel()}</StudioDialog>}
