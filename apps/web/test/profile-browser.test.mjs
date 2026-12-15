@@ -10,7 +10,7 @@ const browserPath=process.env.BROWSER_EXECUTABLE_PATH;
 const id=n=>`00000000-0000-4000-8000-${String(n).padStart(12,'0')}`;
 const alice=id(1),bob=id(2),project=id(3),at='2026-11-16T15:00:00.000Z';
 const pageData={userId:alice,projects:[{id:project,title:'Café Aurora',deletedAt:at}],signals:[{kind:'reference',id:id(5),projectId:project,pieceId:null,action:'comment',comment:'Prefiro a luz suave da manhã.',supersedes:null,createdAt:at,originUrl:'https://www.pinterest.com/pin/123/',title:'Café com luz natural'}],nextOffset:null,limitedSources:[]};
-const source=`
+const source=referenceOnboardingEnabled=>`
 import {StrictMode,useState} from 'react';
 import {createRoot} from 'react-dom/client';
 import StudioProfile from './studio/studio-profile.tsx';
@@ -26,11 +26,11 @@ for(const [userId,statement] of [['${alice}','Contraste suave'],['${bob}','Crit�
  await storage.save(state,{expectedRevision:null});
 }
 storage.close();
-function Screen(){const [open,setOpen]=useState(false);return <><button type="button" onClick={()=>setOpen(true)}>Seu perfil</button>{open&&<StudioProfile userId="${alice}" isAuthenticated={()=>true} onClose={()=>setOpen(false)}/>}</>;}
+function Screen(){const [open,setOpen]=useState(false);return <><button type="button" onClick={()=>setOpen(true)}>Seu perfil</button>{open&&<StudioProfile userId="${alice}" isAuthenticated={()=>true} onClose={()=>setOpen(false)} referenceOnboardingEnabled={${referenceOnboardingEnabled}}/>}</>;}
 createRoot(document.getElementById('root')).render(<StrictMode><Screen/></StrictMode>);`;
 
-async function fixture(t,viewport={width:1100,height:850}) {
-  const result=await build({stdin:{contents:source,loader:'jsx',resolveDir:fileURLToPath(new URL('../',import.meta.url))},bundle:true,write:false,format:'esm',platform:'browser',target:'es2022',jsx:'automatic',outdir:'/tmp/compor-profile-test',external:['/studio/*'],define:{'process.env.NODE_ENV':'"test"'}});
+async function fixture(t,viewport={width:1100,height:850},referenceOnboardingEnabled=false) {
+  const result=await build({stdin:{contents:source(referenceOnboardingEnabled),loader:'jsx',resolveDir:fileURLToPath(new URL('../',import.meta.url))},bundle:true,write:false,format:'esm',platform:'browser',target:'es2022',jsx:'automatic',outdir:'/tmp/compor-profile-test',external:['/studio/*'],define:{'process.env.NODE_ENV':'"test"'}});
   const script=result.outputFiles.find(file=>file.path.endsWith('.js')).text,css=result.outputFiles.find(file=>file.path.endsWith('.css'))?.text??'';
   const server=createServer((req,res)=>{
     if(req.url==='/fixture.js'){res.setHeader('content-type','text/javascript');res.end(script);}
@@ -45,6 +45,30 @@ async function fixture(t,viewport={width:1100,height:850}) {
   return {page,origin:`http://127.0.0.1:${server.address().port}`};
 }
 const options={skip:!browserPath||!existsSync(browserPath),timeout:30000};
+
+test('perfil fecha e reabre Fontes e SOUL sem fechar o diálogo',options,async t=>{
+  const {page,origin}=await fixture(t,undefined,true);
+  await page.route('**/api/profile',route=>route.fulfill({json:pageData}));
+  await page.route('**/api/reference-onboarding',route=>route.fulfill({json:{
+    needsOnboarding:true,nextStep:'connect_provider',activeConnections:[],approvedCollections:0,analyzableItems:0,
+    soulDraft:null,activeSoul:null,connectUrl:`${origin}/`,
+  }}));
+  await page.goto(origin);
+  await page.getByRole('button',{name:'Seu perfil',exact:true}).click();
+  const dialog=page.getByRole('dialog',{name:'Seu perfil'});
+  const summary=dialog.getByText('Fontes e SOUL',{exact:true});
+  const disclosure=summary.locator('..');
+  const sourceButton=dialog.getByRole('button',{name:'Conectar Pinterest Business'});
+  assert.equal(await disclosure.evaluate(element=>element.open),false);
+  await summary.click();
+  await sourceButton.waitFor();
+  await dialog.getByRole('button',{name:'Fechar fontes e SOUL'}).click();
+  const remainedOpen=await disclosure.evaluate(element=>element.open);
+  if(remainedOpen)await summary.click();
+  await summary.click();
+  await sourceButton.waitFor();
+  assert.equal(remainedOpen,false,'Fechar fontes e SOUL deve recolher a seção');
+});
 
 test('perfil consulta projeto excluído e critérios locais sem expor outra conta',options,async t=>{
   const {page,origin}=await fixture(t,{width:320,height:780});let calls=0;

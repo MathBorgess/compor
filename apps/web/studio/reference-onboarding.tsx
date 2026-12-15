@@ -1,7 +1,7 @@
 import {useEffect,useState} from 'react';
 import {onboardingStatus,type OnboardingStatus,type OnboardingProvider} from '../lib/reference-onboarding-contract.ts';
 
-export default function ReferenceOnboarding({automatic=false,active=true}:{automatic?:boolean;active?:boolean}) {
+export default function ReferenceOnboarding({automatic=false,active=true,onClose}:{automatic?:boolean;active?:boolean;onClose?:()=>void}) {
   const [status,setStatus] = useState<OnboardingStatus|null>(null);
   const [error,setError] = useState('');
   const [dismissed,setDismissed] = useState(false);
@@ -51,6 +51,6 @@ export default function ReferenceOnboarding({automatic=false,active=true}:{autom
     {status?.nextStep==='review_soul_draft'&&<details><summary>Revisar rascunho do SOUL</summary><p>As hipóteses ainda não foram aprovadas.</p><pre>{status.soulDraft?.markdown}</pre></details>}
     {status?.nextStep==='ready'&&<p>Você já tem uma fonte conectada e um SOUL ativo.</p>}
     {(error||status?.nextStep==='approve_collections')&&<button type="button" disabled={pending} onClick={()=>setRevision(n=>n+1)}>Atualizar estado</button>}
-    <button type="button" onClick={()=>setDismissed(true)}>{automatic?'Continuar para o estúdio':'Fechar fontes e SOUL'}</button>
+    <button type="button" onClick={onClose??(()=>setDismissed(true))}>{automatic?'Continuar para o estúdio':'Fechar fontes e SOUL'}</button>
   </section>;
 }
