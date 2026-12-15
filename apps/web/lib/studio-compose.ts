@@ -1,4 +1,4 @@
-import { studioImageDimensions } from './studio-image.ts';
+import { studioImageDimensions, studioImageDimensionsMatch } from './studio-image.ts';
 
 export async function composeStudioPng({ base }: {base?:Blob|null} = {}) {
   if (!(base instanceof Blob) || !['image/png', 'image/jpeg'].includes(base.type) || !base.size || base.size > 8 * 1024 * 1024) {
@@ -8,7 +8,7 @@ export async function composeStudioPng({ base }: {base?:Blob|null} = {}) {
   if (base.type === 'image/png') return base;
   const bitmap = await createImageBitmap(base);
   try {
-    if (bitmap.width !== dimensions.width || bitmap.height !== dimensions.height) throw new Error('Dimensões de imagem inválidas.');
+    if (!await studioImageDimensionsMatch(base, dimensions, bitmap)) throw new Error('Dimensões de imagem inválidas.');
     const canvas = document.createElement('canvas');
     canvas.width = bitmap.width;
     canvas.height = bitmap.height;
