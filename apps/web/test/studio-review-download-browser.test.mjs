@@ -154,7 +154,75 @@ test('Revisão distingue coleções parciais, vazias e completas no download', {
   const empty = review('Coleção vazia');
   assert.equal(await empty.getByRole('button', { name: 'Baixar todas (0 PNGs)', exact: true }).isDisabled(), true);
   const complete = review('Coleção completa');
-  assert.equal(await complete.getByRole('button', { name: 'Baixar todas (3 PNGs)', exact: true }).isEnabled(), true);
+  const downloadAll = complete.getByRole('button', { name: 'Baixar todas (3 PNGs)', exact: true });
+  assert.equal(await downloadAll.isEnabled(), true);
+  const completeDownloads = [];
+  page.on('download', file => completeDownloads.push(file.suggestedFilename()));
+  await Promise.all([
+    page.waitForEvent('download', file => file.suggestedFilename() === 'Coleção completa-v1-03.png'),
+    downloadAll.click(),
+  ]);
+  assert.deepEqual(completeDownloads, ['Coleção completa-v1-01.png', 'Coleção completa-v1-02.png', 'Coleção completa-v1-03.png']);
+});
+
+test('Download de coleção identifica a foto ilegível sem iniciar downloads', { skip: !existsSync(browserPath) }, async t => {
+  const { outputFiles } = await build({
+    stdin: {
+      resolveDir: process.cwd(),
+      loader: 'tsx',
+      contents: `
+        import { createRoot } from 'react-dom/client';
+        import StudioReview from './studio/studio-review';
+
+        window.downloadNames = [];
+        HTMLAnchorElement.prototype.click = function () {
+          if (this.download) window.downloadNames.push(this.download);
+        };
+        const photo = await new Promise(resolve => document.createElement('canvas').toBlob(resolve, 'image/png'));
+        const unreadable = new Blob(['ilegível'], { type: 'image/png' });
+        const draft = { baseVersion: 1, content: {} };
+        const frames = [{ id: 'first', position: 1 }, { id: 'second', position: 2 }, { id: 'third', position: 3 }];
+        createRoot(document.body).render(<>
+          <StudioReview title="Coleção completa" draft={draft} base={null} format="collection" frames={frames.slice(0, 2)}
+            frameBlobs={{ first: photo, second: unreadable }} />
+          <StudioReview title="Coleção parcial" draft={draft} base={null} format="collection" frames={frames}
+            frameBlobs={{ first: photo, third: unreadable }} />
+        </>);
+      `,
+    },
+    jsx: 'automatic',
+    bundle: true,
+    format: 'esm',
+    write: false,
+  });
+  const browser = await chromium.launch({ executablePath: browserPath, headless: true });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  await page.setContent('<!doctype html>');
+  await page.addScriptTag({ type: 'module', content: outputFiles[0].text });
+
+  for (const [title, button, position, total] of [
+    ['Coleção completa', 'Baixar todas (2 PNGs)', 2, 2],
+    ['Coleção parcial', 'Baixar fotos disponíveis (2 de 3)', 3, 3],
+  ]) {
+    await t.test(title, async () => {
+      const review = page.getByRole('region', { name: 'Arte e legenda do projeto' })
+        .filter({ has: page.getByRole('heading', { name: title, exact: true }) });
+      const download = review.getByRole('button', { name: button, exact: true });
+      await page.evaluate(() => { window.downloadNames = []; });
+      await download.click();
+      const status = review.getByRole('status');
+      await status.waitFor({ timeout: 5000 });
+      assert.deepEqual({
+        notice: await status.textContent(),
+        downloads: await page.evaluate(() => window.downloadNames),
+      }, {
+        notice: `Não foi possível preparar a foto ${position} de ${total}. Nenhum download foi iniciado.`,
+        downloads: [],
+      });
+      assert.equal(await download.isEnabled(), true);
+    });
+  }
 });
 
 test('Revisão oferece o link quando o compartilhamento nativo de imagem não aparece', { skip: !existsSync(browserPath) }, async t => {

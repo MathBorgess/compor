@@ -207,9 +207,16 @@ export default function StudioReview({
   function downloadAllFrames() {
     if (!draft || !availableFrames.length) return;
     return exportArt(async current => {
+      const entries = [];
       for (const { frame, blob } of availableFrames) {
-        const ok = triggerDownload(await composeStudioPng({ base: blob }), frameFilename(fileBase, frame.position), current);
-        if (!ok) return;
+        if (current !== generation.current) return;
+        const file = await composeStudioPng({ base: blob }).catch(() => {
+          throw new Error(`Não foi possível preparar a foto ${frame.position} de ${orderedFrames.length}. Nenhum download foi iniciado.`);
+        });
+        entries.push({ file, name: frameFilename(fileBase, frame.position) });
+      }
+      for (const { file, name } of entries) {
+        if (!triggerDownload(file, name, current)) return;
       }
       if (current === generation.current) {
         setDownloaded(true);
