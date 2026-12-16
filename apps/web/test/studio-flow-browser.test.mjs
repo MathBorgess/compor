@@ -290,6 +290,60 @@ for (const [action, label] of [['toggle', 'Marcar área'], ['cancel', 'Cancelar'
  });
 }
 
+test('Remover marcações pelo teclado preserva o foco no editor', {skip:!existsSync(browserPath),timeout:90000},async t=>{
+ const {page,origin}=await app(t);
+ await page.goto(origin);
+ await page.getByRole('button',{name:'Projeto sintético Abrir projeto',exact:true}).click();
+ await page.getByRole('button',{name:'Criar novo post',exact:true}).click();
+ await openEditor(page);
+ const png=await page.evaluate(()=>{
+  const canvas=document.createElement('canvas');
+  canvas.width=canvas.height=128;
+  const context=canvas.getContext('2d');
+  context.fillStyle='#2244aa';context.fillRect(0,0,128,128);
+  return canvas.toDataURL().split(',')[1];
+ });
+ await chooseFiles(page,'Imagem-base PNG ou JPEG',{name:'artwork.png',mimeType:'image/png',buffer:Buffer.from(png,'base64')});
+ await page.getByRole('img',{name:'Arte integral da versão selecionada',exact:true}).waitFor();
+ const frame=page.getByLabel('Arte integral do post',{exact:true});
+ await page.getByRole('button',{name:'Marcar área',exact:true}).click();
+ for(const note of ['Primeira área','Área vizinha','Última área','Área extra']){
+  await frame.scrollIntoViewIfNeeded();
+  const rect=await frame.boundingBox();
+  await page.mouse.move(rect.x+40,rect.y+rect.height*0.2);
+  await page.mouse.down();
+  await page.mouse.move(rect.x+140,rect.y+150,{steps:4});
+  await page.mouse.up();
+  await page.getByLabel('O que deve mudar nesta área?',{exact:true}).fill(note);
+  await page.getByRole('button',{name:'Adicionar ao pedido',exact:true}).click();
+ }
+ const markList=page.getByRole('region',{name:'Marcações deste post',exact:true});
+ const remove=note=>markList.getByRole('listitem').filter({hasText:note}).getByRole('button');
+ const texts=page.getByRole('button',{name:'Textos',exact:true});
+
+ await texts.focus();
+ await remove('Área extra').evaluate(button=>button.click());
+ await markList.getByText('Área extra',{exact:true}).waitFor({state:'detached'});
+ assert.equal(await texts.evaluate(button=>button===document.activeElement),true,'uma remoção sem foco não rouba o foco');
+
+ const focused=[];
+ for(const note of ['Primeira área','Última área','Área vizinha']){
+  const button=remove(note);
+  await button.focus();
+  await page.keyboard.press('Enter');
+  await button.waitFor({state:'detached'});
+  focused.push(await page.evaluate(()=>{
+   const active=document.activeElement;
+   return {tag:active.tagName,label:active.getAttribute('aria-label')??(active.tagName==='BUTTON'?active.textContent.trim():null),note:active.closest('li')?.querySelector('p')?.textContent??null};
+  }));
+ }
+ assert.deepEqual(focused,[
+  {tag:'BUTTON',label:'Remover marcação 1',note:'Área vizinha'},
+  {tag:'BUTTON',label:'Remover marcação 1',note:'Área vizinha'},
+  {tag:'BUTTON',label:'Textos',note:null},
+ ],'a primeira e a última marcação focam a vizinha, e a lista vazia foca Textos');
+});
+
 test('Workspace preserva conversa, marcações e referências e exporta a arte integral sem chamada paga', {skip:!existsSync(browserPath),timeout:90000},async t=>{
  const {page,origin,session,errors,external,calls,revokedImages}=await app(t);
  await page.goto(origin);await page.getByRole('button',{name:'Projeto sintético Abrir projeto',exact:true}).click();await page.getByRole('button',{name:'Criar novo post',exact:true}).click();await openEditor(page);
