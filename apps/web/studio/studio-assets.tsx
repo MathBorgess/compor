@@ -29,8 +29,8 @@ function ScopedAssets({userId,projectId,pieceId,version,canSave,canonicalStorage
  const authorized=png!==null&&authorizedImage===png;
  const [selection,setSelection]=useState<{assetId:string;origin:string;serial:number}|null>(null),[review,setReview]=useState<Review>({state:'idle'}),[listRevision,setListRevision]=useState(0);
  const [acknowledged,setAcknowledged]=useState(false),[useStateMessage,setUseStateMessage]=useState('');
- const [recoveryOpened,setRecoveryOpened]=useState(false);
- const mounted=useRef(false),uploadLock=useRef(false),sequence=useRef(0),current=useRef({png,authorized,canSave});
+ const [recoveryOpened,setRecoveryOpened]=useState(false),[applying,setApplying]=useState(false);
+ const mounted=useRef(false),uploadLock=useRef(false),applyLock=useRef(false),sequence=useRef(0),current=useRef({png,authorized,canSave});
  current.current={png,authorized,canSave};
  useEffect(()=>{mounted.current=true;return()=>{mounted.current=false;sequence.current++;};},[]);
  useEffect(()=>{
@@ -92,10 +92,12 @@ function ScopedAssets({userId,projectId,pieceId,version,canSave,canonicalStorage
   catch{setUpload({state:'unavailable',assetId:upload.assetId});}
  }
  async function useImage(){
-  if(review.state!=='found'||!review.decoded||typeof onUseImage!=='function')return;
+  if(applyLock.current||review.state!=='found'||!review.decoded||typeof onUseImage!=='function')return;
+  applyLock.current=true;setApplying(true);
   const selected=review,serial=sequence.current;setUseStateMessage('');
   try{if(await onUseImage({blob:selected.blob,pieceId,version})===true&&mounted.current&&serial===sequence.current)setUseStateMessage('Imagem selecionada para a composição.');}
   catch{if(mounted.current&&serial===sequence.current)setUseStateMessage('Não foi possível usar a imagem. Confira a composição.');}
+  finally{applyLock.current=false;if(mounted.current)setApplying(false);}
  }
  const blocked=['loading','validating','pending','unknown','unavailable'].includes(upload.state);
  const manualControls=<>
@@ -122,7 +124,7 @@ function ScopedAssets({userId,projectId,pieceId,version,canSave,canonicalStorage
   {review.state==='found'&&<div>
    <p>Origem desconhecida. Confira a imagem antes de usar; encontrar a referência não comprova sua origem ou integridade.</p>
    <img className="studio-asset-preview" src={review.url} alt="Imagem recuperada para revisão" onLoad={()=>setReview(old=>old===review&&old.state==='found'?{...old,decoded:true}:old)} onError={()=>setReview(old=>old===review&&old.state==='found'?{state:'invalid',assetId:old.assetId}:old)}/>
-   <button type="button" disabled={!review.decoded||typeof onUseImage!=='function'} onClick={useImage}>Usar imagem na composição</button>
+   <button type="button" disabled={applying||!review.decoded||typeof onUseImage!=='function'} onClick={useImage}>Usar imagem na composição</button>
   </div>}
   {useStateMessage&&<p role="status">{useStateMessage}</p>}
  </>;
