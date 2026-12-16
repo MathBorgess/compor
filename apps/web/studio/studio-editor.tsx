@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useId, useRef, useState, type PointerEvent, type ReactNode, type TouchEvent } from "react";
+import { useEffect, useId, useRef, useState, type MouseEvent, type PointerEvent, type ReactNode, type TouchEvent } from "react";
 
 import { creativeFieldSchema, type Brief, type StudioDraft, type StudioMark, type CreativeField, type PieceFrame, type PostFormat } from "../lib/studio-domain";
 import { suggestedArtworkFields, type OptionalArtworkField } from "../lib/studio-editor-fields.ts";
@@ -80,7 +80,7 @@ function FrameGridCard({
   blob: Blob | null;
   active: boolean;
   cardRef?: (node: HTMLElement | null) => void;
-  onSelect: () => void;
+  onSelect: (event: MouseEvent<HTMLButtonElement>) => void;
   onMove?: (from: number, to: number) => void;
   onRemove?: () => void;
 }) {
@@ -194,6 +194,7 @@ export default function StudioEditor({
   const start = useRef<{ x: number; y: number; pointerId: number; previous: Region | null } | null>(null);
   const areaToggle = useRef<HTMLButtonElement>(null);
   const gridRef = useRef<HTMLElement>(null);
+  const stripRef = useRef<HTMLDivElement>(null);
   const gridCards = useRef(new Map<string, HTMLElement>());
   const pendingGridFocus = useRef<PendingGridFocus | null>(null);
   const frameOrderKey = orderedFrames.map(frame => frame.id).join("\0");
@@ -412,7 +413,9 @@ export default function StudioEditor({
                     if (node) gridCards.current.set(item.id, node);
                     else gridCards.current.delete(item.id);
                   }}
-                  onSelect={() => {
+                  onSelect={event => {
+                    if (!event.detail && event.currentTarget === document.activeElement)
+                      (stripRef.current?.children[index] as HTMLButtonElement | undefined)?.focus();
                     onSelectFrame?.(item.id);
                     setGridView(false);
                   }}
@@ -515,7 +518,7 @@ export default function StudioEditor({
           )}
           {isMultiFrame && (
             <div className="studio-frame-strip" aria-label="Lâminas deste post">
-              <div className="studio-frame-strip-list">
+              <div ref={stripRef} className="studio-frame-strip-list">
                 {orderedFrames.map(item => (
                   <FrameThumb
                     key={item.id}

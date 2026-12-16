@@ -183,5 +183,43 @@ test('Grade de lâminas preserva foco por teclado ao mover para as bordas e ao r
     assert.equal(await page.evaluate(() => document.activeElement?.textContent), 'Textos');
   });
 
+  await t.test('abrir prévia com Enter transfere foco para a lâmina correspondente na faixa', async () => {
+    const grid = page.getByRole('region', {name: 'Grade de lâminas do post', exact: true});
+    const preview = grid.getByRole('button', {name: /Como funciona/});
+    const chip = page.getByRole('button', {name: '3. Mecanismo Planejada', exact: true});
+
+    await preview.focus();
+    await page.keyboard.press('Enter');
+    await grid.waitFor({state: 'hidden'});
+
+    const focused = await activeSummary();
+    assert.notEqual(focused.tag, 'BODY');
+    assert.equal(await chip.evaluate(button => button === document.activeElement), true);
+    assert.equal(await chip.getAttribute('aria-current'), 'true');
+    assert.equal(focused.focusVisible, true);
+  });
+
+  await t.test('sair da grade sem foco na prévia não redireciona o foco', async () => {
+    const toggle = page.getByRole('button', {name: 'Ver grade (5)', exact: true});
+    const grid = page.getByRole('region', {name: 'Grade de lâminas do post', exact: true});
+    if (!(await grid.isVisible())) await toggle.click();
+    await toggle.focus();
+    await page.keyboard.press('Enter');
+    await grid.waitFor({state: 'hidden'});
+    assert.equal(await toggle.evaluate(button => button === document.activeElement), true);
+
+    await toggle.click();
+    await grid.getByRole('button', {name: /Como funciona/}).evaluate(button => button.click());
+    await grid.waitFor({state: 'hidden'});
+    assert.equal(await toggle.evaluate(button => button === document.activeElement), true);
+
+    await toggle.click();
+    const chip = page.getByRole('button', {name: '4. Prova Planejada', exact: true});
+    await chip.click();
+    await grid.waitFor({state: 'hidden'});
+    assert.equal(await chip.evaluate(button => button === document.activeElement), true);
+    assert.equal((await activeSummary()).focusVisible, false);
+  });
+
   assert.deepEqual(errors, []);
 });
