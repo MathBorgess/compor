@@ -771,7 +771,16 @@ export default function StudioEditor({
                   <button
                     type="button"
                     aria-label={`Remover marcação ${index + 1}`}
-                    onClick={() => onRemoveMark?.(mark.id)}
+                    onClick={({ currentTarget }) => {
+                      if (!onRemoveMark) return;
+                      const document = currentTarget.ownerDocument;
+                      if (document.activeElement === currentTarget) {
+                        const row = currentTarget.closest("li");
+                        const neighbor = row?.nextElementSibling ?? row?.previousElementSibling;
+                        (neighbor?.querySelector("button") ?? document.getElementById(`${panelId}-texts-toggle`))?.focus();
+                      }
+                      onRemoveMark(mark.id);
+                    }}
                   >
                     Remover marcação
                   </button>
