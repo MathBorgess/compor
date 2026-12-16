@@ -14,20 +14,23 @@ const id=n=>`33333333-3333-4333-8333-${String(n).padStart(12,'0')}`;
 const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+nmTkAAAAASUVORK5CYII=','base64');
 
 // Render the production recovery controls without the removed creation flow.
-async function fixture(t,{initialVersion=1,useResult=true,canonicalStorageActive=false}={}){
+async function fixture(t,{initialVersion=1,useResult=true,deferUse=false,canonicalStorageActive=false}={}){
  const contents=`import {useState} from 'react';
 import {createRoot} from 'react-dom/client';
 import StudioAssets from './studio/studio-assets.tsx';
 import {composeStudioPng} from './lib/studio-compose.ts';
 const digest=async blob=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',await blob.arrayBuffer())),n=>n.toString(16).padStart(2,'0')).join('');
+const {promise:useGate,resolve:finishUse}=Promise.withResolvers();
 function Fixture(){
  const [userId,setUser]=useState('alice'),[version,setVersion]=useState(${initialVersion}),[used,setUsed]=useState(null),[preview,setPreview]=useState(null);
+ const [useCalls,setUseCalls]=useState(0);
  return <main>
   <button onClick={()=>setUser(value=>value==='alice'?'bob':'alice')}>Trocar conta</button>
   <button onClick={()=>setVersion(value=>value===1?2:1)}>Trocar versão</button>
   <output data-testid="scope">{userId+':'+version}</output>
   <output data-testid="used">{used?JSON.stringify({size:used.blob.size,hash:used.hash,pieceId:used.pieceId,version:used.version}):''}</output>
-  <StudioAssets userId={userId} projectId="${project}" pieceId="${piece}" version={version} canSave={false} canonicalStorageActive={${canonicalStorageActive}} preview={null} onUseImage={async image=>{setUsed({...image,hash:await digest(image.blob)});const result=${JSON.stringify(useResult)};if(result==='reject')throw Error('storage unavailable');return result;}}/>
+  {${deferUse}&&<><output data-testid="use-calls">{useCalls}</output><button onClick={()=>finishUse()}>Concluir aplicação</button></>}
+  <StudioAssets userId={userId} projectId="${project}" pieceId="${piece}" version={version} canSave={false} canonicalStorageActive={${canonicalStorageActive}} preview={null} onUseImage={async image=>{if(${deferUse}){setUseCalls(value=>value+1);await useGate;}setUsed({...image,hash:await digest(image.blob)});const result=${JSON.stringify(useResult)};if(result==='reject')throw Error('storage unavailable');return result;}}/>
   <button disabled={!used} onClick={async()=>{const blob=await composeStudioPng({base:used.blob});setPreview({url:URL.createObjectURL(blob),hash:await digest(blob)});}}>Gerar prévia PNG</button>
   {preview&&<><img src={preview.url} alt="Prévia da peça"/><output data-testid="preview-hash">{preview.hash}</output></>}
  </main>;
@@ -166,15 +169,45 @@ test('PNG válido acima de 4,5 MB é recomposto no navegador e pode ser usado',{
  assert.deepEqual(errors,[]);assert.deepEqual(external,[]);
 });
 
-for(const useResult of [false,'reject']){
- test(`não anuncia sucesso ao usar imagem recuperada (${useResult})`,{skip:!existsSync(browserPath),timeout:90000},async t=>{
-  const {page,origin,errors,external}=await fixture(t,{useResult});
+for(const [gesture,activate] of [
+ ['clique duplo',button=>button.dblclick()],
+ ['dois cliques no mesmo turno',button=>button.evaluate(button=>{button.click();button.click();})],
+]){
+ test(`bloqueia a aplicação pendente da imagem recuperada (${gesture})`,{skip:!existsSync(browserPath),timeout:90000},async t=>{
+  const {page,origin,errors,external}=await fixture(t,{deferUse:true});
   await page.route('**/api/image-assets**',route=>route.fulfill({json:{assets:[{assetId:id(1),origin:'unknown'}],nextCursor:null}}));
   await page.route('**/api/images?**',route=>route.fulfill({contentType:'image/png',body:png}));
   await page.goto(origin);
   await page.getByRole('button',{name:'Ver imagem recuperada 1',exact:true}).click();
-  await page.getByRole('button',{name:'Usar imagem na composição',exact:true}).click();
+  const apply=page.getByRole('button',{name:'Usar imagem na composição',exact:true});
+  const success=page.getByText('Imagem selecionada para a composição.',{exact:true});
+  await page.waitForFunction(button=>!button.disabled,await apply.elementHandle());
+  await activate(apply);
+  const calls=Number(await page.getByTestId('use-calls').innerText());
+  t.diagnostic(`Chamadas a onUseImage antes de concluir: ${calls}`);
+  assert.equal(calls,1);
+  assert.equal(await apply.isDisabled(),true);
+  assert.equal(await success.count(),0);
+  await page.getByRole('button',{name:'Concluir aplicação'}).click();
+  await success.waitFor();
+  assert.equal(await apply.isEnabled(),true);
+  assert.deepEqual(errors,[]);assert.deepEqual(external,[]);
+ });
+}
+
+for(const useResult of [false,'reject']){
+ test(`não anuncia sucesso ao usar imagem recuperada (${useResult})`,{skip:!existsSync(browserPath),timeout:90000},async t=>{
+  const {page,origin,errors,external}=await fixture(t,{useResult,deferUse:true});
+  await page.route('**/api/image-assets**',route=>route.fulfill({json:{assets:[{assetId:id(1),origin:'unknown'}],nextCursor:null}}));
+  await page.route('**/api/images?**',route=>route.fulfill({contentType:'image/png',body:png}));
+  await page.goto(origin);
+  await page.getByRole('button',{name:'Ver imagem recuperada 1',exact:true}).click();
+  const apply=page.getByRole('button',{name:'Usar imagem na composição',exact:true});
+  await apply.click();
+  assert.equal(await apply.isDisabled(),true);
+  await page.getByRole('button',{name:'Concluir aplicação'}).click();
   await page.waitForFunction(()=>document.querySelector('[data-testid="used"]').textContent.length>0);
+  assert.equal(await apply.isEnabled(),true);
   if(useResult==='reject')await page.getByRole('status').getByText('Não foi possível usar a imagem. Confira a composição.').waitFor();
   assert.equal(await page.getByText('Imagem selecionada para a composição.',{exact:true}).count(),0);
   assert.deepEqual(errors,[]);assert.deepEqual(external,[]);
