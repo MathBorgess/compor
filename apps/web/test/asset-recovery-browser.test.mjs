@@ -14,7 +14,7 @@ const id=n=>`33333333-3333-4333-8333-${String(n).padStart(12,'0')}`;
 const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+nmTkAAAAASUVORK5CYII=','base64');
 
 // Render the production recovery controls without the removed creation flow.
-async function fixture(t,{initialVersion=1,useResult=true}={}){
+async function fixture(t,{initialVersion=1,useResult=true,canonicalStorageActive=false}={}){
  const contents=`import {useState} from 'react';
 import {createRoot} from 'react-dom/client';
 import StudioAssets from './studio/studio-assets.tsx';
@@ -27,7 +27,7 @@ function Fixture(){
   <button onClick={()=>setVersion(value=>value===1?2:1)}>Trocar versão</button>
   <output data-testid="scope">{userId+':'+version}</output>
   <output data-testid="used">{used?JSON.stringify({size:used.blob.size,hash:used.hash,pieceId:used.pieceId,version:used.version}):''}</output>
-  <StudioAssets userId={userId} projectId="${project}" pieceId="${piece}" version={version} canSave={false} preview={null} onUseImage={async image=>{setUsed({...image,hash:await digest(image.blob)});const result=${JSON.stringify(useResult)};if(result==='reject')throw Error('storage unavailable');return result;}}/>
+  <StudioAssets userId={userId} projectId="${project}" pieceId="${piece}" version={version} canSave={false} canonicalStorageActive={${canonicalStorageActive}} preview={null} onUseImage={async image=>{setUsed({...image,hash:await digest(image.blob)});const result=${JSON.stringify(useResult)};if(result==='reject')throw Error('storage unavailable');return result;}}/>
   <button disabled={!used} onClick={async()=>{const blob=await composeStudioPng({base:used.blob});setPreview({url:URL.createObjectURL(blob),hash:await digest(blob)});}}>Gerar prévia PNG</button>
   {preview&&<><img src={preview.url} alt="Prévia da peça"/><output data-testid="preview-hash">{preview.hash}</output></>}
  </main>;
@@ -55,6 +55,43 @@ function largeValidPng(){
  const header=Buffer.alloc(13);header.writeUInt32BE(width,0);header.writeUInt32BE(height,4);header[8]=8;header[9]=6;
  return Buffer.concat([Buffer.from([137,80,78,71,13,10,26,10]),chunk('IHDR',header),chunk('IDAT',deflateSync(raw,{level:1})),chunk('IEND',Buffer.alloc(0))]);
 }
+
+test('consulta a recuperação canônica só ao abrir e preserva as páginas ao reabrir',{skip:!existsSync(browserPath),timeout:90000},async t=>{
+ const {page,origin}=await fixture(t,{canonicalStorageActive:true});
+ const calls=[];
+ await page.route('**/api/image-assets?**',route=>{
+  const after=new URL(route.request().url()).searchParams.get('after');
+  if(route.request().method()==='GET')calls.push(after);
+  return route.fulfill({json:after?{assets:[{assetId:id(51),origin:'unknown'}],nextCursor:null}:{assets:Array.from({length:50},(_,index)=>({assetId:id(index+1),origin:'unknown'})),nextCursor:id(50)}});
+ });
+ await page.goto(origin);
+ const disclosure=page.getByText('Recuperação avançada de arquivos',{exact:true});
+ await disclosure.waitFor();
+ const more=page.getByRole('button',{name:'Carregar mais imagens'});
+ await page.waitForLoadState('networkidle');
+ const before=calls.length;
+ await disclosure.click();
+ await more.waitFor();
+ const opened=calls.length;
+ await disclosure.click();
+ await more.waitFor({state:'hidden'});
+ await disclosure.click();
+ await more.waitFor();
+ await page.waitForLoadState('networkidle');
+ const reopened=calls.length;
+ t.diagnostic(`GET /api/image-assets: ${before} antes de abrir, ${opened} ao abrir, ${reopened} ao reabrir`);
+ assert.deepEqual([before,opened,reopened],[0,1,1]);
+
+ await more.click();
+ const last=page.getByRole('button',{name:'Ver imagem recuperada 51',exact:true});
+ await last.waitFor();
+ await disclosure.click();
+ await last.waitFor({state:'hidden'});
+ await disclosure.click();
+ await last.waitFor();
+ await page.waitForLoadState('networkidle');
+ assert.deepEqual(calls,[null,id(50)]);
+});
 
 test('recupera páginas de uma versão em nova sessão sem misturar contas',{skip:!existsSync(browserPath),timeout:90000},async t=>{
  const {page,origin,errors,external}=await fixture(t);
