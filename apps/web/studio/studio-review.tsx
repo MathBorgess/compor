@@ -122,11 +122,7 @@ export default function StudioReview({
   const governed = isCarousel && draft?.content.carouselPlan !== undefined;
   const render = governed ? draft?.content.carouselRender : undefined;
   const extension = governed ? 'jpg' : 'png';
-  const reviewFrames = orderedFrames.map(frame => ({
-    frame,
-    blob: governed ? render && frameBlobs[frame.id]?.type === 'image/jpeg' ? frameBlobs[frame.id] : null
-      : frameImage(frame, frameBlobs, base),
-  }));
+  const reviewFrames = orderedFrames.map(frame => ({frame, blob: frameImage(frame, frameBlobs, base, governed, !!render)}));
   const availableFrames = reviewFrames.filter((entry): entry is { frame: PieceFrame; blob: Blob } => entry.blob !== null);
   const missingPositions = reviewFrames.filter(({blob}) => !blob).map(({frame}) => frame.position);
   const partialCollection = format === 'collection' && availableFrames.length > 0 && missingPositions.length > 0;
