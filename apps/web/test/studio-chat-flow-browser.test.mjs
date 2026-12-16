@@ -379,6 +379,45 @@ test('nome confirmado pelo chat permanece na navegação e a segunda renomeaçã
  assert.equal(projects.find(project=>project.id===projectId).revision,3);assert.deepEqual(errors,[]);assert.deepEqual(external,[]);
 });
 
+for(const [key,result] of [['Escape','cancelar'],['Enter','salvar com Enter'],[null,'clicar em Salvar nome']]){
+ test(`renomear projeto devolve o foco ao botão após ${result}`,{skip:!existsSync(browserPath),timeout:60000},async t=>{
+  const {page,origin,calls}=await app(t);
+  const menu=page.getByRole('navigation',{name:'Menu do projeto',exact:true});
+  const trigger=title=>menu.getByRole('button',{name:`Renomear projeto ${title}`,exact:true});
+  const original='Projeto integrado',renamed='Nome salvo pelo teclado';
+  await page.goto(origin);await page.getByRole('button',{name:/Projeto integrado/}).click();
+  await trigger(original).focus();await page.keyboard.press('Enter');
+  const input=menu.getByLabel('Renomear',{exact:true});
+  await input.fill(renamed);
+  assert.equal(await input.evaluate(node=>node===document.activeElement),true);
+  if(key)await page.keyboard.press(key);
+  else await menu.getByRole('button',{name:'Salvar nome',exact:true}).click();
+  const button=trigger(key==='Escape'?original:renamed);
+  await button.waitFor();
+  assert.equal(await button.evaluate(node=>node===document.activeElement?'botão de renomear':document.activeElement?.tagName),'botão de renomear');
+  assert.equal(calls.filter(call=>call.path==='/api/projects').length,key==='Escape'?0:1);
+ });
+}
+
+test('renomear projeto preserva o foco externo escolhido durante o PATCH',{skip:!existsSync(browserPath),timeout:60000},async t=>{
+ const {page,origin,calls,flow}=await app(t);
+ const {promise:pending,resolve:release}=Promise.withResolvers();
+ flow.renameProject=()=>pending;
+ await page.goto(origin);await page.getByRole('button',{name:/Projeto integrado/}).click();
+ await page.getByRole('button',{name:'Renomear projeto Projeto integrado',exact:true}).click();
+ const menu=page.getByRole('navigation',{name:'Menu do projeto',exact:true});
+ const input=menu.getByLabel('Renomear',{exact:true});
+ const outside=menu.getByRole('button',{name:'Recolher menu',exact:true});
+ const title='Nome salvo sem roubar o foco';
+ try{
+  await input.fill(title);await input.press('Enter');
+  await eventually(()=>calls.filter(call=>call.path==='/api/projects'),requests=>requests.length===1);
+  await outside.focus();
+ }finally{release();}
+ await menu.getByRole('button',{name:`Renomear projeto ${title}`,exact:true}).waitFor();
+ assert.equal(await outside.evaluate(node=>node===document.activeElement),true);
+});
+
 test('Enter repetido durante a renomeação envia um PATCH sem aviso de falha',{skip:!existsSync(browserPath),timeout:60000},async t=>{
  const {page,origin,calls,flow}=await app(t);
  const title='Nome salvo uma vez',patches=()=>calls.filter(call=>call.path==='/api/projects');
