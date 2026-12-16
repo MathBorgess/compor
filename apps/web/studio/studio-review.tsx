@@ -328,7 +328,7 @@ export default function StudioReview({
           <p className="studio-hint">Confira estes dados na arte antes de postar:</p>
           <ul className="studio-review-facts-list">
             {confirmedFacts.map(fact => (
-              <li key={fact.id}>
+              <li key={JSON.stringify([fact.id, fact.label, fact.value])}>
                 <label className="studio-review-fact-item">
                   <input type="checkbox" />
                   <span><strong>{fact.label}:</strong> {fact.value}</span>

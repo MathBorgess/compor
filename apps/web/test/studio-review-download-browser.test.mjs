@@ -308,18 +308,20 @@ async function openCaptionReview(t, initialCaption) {
         context.fillRect(0, 0, 80, 100);
         const base = await new Promise(resolve => canvas.toBlob(resolve, 'image/png'));
         const frameBlobs = { second: base };
-        const confirmedFacts = [
-          { id: 'date', label: 'Data', value: 'Sábado' },
-          { id: 'location', label: 'Local', value: 'Praça Central' },
-        ];
-
         function Fixture() {
+          const [confirmedFacts, setConfirmedFacts] = useState([
+            { id: 'date', label: 'Data', value: 'Sábado' },
+            { id: 'location', label: 'Local', value: 'Praça Central' },
+          ]);
+          const editLocation = patch => setConfirmedFacts([confirmedFacts[0], { ...confirmedFacts[1], ...patch }]);
           const [draft, setDraft] = useState({
             pieceId: 'feira', baseVersion: 1, content: { caption: ${JSON.stringify(initialCaption)} },
           });
           return <>
             <button onClick={() => setDraft({ ...draft, pieceId: 'bastidores' })}>Trocar post</button>
             <button onClick={() => setDraft({ ...draft, baseVersion: 2 })}>Trocar versão</button>
+            <button onClick={() => editLocation({ value: 'Praça Nova' })}>Editar texto do local</button>
+            <button onClick={() => editLocation({ label: 'Endereço' })}>Editar nome do local</button>
             <StudioReview title="Ateliê da Rua" downloadTitle="Feira de sábado" draft={draft} confirmedFacts={confirmedFacts}
               base={base} format="carousel" frameBlobs={frameBlobs}
               frames={[{ id: 'cover', position: 1 }, { id: 'second', position: 2 }]}
@@ -524,6 +526,24 @@ test('Salvar a legenda como nova versão desmarca a conferência de fatos', { sk
   await page.getByText('Nos vemos no sábado!', { exact: true }).waitFor();
   await capture('conferencia-apos-salvar');
   assert.deepEqual([await date.isChecked(), await location.isChecked()], [false, false]);
+});
+
+test('Editar um fato confirmado desmarca só a conferência desse fato', { skip: !existsSync(browserPath) }, async t => {
+  const { page, button, capture } = await openCaptionReview(t, 'Legenda original');
+  const facts = page.getByRole('group', { name: 'Conferência de fatos confirmados' });
+  const date = facts.getByRole('checkbox', { name: 'Data: Sábado' });
+  await date.check();
+  await facts.getByRole('checkbox', { name: 'Local: Praça Central' }).check();
+  await button('Editar texto do local').click();
+  const location = facts.getByRole('checkbox', { name: 'Local: Praça Nova' });
+  await capture('conferencia-apos-editar-fato');
+  assert.deepEqual([await date.isChecked(), await location.isChecked()], [true, false]);
+  await location.check();
+  await button('Editar nome do local').click();
+  assert.deepEqual(
+    [await date.isChecked(), await facts.getByRole('checkbox', { name: 'Endereço: Praça Nova' }).isChecked()],
+    [true, false],
+  );
 });
 
 for (const [change, evidence] of [['Trocar post', 'troca-post'], ['Trocar versão', 'troca-versao']]) {
