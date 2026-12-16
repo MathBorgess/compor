@@ -1,8 +1,10 @@
 import {sha256Hex} from './browser-bytes.ts';
 import type {PieceFrame} from './studio-domain.ts';
 
-export function frameImage(frame: PieceFrame, blobs: Readonly<Record<string, Blob>>, unkeyedBase: Blob | null) {
-  return blobs[frame.id] ?? (frame.position === 1 ? unkeyedBase : null);
+export function frameImage(frame: PieceFrame, blobs: Readonly<Record<string, Blob>>, unkeyedBase: Blob | null, governed?: boolean, rendered?: boolean) {
+  const blob = blobs[frame.id];
+  if (governed) return rendered && blob?.type === 'image/jpeg' ? blob : null;
+  return blob ?? (frame.position === 1 ? unkeyedBase : null);
 }
 
 export async function unkeyedDraftBase(base: Blob, frames: readonly PieceFrame[], load: (frame: PieceFrame) => Promise<Blob | null>) {

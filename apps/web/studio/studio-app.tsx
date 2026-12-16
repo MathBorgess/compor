@@ -24,7 +24,7 @@ import {deleteStudioPost} from '../lib/studio-post-client';
 import ReferencePanel from './studio-reference-panel';
 import {addPostCriterion,decidePostCriterion,freezeCreationContext,conversationContext,effectiveReferences,postContext,postFormatOf,postTargetFrameCountOf,updatePostContext,selectScopedReference} from '../lib/studio-post-context';
 import {postFormatOption} from '../lib/studio-post-formats';
-import {postVersionStatus,frameArt} from '../lib/studio-post-readiness';
+import {postVersionStatus} from '../lib/studio-post-readiness';
 import ContextStrip from "./context-strip";
 import ReferenceExploration from "./reference-exploration";
 import type { ExploredReference } from "../lib/reference-exploration-contract";
@@ -32,7 +32,7 @@ import { recordReferenceSelection } from "../lib/reference-selection";
 import {recordExternalReferenceSelection,recordGeneratedReferenceSelection} from '../lib/studio-reference-client';
 import { StudioStorageError } from '../lib/studio-storage.ts';
 import {readSavedFrameImage,prepareSavedFrameImages,publishSavedFrameImage} from '../lib/piece-version-frame-assets';
-import {unkeyedDraftBase} from '../lib/studio-review-frames.ts';
+import {frameImage,unkeyedDraftBase} from '../lib/studio-review-frames.ts';
 import {carouselPreviewId} from '../lib/studio-carousel-client';
 import {sha256Hex} from '../lib/browser-bytes.ts';
 import {bindVersionImage, lookupVersionImage, publishVersionPng, readVersionImage} from '../lib/piece-version-image.ts';
@@ -1819,14 +1819,18 @@ function ProjectStudio({
   const postVersionLabel=versionStatus==='approved'?"★ Pronto para postar":isCleanSaved?`Salvo · v${draft?.baseVersion}`:draft?.creationContext?.explorationSource?"v0 · Em criação":"Em criação";
   const hasReadyArt=Boolean(base||(activeFrames.length>0&&activeFrames.every(frame=>Boolean(visibleFrameBlobs[frame.id]))));
   const hasReadyCaption=Boolean(draft?.content.caption?.trim());
-  const [,isMultiFrame,,,,availableFrames]=frameArt(activeFormat,activeFrames,visibleFrameBlobs,base,draft?.content);
-  const readySlides=availableFrames.length;
-  const artLabel=isMultiFrame?`${readySlides}/${activeFrames.length} lâminas prontas`:'Arte';
-  const artDone=isMultiFrame?readySlides===activeFrames.length:hasReadyArt;
+  const total=activeFrames.length;
+  const multiFrame=total>0&&(activeFormat==='carousel'||activeFormat==='collection');
+  let readySlides=0;
+  if(multiFrame){
+    const governed=activeFormat==='carousel'&&!!draft?.content.carouselPlan;
+    for(const frame of activeFrames)if(frameImage(frame,visibleFrameBlobs,base,governed,!!draft?.content.carouselRender))readySlides++;
+  }
+  const artDone=multiFrame?readySlides===total:hasReadyArt;
   // ADR 0056: nome do post, versão e ações ficam no topo do próprio post; a barra superior é fixa.
   const artwork=(<div className="studio-post-workspace">
           <div className="studio-post-workspace-header">
-            <div className="studio-post-identity"><h2 title={postTitle}>{postTitle}</h2><span className="studio-badge" data-status={versionStatus}>{postVersionLabel}</span>{draft&&<span className="studio-badge studio-badge-format">{activeFormatOption.label} · {activeFormatOption.ratioLabel}</span>}<span className="studio-readiness-pills" aria-label="Prontidão do post"><span data-done={artDone?'true':undefined}>{artDone?'✓':'○'} {artLabel}</span><span data-done={hasReadyCaption?'true':undefined}>{hasReadyCaption?'✓':'○'} Legenda</span><span data-done={isCleanSaved?'true':undefined}>{isCleanSaved?'✓':'○'} Salvo</span></span></div>
+            <div className="studio-post-identity"><h2 title={postTitle}>{postTitle}</h2><span className="studio-badge" data-status={versionStatus}>{postVersionLabel}</span>{draft&&<span className="studio-badge studio-badge-format">{activeFormatOption.label} · {activeFormatOption.ratioLabel}</span>}<span className="studio-readiness-pills" aria-label="Prontidão do post"><span data-done={artDone?'true':undefined}>{artDone?'✓':'○'} {multiFrame?`${readySlides}/${total} lâminas prontas`:'Arte'}</span><span data-done={hasReadyCaption?'true':undefined}>{hasReadyCaption?'✓':'○'} Legenda</span><span data-done={isCleanSaved?'true':undefined}>{isCleanSaved?'✓':'○'} Salvo</span></span></div>
             <div className="studio-post-actions" role="toolbar" aria-label="Ações deste post"><button type="button" className="studio-button-secondary" aria-label="Escolher mais referências" title="Escolher mais referências" onClick={()=>{setReferenceScope(draft?.pieceId??'references');setDrawer(null);setSettings('references','post');}}><StudioIcon name="references" size={16} strokeWidth={1.8}/>Referências</button>
             <button type="button" className="studio-button-secondary" aria-label="Configurações do Post" title="Configurações do Post" onClick={()=>setPostSettingsOpen(true)}><StudioIcon name="settings" size={16} strokeWidth={1.8}/>Configurações</button>
             <button type="button" className="studio-button-secondary" aria-label="Revisar post" title="Revisar post" disabled={s.workflow.view==='prepare-post'} onClick={()=>nextStage('review')}><StudioIcon name="eye" size={16} strokeWidth={1.8}/>Revisar</button>
