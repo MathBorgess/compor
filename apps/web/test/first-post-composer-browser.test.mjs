@@ -211,6 +211,11 @@ for (const variant of [
   await button('Criar projeto e continuar').click();
   const composer = page.locator('[data-first-post-composer]');
   await composer.getByRole('heading', { name: 'Crie seu primeiro post', exact: true }).waitFor();
+  await button('Direção criativa de campanha').click();
+  const campaign = page.getByRole('dialog', {name: 'Direção criativa de campanha'});
+  await campaign.getByLabel('Briefing da campanha').waitFor();
+  await campaign.getByRole('button', {name: 'Fechar direção de campanha'}).click();
+  assert.equal(await composer.isVisible(), true);
   assert.equal(creations.length, 1);
   assert.equal(createCalls(catalog).length, 0);
   assert.equal(await page.locator('.reference-step:visible').count(), 0);

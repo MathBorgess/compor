@@ -2,8 +2,9 @@ import {explorationImageOutcomes,explorationQualityReasons,isReplaceableExplorat
 import * as z from './schema.ts';
 
 export const PARALLEL_WAIT_MS=15_000;
+export const parallelPositionSchema=z.number().check(z.int()).check(z.minimum(1)).check(z.maximum(3));
 const timestamp=z.number().check(z.int()).check(z.nonnegative()).check(z.maximum(Number.MAX_SAFE_INTEGER-PARALLEL_WAIT_MS));
-const child=z.strictObject({requestId:z.uuid(),position:z.number().check(z.int()).check(z.minimum(1)).check(z.maximum(3)),status:z.enum(['unconfirmed',...explorationImageOutcomes]),revision:z.number().check(z.int()).check(z.nonnegative()),confirmedAt:z.nullable(timestamp),qualityReason:z.optional(z.enum(explorationQualityReasons))}).check(z.refine(item=>(item.status==='completed')===(item.confirmedAt!==null)&&((item.status==='quality_held')===(item.qualityReason!==undefined))));
+const child=z.strictObject({requestId:z.uuid(),position:parallelPositionSchema,status:z.enum(['unconfirmed',...explorationImageOutcomes]),revision:z.number().check(z.int()).check(z.nonnegative()),confirmedAt:z.nullable(timestamp),qualityReason:z.optional(z.enum(explorationQualityReasons))}).check(z.refine(item=>(item.status==='completed')===(item.confirmedAt!==null)&&((item.status==='quality_held')===(item.qualityReason!==undefined))));
 const wait=z.union([
   z.strictObject({mode:z.literal('none')}),
   z.strictObject({mode:z.literal('paused'),remainingMs:z.number().check(z.int()).check(z.minimum(0)).check(z.maximum(PARALLEL_WAIT_MS))}),
@@ -25,7 +26,7 @@ const validNow=(now:number)=>timestamp.parse(now);
 /** Apply only an authenticated, validated durable observation; the local journal is not proof of a provider effect. */
 export function observeParallelChild(progress:ParallelProgress,observation:ParallelObservation,now:number,visible:boolean):ParallelProgress {
   const before=parallelProgressSchema.parse(progress),time=validNow(now);z.boolean().parse(visible);
-  const value=z.strictObject({requestId:z.uuid(),position:z.number().check(z.int()).check(z.minimum(1)).check(z.maximum(3)),status:z.enum(explorationImageOutcomes),qualityReason:z.optional(z.enum(explorationQualityReasons)),revision:z.number().check(z.int()).check(z.nonnegative())}).parse(observation);
+  const value=z.strictObject({requestId:z.uuid(),position:parallelPositionSchema,status:z.enum(explorationImageOutcomes),qualityReason:z.optional(z.enum(explorationQualityReasons)),revision:z.number().check(z.int()).check(z.nonnegative())}).parse(observation);
   const existing=before.children.find(item=>item.requestId===value.requestId);
   if(!existing||existing.position!==value.position)throw Error('parallel_child_mismatch');
   if(value.revision<existing.revision)return before;
@@ -40,7 +41,7 @@ export function observeParallelChild(progress:ParallelProgress,observation:Paral
 
 /** Change a slot only after a matching durable replacement receipt was read. */
 export function replaceRejectedParallelChild(progress:ParallelProgress,observation:{position:number;previousId:string;requestId:string;status:ExplorationImageOutcome;revision:number;qualityReason?:ExplorationQualityReason},now:number,visible:boolean):ParallelProgress {
-  const value=z.strictObject({position:z.number().check(z.int()).check(z.minimum(1)).check(z.maximum(3)),previousId:z.uuid(),requestId:z.uuid(),status:z.enum(explorationImageOutcomes),qualityReason:z.optional(z.enum(explorationQualityReasons)),revision:z.number().check(z.int()).check(z.positive()).check(z.maximum(Number.MAX_SAFE_INTEGER))}).parse(observation);
+  const value=z.strictObject({position:parallelPositionSchema,previousId:z.uuid(),requestId:z.uuid(),status:z.enum(explorationImageOutcomes),qualityReason:z.optional(z.enum(explorationQualityReasons)),revision:z.number().check(z.int()).check(z.positive()).check(z.maximum(Number.MAX_SAFE_INTEGER))}).parse(observation);
   const before=parallelProgressSchema.parse(progress),old=before.children.find(item=>item.position===value.position);
   if(!old||old.requestId!==value.previousId||!isReplaceableExplorationOutcome(old.status)||before.children.some(item=>item.requestId===value.requestId))throw Error('parallel_replacement_mismatch');
   const children=before.children.map(item=>item.position===value.position?{requestId:value.requestId,position:value.position,status:'unconfirmed' as const,revision:0,confirmedAt:null}:item);

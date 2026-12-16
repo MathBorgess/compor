@@ -117,7 +117,9 @@ test('salvar no navegador A mostra a imagem num navegador B limpo e não troca a
  assert.equal(versions.length,1);assert.equal(uploads.length,2);assert.equal(images.size,1);assert.equal(links.size,1);
  assert.deepEqual(uploads.map(({duplicate,same})=>({duplicate,same})),[{duplicate:false,same:false},{duplicate:true,same:false}]);
  const versionsButton=page.getByRole('button',{name:'Versões',exact:true});
+ const variantImage=page.getByRole('article',{name:'Variante 1',exact:true}).locator('.studio-variant-image');
  if(await versionsButton.getAttribute('aria-expanded')!=='true')await versionsButton.click();
+ await variantImage.scrollIntoViewIfNeeded();
  assert.deepEqual(await pixel(page,'Arte da versão 1'),red);
  await chooseImage(page,await solidPng(page,'#0000ff'),'azul.png');
  await page.waitForFunction(()=>{const node=document.querySelector('img[alt="Arte integral da versão selecionada"]');if(!(node instanceof HTMLImageElement)||!node.naturalWidth)return false;const canvas=document.createElement('canvas');canvas.width=1;canvas.height=1;const context=canvas.getContext('2d');context.drawImage(node,0,0,1,1);const [r,g,b]=context.getImageData(0,0,1,1).data;return b>200&&r<30;});
@@ -145,6 +147,7 @@ test('salvar no navegador A mostra a imagem num navegador B limpo e não troca a
  await page.getByRole('button',{name:'Salvar versão',exact:true}).click();
  await page.getByText('Nova versão salva.',{exact:true}).waitFor();
  if(await versionsButton.getAttribute('aria-expanded')!=='true')await versionsButton.click();
+ await variantImage.scrollIntoViewIfNeeded();
  assert.deepEqual(await pixel(page,'Arte da versão 2'),blue,'salvar localmente preserva o PNG com envio desativado');
  await page.getByRole('button',{name:'Revisar post',exact:true}).click();
  await page.getByText('1. Salvo na nuvem · v2 ✓',{exact:true}).waitFor();

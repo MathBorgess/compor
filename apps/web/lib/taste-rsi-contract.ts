@@ -19,7 +19,7 @@ const grantSchema = z.strictObject({
   status:z.enum(['granted', 'revoked']),
 });
 const itemSchema = z.strictObject({
-  id, connectionId:id, collectionId:id, observedAt:z.iso.datetime({offset:true}), digest, grantVersion:id,
+  id, connectionId:id, collectionId:id, observedAt:z.datetimeWithOffset, digest, grantVersion:id,
   selection:z.enum(['saved', 'selected', 'counterexample']),
   attributes:z.array(z.strictObject({dimension:id, value:tasteText})).check(z.maxLength(12)),
 });
@@ -28,7 +28,7 @@ export const triageInputSchema = z.strictObject({
   limit:count.check(z.minimum(1), z.maximum(100)),
 });
 export const evidenceSchema = z.strictObject({
-  kind:z.enum(['reference', 'signal']), id, observedAt:z.iso.datetime({offset:true}),
+  kind:z.enum(['reference', 'signal']), id, observedAt:z.datetimeWithOffset,
   polarity:z.enum(['support', 'counter']), digest:z.optional(digest), grantVersion:z.optional(id),
 });
 const attribute = z.strictObject({dimension:id, value:tasteText, confidence});
@@ -47,7 +47,7 @@ export const claimSchema = z.strictObject({
 });
 export const soulRecordSchema = z.strictObject({
   v:z.literal(1), ownerId:id, version:id, parent:z.optional(id), policyVersion:id,
-  createdAt:z.iso.datetime({offset:true}), status:z.enum(['draft', 'active', 'superseded', 'invalidated']),
+  createdAt:z.datetimeWithOffset, status:z.enum(['draft', 'active', 'superseded', 'invalidated']),
   coverage:coverageSchema, claims:z.array(claimSchema).check(z.maxLength(100)), markdownDigest:digest,
 });
 export const changeSchema = z.discriminatedUnion('op', [
@@ -65,7 +65,7 @@ export const soulDocumentSchema = z.strictObject({
   changes:z.array(changeSchema),
 });
 export const feedbackSchema = z.strictObject({
-  id, ownerId:id, generationId:id, observedAt:z.iso.datetime({offset:true}), context:id,
+  id, ownerId:id, generationId:id, observedAt:z.datetimeWithOffset, context:id,
   action:z.enum(['accept', 'reject', 'edit']), reason:z.optional(tasteText), supersedes:z.optional(id),
 });
 export const evalCaseSchema = z.strictObject({
@@ -81,7 +81,7 @@ export const judgeResultSchema = z.strictObject({
   vetoes:z.array(z.enum(['fact', 'literal_text', 'authority', 'false_completion'])),
 });
 export const rsiStepInputSchema = z.strictObject({
-  runId:id, createdAt:z.iso.datetime({offset:true}), current:soulDocumentSchema,
+  runId:id, createdAt:z.datetimeWithOffset, current:soulDocumentSchema,
   triage:z.array(triageInputSchema), feedback:z.array(feedbackSchema), holdout:z.array(evalCaseSchema).check(z.minLength(1)),
 });
 

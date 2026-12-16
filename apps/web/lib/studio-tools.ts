@@ -1,17 +1,15 @@
 import {sha256Hex} from './browser-bytes.ts';
+import {isUuidText as uuid} from '@compor/agents-api/uuid-text';
 import type {ActionInputByName,StudioActionName,StudioAction,StudioTool} from '@compor/agents-api/studio-chat-tools';
 import type {ActionResult,ActionReceipt} from './studio-domain.ts';
 export type StudioHandlers = {[Name in StudioActionName]?: (input:ActionInputByName[Name],context:{signal?:AbortSignal;conversationId?:string})=>ActionResult|Promise<ActionResult>};
 export interface StudioModelContext {registerTool:(tool:StudioTool & {execute:(input:unknown,context:{signal?:AbortSignal;conversationId?:string})=>Promise<ActionResult>},options:{signal:AbortSignal})=>unknown|Promise<unknown>}
-interface StudioToolsOptions {getScope?:()=>{userId:string|null;projectId:string;revision:number}|null;handlers?:StudioHandlers;confirm?:(action:{name:StudioActionName;args:StudioAction})=>Promise<boolean>;getReceipt?:(requestId:string)=>ActionReceipt|null|undefined;canRecord?:(requestId:string)=>boolean;saveReceipt?:(receipt:ActionReceipt)=>Promise<ActionResult|void>}
+interface StudioToolsOptions {getScope?:()=>{userId:string|null;projectId:string;revision:number}|null;handlers?:StudioHandlers|(()=>StudioHandlers);confirm?:(action:{name:StudioActionName;args:StudioAction})=>Promise<boolean>;getReceipt?:(requestId:string)=>ActionReceipt|null|undefined;canRecord?:(requestId:string)=>boolean;saveReceipt?:(receipt:ActionReceipt)=>Promise<ActionResult|void>}
 import {
   STUDIO_TOOLS,
   parseStudioAction,
 } from "@compor/agents-api/studio-chat-tools";
 export { STUDIO_TOOLS };
-const uuid = (value:unknown):value is string =>
-  typeof value === "string" &&
-  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value);
 
 /** The same command handlers serve native WebMCP and the chat fallback. */
 export function createStudioTools({
@@ -79,7 +77,7 @@ export function createStudioTools({
       receipts.set(receiptKey, { fingerprint, result: stored ?? result });
       return stored ?? result;
     }
-    const handler = commandHandlers[name];
+    const handler = (typeof commandHandlers === 'function' ? commandHandlers() : commandHandlers)[name];
     if (typeof handler !== "function") throw Error("action_unavailable");
     busy = true;
     try {
@@ -102,7 +100,9 @@ export function createStudioTools({
       const reserved=await record({ status: "unknown" });
       const afterReservation=readScope();
       if(disposed||signal?.aborted||afterReservation?.userId!==scope.userId||afterReservation?.projectId!==scope.projectId||afterReservation?.revision!==(reserved.revision??latest.revision))throw Error("context_changed");
-      const result = await handler(args, { signal,conversationId });
+      const currentHandler = typeof commandHandlers === 'function' ? commandHandlers()[name] : handler;
+      if (!currentHandler) throw Error("action_unavailable");
+      const result = await currentHandler(args, { signal,conversationId });
       if (
         !result ||
         !["completed", "declined", "pending_confirmation", "unknown"].includes(

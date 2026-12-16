@@ -1,16 +1,35 @@
 "use client";
-import { useEffect, useId, useRef, useState, type PointerEvent, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type MouseEvent, type PointerEvent, type ReactNode, type TouchEvent } from "react";
 
 import { creativeFieldSchema, type Brief, type StudioDraft, type StudioMark, type CreativeField, type PieceFrame, type PostFormat } from "../lib/studio-domain";
 import { suggestedArtworkFields, type OptionalArtworkField } from "../lib/studio-editor-fields.ts";
 import { postFormatOption } from "../lib/studio-post-formats.ts";
+import { frameImage } from "../lib/studio-review-frames.ts";
 import StudioCaptionCount from './studio-caption-count';
 import { useObjectUrl } from './use-object-url.ts';
 
 type Region = { x: number; y: number; width: number; height: number };
 export type NewMark = Region & { kind: "area"; note: string; frameId?: string };
 export type EditorPanel = { id: string; label: string; title: string; className?: string; content: ReactNode };
+type GridFocusControl = "prev" | "next" | "remove";
+type PendingGridFocus = { frameId: string; control: GridFocusControl; previousOrder: string; fallbackIndex: number };
 const elementLabels: Record<string, string> = { headline: "título", price: "preço", date: "data" };
+const gridFocusOrder: Record<GridFocusControl, readonly string[]> = {
+  prev: ["prev", "next", "preview"],
+  next: ["next", "prev", "preview"],
+  remove: ["remove", "preview"],
+};
+
+function focusGridCardControl(card: HTMLElement | undefined, control: GridFocusControl) {
+  if (!card) return;
+  for (const name of gridFocusOrder[control]) {
+    const button = card.querySelector<HTMLButtonElement>(`button[data-frame-control="${name}"]:not(:disabled)`);
+    if (button) {
+      button.focus();
+      return;
+    }
+  }
+}
 
 function FrameThumb({
   frame,
@@ -49,6 +68,7 @@ function FrameGridCard({
   minFrames,
   blob,
   active,
+  cardRef,
   onSelect,
   onMove,
   onRemove,
@@ -59,14 +79,15 @@ function FrameGridCard({
   minFrames: number;
   blob: Blob | null;
   active: boolean;
-  onSelect: () => void;
+  cardRef?: (node: HTMLElement | null) => void;
+  onSelect: (event: MouseEvent<HTMLButtonElement>) => void;
   onMove?: (from: number, to: number) => void;
   onRemove?: () => void;
 }) {
   const thumbUrl = useObjectUrl(blob);
   return (
-    <article className="studio-frame-grid-card" data-active={active || undefined} aria-label={`Lâmina ${frame.position}`}>
-      <button type="button" className="studio-frame-grid-preview" onClick={onSelect}>
+    <article ref={cardRef} className="studio-frame-grid-card" data-active={active || undefined} aria-label={`Lâmina ${frame.position}`}>
+      <button type="button" data-frame-control="preview" className="studio-frame-grid-preview" onClick={onSelect}>
         {thumbUrl ? (
           <img src={thumbUrl} alt={`Arte da lâmina ${frame.position}`} />
         ) : (
@@ -81,12 +102,12 @@ function FrameGridCard({
         <div className="studio-frame-grid-controls">
           {onMove && (
             <>
-              <button type="button" className="studio-button-secondary" disabled={index === 0} aria-label={`Mover lâmina ${frame.position} para antes`} onClick={() => onMove(index, index - 1)}>←</button>
-              <button type="button" className="studio-button-secondary" disabled={index === total - 1} aria-label={`Mover lâmina ${frame.position} para depois`} onClick={() => onMove(index, index + 1)}>→</button>
+              <button type="button" data-frame-control="prev" className="studio-button-secondary" disabled={index === 0} aria-label={`Mover lâmina ${frame.position} para antes`} onClick={() => onMove(index, index - 1)}>←</button>
+              <button type="button" data-frame-control="next" className="studio-button-secondary" disabled={index === total - 1} aria-label={`Mover lâmina ${frame.position} para depois`} onClick={() => onMove(index, index + 1)}>→</button>
             </>
           )}
           {onRemove && total > minFrames && (
-            <button type="button" className="studio-button-secondary" aria-label={`Remover lâmina ${frame.position}`} onClick={onRemove}>×</button>
+            <button type="button" data-frame-control="remove" className="studio-button-secondary" aria-label={`Remover lâmina ${frame.position}`} onClick={onRemove}>×</button>
           )}
         </div>
       </div>
@@ -112,6 +133,7 @@ export default function StudioEditor({
   onGenerateRemainingFrames,
   canTriggerAI = false,
   hasLocalPreview = false,
+  approving = false,
   onEdit,
   onSetField,
   onRemoveField,
@@ -136,15 +158,16 @@ export default function StudioEditor({
   onRemoveFrame?: (frameId: string) => void;
   onReorderFrame?: (fromIndex: number, toIndex: number) => void;
   onRefineCopy?: () => void;
-  onGenerateRemainingFrames?: () => void;
+  onGenerateRemainingFrames?: (pendingPositions: readonly number[]) => void;
   canTriggerAI?: boolean;
   hasLocalPreview?: boolean;
+  approving?: boolean;
   onEdit?: (field: "headline" | "price" | "date" | "caption", value: string) => void;
   onSetField?: (field: CreativeField) => void;
   onRemoveField?: (id: string) => void;
   onMark?: (mark: NewMark) => void;
   onRemoveMark?: (id: string) => void;
-  onApprove?: () => void;
+  onApprove?: () => void | Promise<void>;
   onViewArt?: (image: Blob) => void;
   panels?: EditorPanel[];
   panelRequest?: { id: string; nonce: number } | null;
@@ -158,36 +181,73 @@ export default function StudioEditor({
     [openPanels, setOpenPanels] = useState<string[]>([]),
     [safeZones, setSafeZones] = useState(false),
     [gridView, setGridView] = useState(false),
-    [artSize, setArtSize] = useState<{ url: string; ratio: number } | null>(null);
+    [artSize, setArtSize] = useState<{ url: string; ratio: number } | null>(null),
+    [approvingLocal, setApprovingLocal] = useState(false);
 
   const orderedFrames = [...frames].sort((a, b) => a.position - b.position);
   const formatOption = postFormatOption(format);
   const isMultiFrame = formatOption.multiFrame && orderedFrames.length > 0;
   const activeFrame = isMultiFrame ? (orderedFrames.find(frame => frame.id === activeFrameId) ?? orderedFrames[0]) : null;
-  const displayedBlob = activeFrame
-    ? (frameBlobs[activeFrame.id] ?? (activeFrame.position === 1 ? base : null))
-    : base;
+  const displayedBlob = activeFrame ? frameImage(activeFrame, frameBlobs, base) : base;
   const url = useObjectUrl(displayedBlob);
   const artRatio = artSize?.url === url ? artSize.ratio : null;
-  const start = useRef<{ x: number; y: number } | null>(null);
+  const start = useRef<{ x: number; y: number; pointerId: number; previous: Region | null } | null>(null);
   const areaToggle = useRef<HTMLButtonElement>(null);
+  const gridRef = useRef<HTMLElement>(null);
+  const stripRef = useRef<HTMLDivElement>(null);
+  const gridCards = useRef(new Map<string, HTMLElement>());
+  const pendingGridFocus = useRef<PendingGridFocus | null>(null);
+  const frameOrderKey = orderedFrames.map(frame => frame.id).join("\0");
+  const approveLock = useRef(false);
+  const needsSave = Boolean(draft && (draft.dirty || hasLocalPreview || draft.baseVersion < 1));
+  const isApproved = Boolean(draft && !needsSave && draft.approval?.status === "approved");
+  const isApproving = approving || approvingLocal;
+  async function handleApprove() {
+    if (!onApprove || !draft || needsSave || isApproved || isApproving || approveLock.current) return;
+    approveLock.current = true;
+    setApprovingLocal(true);
+    try {
+      await onApprove();
+    } finally {
+      approveLock.current = false;
+      setApprovingLocal(false);
+    }
+  }
   const approvalHint = useId(), panelId = useId(), captionCountId = useId();
   const visibleMarks = activeFrame
     ? marks.filter(mark => !mark.frameId || mark.frameId === activeFrame.id)
     : marks;
   const anchorFrame = isMultiFrame ? orderedFrames[0] : null;
-  const anchorBlob = anchorFrame ? (frameBlobs[anchorFrame.id] ?? base) : null;
-  const remainingPendingCount = isMultiFrame
-    ? orderedFrames.slice(1).filter(item => !frameBlobs[item.id]).length
-    : 0;
+  const anchorBlob = anchorFrame ? frameImage(anchorFrame, frameBlobs, base) : null;
+  const pendingPositions = isMultiFrame
+    ? orderedFrames.slice(1).filter(frame => !frameBlobs[frame.id]).map(frame => frame.position)
+    : [];
 
   useEffect(() => {
     setAddedFields([]);
     setNewFieldLabel("");
     setError("");
     setGridView(false);
+    pendingGridFocus.current = null;
   }, [draft?.pieceId, draft?.baseVersion]);
   useEffect(() => {
+    if (!gridView) {
+      pendingGridFocus.current = null;
+      return;
+    }
+    const request = pendingGridFocus.current;
+    if (!request || request.previousOrder === frameOrderKey) return;
+    pendingGridFocus.current = null;
+    const active = document.activeElement;
+    if (active && active !== document.body && !gridRef.current?.contains(active)) return;
+    const ids = frameOrderKey ? frameOrderKey.split("\0") : [];
+    const targetId = gridCards.current.has(request.frameId)
+      ? request.frameId
+      : ids[Math.min(request.fallbackIndex, ids.length - 1)];
+    if (targetId) focusGridCardControl(gridCards.current.get(targetId), request.control);
+  }, [gridView, frameOrderKey]);
+  useEffect(() => {
+    start.current = null;
     setMode("select");
     setRegion(null);
     setNote("");
@@ -226,10 +286,11 @@ export default function StudioEditor({
     };
   }
   function down(event: PointerEvent<HTMLDivElement>) {
-    if (mode !== "area" || !event.isPrimary || event.button !== 0) return;
+    if (mode !== "area" || start.current || !event.isPrimary || event.button !== 0) return;
     event.currentTarget.setPointerCapture(event.pointerId);
-    start.current = point(event);
-    setRegion({ ...start.current, width: 0, height: 0 });
+    const origin = point(event);
+    start.current = { ...origin, pointerId: event.pointerId, previous: region };
+    setRegion({ ...origin, width: 0, height: 0 });
   }
   function move(event: PointerEvent<HTMLDivElement>) {
     if (!start.current || !event.currentTarget.hasPointerCapture(event.pointerId)) return;
@@ -246,6 +307,12 @@ export default function StudioEditor({
     if (!event.currentTarget.hasPointerCapture(event.pointerId)) return;
     move(event);
     start.current = null;
+  }
+  function interrupt(event: PointerEvent<HTMLDivElement> | TouchEvent<HTMLDivElement>) {
+    const drag = start.current;
+    if (!drag || ("pointerId" in event && event.pointerId !== drag.pointerId)) return;
+    start.current = null;
+    setRegion(drag.previous);
   }
   // ADR 0056: no estúdio guiado, a arte ocupa a altura disponível e os painéis abrem ao lado, sem rolar a criação.
   const allPanels: EditorPanel[] = [{ id: "texts", label: "Textos", title: "Editar textos, legenda e aprovação", className: "studio-post-inspector", content: null }, ...panels];
@@ -332,7 +399,7 @@ export default function StudioEditor({
       {wrapFrame(
         <div className="studio-frame-column">
           {gridView && isMultiFrame ? (
-            <section className="studio-frame-grid" aria-label="Grade de lâminas do post">
+            <section ref={gridRef} className="studio-frame-grid" aria-label="Grade de lâminas do post">
               {orderedFrames.map((item, index) => (
                 <FrameGridCard
                   key={item.id}
@@ -340,14 +407,37 @@ export default function StudioEditor({
                   index={index}
                   total={orderedFrames.length}
                   minFrames={formatOption.minFrames}
-                  blob={frameBlobs[item.id] ?? (item.position === 1 ? base : null)}
+                  blob={frameImage(item, frameBlobs, base)}
                   active={item.id === activeFrame?.id}
-                  onSelect={() => {
+                  cardRef={node => {
+                    if (node) gridCards.current.set(item.id, node);
+                    else gridCards.current.delete(item.id);
+                  }}
+                  onSelect={event => {
+                    if (!event.detail && event.currentTarget === document.activeElement)
+                      (stripRef.current?.children[index] as HTMLButtonElement | undefined)?.focus();
                     onSelectFrame?.(item.id);
                     setGridView(false);
                   }}
-                  onMove={onReorderFrame}
-                  onRemove={onRemoveFrame ? () => onRemoveFrame(item.id) : undefined}
+                  onMove={onReorderFrame ? (from, to) => {
+                    pendingGridFocus.current = {
+                      frameId: item.id,
+                      control: to < from ? "prev" : "next",
+                      previousOrder: frameOrderKey,
+                      fallbackIndex: to,
+                    };
+                    onReorderFrame(from, to);
+                  } : undefined}
+                  onRemove={onRemoveFrame ? () => {
+                    const neighbor = orderedFrames[index + 1] ?? orderedFrames[index - 1];
+                    pendingGridFocus.current = {
+                      frameId: neighbor?.id ?? "",
+                      control: "remove",
+                      previousOrder: frameOrderKey,
+                      fallbackIndex: Math.min(index, Math.max(0, orderedFrames.length - 2)),
+                    };
+                    onRemoveFrame(item.id);
+                  } : undefined}
                 />
               ))}
             </section>
@@ -393,7 +483,9 @@ export default function StudioEditor({
                     onPointerDown={down}
                     onPointerMove={move}
                     onPointerUp={finish}
-                    onLostPointerCapture={() => { start.current = null; }}
+                    onLostPointerCapture={interrupt}
+                    onPointerCancel={interrupt}
+                    onTouchCancel={interrupt}
                   >
                     {region && region.width > 0 && (
                       <div
@@ -426,12 +518,12 @@ export default function StudioEditor({
           )}
           {isMultiFrame && (
             <div className="studio-frame-strip" aria-label="Lâminas deste post">
-              <div className="studio-frame-strip-list">
+              <div ref={stripRef} className="studio-frame-strip-list">
                 {orderedFrames.map(item => (
                   <FrameThumb
                     key={item.id}
                     frame={item}
-                    blob={frameBlobs[item.id] ?? (item.position === 1 ? base : null)}
+                    blob={frameImage(item, frameBlobs, base)}
                     active={item.id === activeFrame?.id}
                     onSelect={() => {
                       onSelectFrame?.(item.id);
@@ -446,14 +538,14 @@ export default function StudioEditor({
                 )}
               </div>
               {draft.content.carouselPlan&&<p className="studio-hint">Ajuste a quantidade de lâminas no plano da conversa.</p>}
-              {anchorBlob && remainingPendingCount > 0 && onGenerateRemainingFrames && (
+              {anchorBlob && pendingPositions.length > 0 && onGenerateRemainingFrames && (
                 <button
                   type="button"
                   className="studio-button"
                   disabled={!canTriggerAI}
-                  onClick={onGenerateRemainingFrames}
+                  onClick={() => onGenerateRemainingFrames(pendingPositions)}
                 >
-                  Gerar demais lâminas ({remainingPendingCount})
+                  Gerar demais lâminas ({pendingPositions.length})
                 </button>
               )}
             </div>
@@ -642,6 +734,7 @@ export default function StudioEditor({
                   region.width < 0.01 || region.height < 0.01
                 }
                 onClick={() => {
+                  start.current = null;
                   onMark?.({
                     ...region,
                     kind: "area",
@@ -678,7 +771,16 @@ export default function StudioEditor({
                   <button
                     type="button"
                     aria-label={`Remover marcação ${index + 1}`}
-                    onClick={() => onRemoveMark?.(mark.id)}
+                    onClick={({ currentTarget }) => {
+                      if (!onRemoveMark) return;
+                      const document = currentTarget.ownerDocument;
+                      if (document.activeElement === currentTarget) {
+                        const row = currentTarget.closest("li");
+                        const neighbor = row?.nextElementSibling ?? row?.previousElementSibling;
+                        (neighbor?.querySelector("button") ?? document.getElementById(`${panelId}-texts-toggle`))?.focus();
+                      }
+                      onRemoveMark(mark.id);
+                    }}
                   >
                     Remover marcação
                   </button>
@@ -690,15 +792,15 @@ export default function StudioEditor({
         <div className="studio-editor-actions">
           <button
             type="button"
-            disabled={draft.dirty || hasLocalPreview || draft.baseVersion < 1}
-            aria-describedby={draft.dirty || hasLocalPreview || draft.baseVersion < 1 ? approvalHint : undefined}
-            onClick={() => onApprove?.()}
+            disabled={isApproving || needsSave || isApproved}
+            aria-describedby={needsSave ? approvalHint : undefined}
+            onClick={() => { void handleApprove(); }}
           >
-            Aprovar esta versão
+            {isApproving ? "Aprovando…" : isApproved ? "★ Aprovada" : "Aprovar esta versão"}
           </button>
         </div>
         {draft.approval?.status === "approved" && draft.approval.kind === "inherited" && <p className="studio-hint">Aprovação herdada da versão {draft.approval.sourceVersion}. Esta herança não representa uma nova revisão humana.</p>}
-        {(draft.dirty || hasLocalPreview || draft.baseVersion < 1) && (
+        {needsSave && (
           <p id={approvalHint} className="studio-hint">Salve a versão para aprovar este post.</p>
         )}
         {error && <p role="alert">{error}</p>}

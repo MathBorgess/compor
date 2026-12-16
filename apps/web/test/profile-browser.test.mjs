@@ -10,7 +10,7 @@ const browserPath=process.env.BROWSER_EXECUTABLE_PATH;
 const id=n=>`00000000-0000-4000-8000-${String(n).padStart(12,'0')}`;
 const alice=id(1),bob=id(2),project=id(3),at='2026-11-16T15:00:00.000Z';
 const pageData={userId:alice,projects:[{id:project,title:'Café Aurora',deletedAt:at}],signals:[{kind:'reference',id:id(5),projectId:project,pieceId:null,action:'comment',comment:'Prefiro a luz suave da manhã.',supersedes:null,createdAt:at,originUrl:'https://www.pinterest.com/pin/123/',title:'Café com luz natural'}],nextOffset:null,limitedSources:[]};
-const source=`
+const source=referenceOnboardingEnabled=>`
 import {StrictMode,useState} from 'react';
 import {createRoot} from 'react-dom/client';
 import StudioProfile from './studio/studio-profile.tsx';
@@ -26,11 +26,11 @@ for(const [userId,statement] of [['${alice}','Contraste suave'],['${bob}','Crit�
  await storage.save(state,{expectedRevision:null});
 }
 storage.close();
-function Screen(){const [open,setOpen]=useState(false);return <><button type="button" onClick={()=>setOpen(true)}>Seu perfil</button>{open&&<StudioProfile userId="${alice}" isAuthenticated={()=>true} onClose={()=>setOpen(false)}/>}</>;}
+function Screen(){const [open,setOpen]=useState(false);return <><button type="button" onClick={()=>setOpen(true)}>Seu perfil</button>{open&&<StudioProfile userId="${alice}" isAuthenticated={()=>true} onClose={()=>setOpen(false)} referenceOnboardingEnabled={${referenceOnboardingEnabled}}/>}</>;}
 createRoot(document.getElementById('root')).render(<StrictMode><Screen/></StrictMode>);`;
 
-async function fixture(t,viewport={width:1100,height:850}) {
-  const result=await build({stdin:{contents:source,loader:'jsx',resolveDir:fileURLToPath(new URL('../',import.meta.url))},bundle:true,write:false,format:'esm',platform:'browser',target:'es2022',jsx:'automatic',outdir:'/tmp/compor-profile-test',external:['/studio/*'],define:{'process.env.NODE_ENV':'"test"'}});
+async function fixture(t,viewport={width:1100,height:850},referenceOnboardingEnabled=false) {
+  const result=await build({stdin:{contents:source(referenceOnboardingEnabled),loader:'jsx',resolveDir:fileURLToPath(new URL('../',import.meta.url))},bundle:true,write:false,format:'esm',platform:'browser',target:'es2022',jsx:'automatic',outdir:'/tmp/compor-profile-test',external:['/studio/*'],define:{'process.env.NODE_ENV':'"test"'}});
   const script=result.outputFiles.find(file=>file.path.endsWith('.js')).text,css=result.outputFiles.find(file=>file.path.endsWith('.css'))?.text??'';
   const server=createServer((req,res)=>{
     if(req.url==='/fixture.js'){res.setHeader('content-type','text/javascript');res.end(script);}
@@ -45,6 +45,30 @@ async function fixture(t,viewport={width:1100,height:850}) {
   return {page,origin:`http://127.0.0.1:${server.address().port}`};
 }
 const options={skip:!browserPath||!existsSync(browserPath),timeout:30000};
+
+test('perfil fecha e reabre Fontes e SOUL sem fechar o diálogo',options,async t=>{
+  const {page,origin}=await fixture(t,undefined,true);
+  await page.route('**/api/profile',route=>route.fulfill({json:pageData}));
+  await page.route('**/api/reference-onboarding',route=>route.fulfill({json:{
+    needsOnboarding:true,nextStep:'connect_provider',activeConnections:[],approvedCollections:0,analyzableItems:0,
+    soulDraft:null,activeSoul:null,connectUrl:`${origin}/`,
+  }}));
+  await page.goto(origin);
+  await page.getByRole('button',{name:'Seu perfil',exact:true}).click();
+  const dialog=page.getByRole('dialog',{name:'Seu perfil'});
+  const summary=dialog.getByText('Fontes e SOUL',{exact:true});
+  const disclosure=summary.locator('..');
+  const sourceButton=dialog.getByRole('button',{name:'Conectar Pinterest Business'});
+  assert.equal(await disclosure.evaluate(element=>element.open),false);
+  await summary.click();
+  await sourceButton.waitFor();
+  await dialog.getByRole('button',{name:'Fechar fontes e SOUL'}).click();
+  const remainedOpen=await disclosure.evaluate(element=>element.open);
+  if(remainedOpen)await summary.click();
+  await summary.click();
+  await sourceButton.waitFor();
+  assert.equal(remainedOpen,false,'Fechar fontes e SOUL deve recolher a seção');
+});
 
 test('perfil consulta projeto excluído e critérios locais sem expor outra conta',options,async t=>{
   const {page,origin}=await fixture(t,{width:320,height:780});let calls=0;
@@ -64,6 +88,33 @@ test('perfil consulta projeto excluído e critérios locais sem expor outra cont
   const previousReads=calls;
   await page.keyboard.press('Escape');await dialog.waitFor({state:'hidden'});assert.equal(await open.evaluate(element=>element===document.activeElement),true);
   await open.click();await page.getByText('Excluído da lista',{exact:true}).waitFor();assert.ok(calls>previousReads,'reabrir o perfil consulta novamente a conta');
+});
+
+test('perfil mantém a ordem e o projeto dos sinais ao carregar mais projetos',options,async t=>{
+  const {page,origin}=await fixture(t);
+  const second=id(10),empty=id(11),firstSignal=pageData.signals[0];
+  const correction={...firstSignal,id:id(6),supersedes:firstSignal.id};
+  const generated={kind:'generated',id:firstSignal.id,projectId:second,pieceId:null,action:'selected',comment:'',supersedes:null,createdAt:at,imageId:id(12)};
+  await page.route('**/api/profile',route=>route.fulfill({json:route.request().postDataJSON().offset===0
+    ?{...pageData,signals:[firstSignal,correction],nextOffset:25}
+    :{...pageData,projects:[{id:second,title:'Segundo projeto',deletedAt:null},{id:empty,title:'Sem sinais',deletedAt:null}],
+      signals:[generated,{...firstSignal,title:'Café atualizado'}]}}));
+  await page.goto(origin);
+  await page.getByRole('button',{name:'Seu perfil',exact:true}).click();
+  const dialog=page.getByRole('dialog',{name:'Seu perfil'});
+  const firstRow=dialog.locator(`[data-project-id="${project}"]`);
+  await firstRow.locator('summary').first().click();
+  await firstRow.getByText('Contraste suave',{exact:true}).waitFor();
+  await dialog.getByRole('button',{name:'Carregar mais projetos',exact:true}).click();
+  const secondRow=dialog.locator(`[data-project-id="${second}"]`);
+  await secondRow.locator('summary').click();
+  await secondRow.getByText('Nenhum critério salvo neste navegador para este projeto.',{exact:true}).waitFor();
+  assert.deepEqual(await firstRow.locator('[data-signal-id]').evaluateAll(rows=>rows.map(row=>row.dataset.signalId)),[firstSignal.id,correction.id]);
+  assert.equal(await firstRow.getByText('Café atualizado',{exact:true}).isVisible(),true);
+  assert.equal(await firstRow.getByText('Registro corrigido depois',{exact:true}).isVisible(),true);
+  assert.deepEqual(await secondRow.locator('[data-signal-id]').evaluateAll(rows=>rows.map(row=>row.dataset.signalId)),[generated.id]);
+  await dialog.getByText('Sem sinais',{exact:true}).click();
+  assert.equal(await dialog.getByText('Nenhuma escolha ou comentário registrado neste projeto.',{exact:true}).isVisible(),true);
 });
 
 test('falha e resposta de outra conta nunca aparecem como perfil vazio ou próprio',options,async t=>{

@@ -1,3 +1,5 @@
+import { isUuidText as uuid } from '@compor/agents-api/uuid-text';
+
 export type ActiveStudioImageHold = {
   screen: 'running_with_lease' | 'result_unknown';
   projectId: string;
@@ -13,9 +15,6 @@ export type StudioImageHold = { screen: 'none' } | ActiveStudioImageHold;
 export type StudioAttemptOrigin = { projectId: string; pieceId: string | null };
 export type PostAttemptInspection = 'running' | 'action_required' | 'completed' | 'failed' | 'quality_held' | 'unknown' | 'unavailable';
 export type StudioPostRecovery = { inspect: (requestId: string) => Promise<PostAttemptInspection> };
-
-const uuid = (value: unknown): value is string =>
-  typeof value === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value);
 
 export async function readStudioImageHold(projectId: string, fetchImpl: typeof fetch = fetch, signal?: AbortSignal): Promise<StudioImageHold | null> {
   if (!uuid(projectId)) return null;

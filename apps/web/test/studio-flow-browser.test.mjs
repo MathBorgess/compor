@@ -175,6 +175,66 @@ test('Marcar área usa os pixels da imagem 16:9 dentro do post 4:5', {skip:!exis
  assert.equal(Number(await page.getByLabel('Posição vertical',{exact:true}).inputValue()),0.25,'um arrasto iniciado na margem não substitui a seleção');
 });
 
+test('Interromper o arrasto em Marcar área restaura a seleção anterior', {skip:!existsSync(browserPath), timeout:90000}, async t => {
+ const {page,origin}=await app(t);
+ await page.goto(origin);
+ await page.getByRole('button',{name:'Projeto sintético Abrir projeto',exact:true}).click();
+ await page.getByRole('button',{name:'Criar novo post',exact:true}).click();
+ await openEditor(page);
+ const png=await page.evaluate(()=>document.createElement('canvas').toDataURL('image/png').split(',')[1]);
+ await chooseFiles(page,'Imagem-base PNG ou JPEG',{name:'post.png',mimeType:'image/png',buffer:Buffer.from(png,'base64')});
+ await page.getByRole('img',{name:'Arte integral da versão selecionada',exact:true}).evaluate(image=>image.decode());
+ await page.getByRole('button',{name:'Marcar área',exact:true}).click();
+ const area=page.locator('.studio-area-image');
+ const selection=area.locator('.studio-area-mark:not(.saved)');
+ const {x,y,width,height}=await area.boundingBox();
+ const move=(left,top)=>page.mouse.move(x+left*width,y+top*height);
+ const beginDrag=async()=>{
+  await move(0.6,0.6);
+  await page.mouse.down();
+  await move(0.9,0.9);
+ };
+ await area.evaluate(element=>{
+  element.addEventListener('pointerdown',event=>{element.dataset.pointerId=event.pointerId;});
+ });
+ await move(0.2,0.2);
+ await page.mouse.down();
+ await move(0.5,0.5);
+ await page.mouse.up();
+ const previous=await selection.getAttribute('style');
+ const note=page.getByLabel('O que deve mudar nesta área?');
+ await note.fill('Manter a área escolhida');
+
+ for(const event of ['lostpointercapture','pointercancel','touchcancel']){
+  await t.test(event,async()=>{
+   await beginDrag();
+   try{
+    assert.notEqual(await selection.getAttribute('style'),previous,'o arrasto desenha uma seleção provisória');
+    await area.evaluate((element,type)=>{
+     const pointerId=Number(element.dataset.pointerId);
+     if(type==='lostpointercapture') element.releasePointerCapture(pointerId);
+     else if(type==='pointercancel') element.dispatchEvent(new PointerEvent(type,{bubbles:true,pointerId}));
+     else element.dispatchEvent(new TouchEvent(type,{bubbles:true}));
+    },event);
+    await move(0.8,0.8);
+    assert.equal(await selection.getAttribute('style'),previous,'a seleção anterior volta sem pointerup');
+    assert.equal(await note.inputValue(),'Manter a área escolhida');
+   }finally{
+    await page.mouse.up();
+   }
+  });
+ }
+ await page.getByRole('button',{name:'Adicionar ao pedido',exact:true}).click();
+ const {marks:[mark]}=await eventually(()=>stored(page),value=>value?.marks?.length===1);
+ assert.ok(Math.abs(mark.x-0.2)<0.01 && Math.abs(mark.y-0.2)<0.01,'o pedido registra a área original, não a provisória');
+ await beginDrag();
+ await area.evaluate(element=>element.releasePointerCapture(Number(element.dataset.pointerId)));
+ await move(0.8,0.8);
+ assert.equal(await selection.count(),0,'sem seleção anterior, a área provisória desaparece');
+ assert.equal(await page.getByRole('button',{name:'Adicionar ao pedido',exact:true}).count(),0);
+ await page.mouse.up();
+});
+
 for (const [action, label] of [['toggle', 'Marcar área'], ['cancel', 'Cancelar']]) {
  test(`Seleção de área descarta o rascunho via ${label}, sem remover marcações salvas`, {skip:!existsSync(browserPath), timeout:90000}, async t => {
   const {page,origin}=await app(t);
@@ -229,6 +289,60 @@ for (const [action, label] of [['toggle', 'Marcar área'], ['cancel', 'Cancelar'
   assert.equal(Number(await page.getByLabel('Posição horizontal',{exact:true}).inputValue()),0.25);
  });
 }
+
+test('Remover marcações pelo teclado preserva o foco no editor', {skip:!existsSync(browserPath),timeout:90000},async t=>{
+ const {page,origin}=await app(t);
+ await page.goto(origin);
+ await page.getByRole('button',{name:'Projeto sintético Abrir projeto',exact:true}).click();
+ await page.getByRole('button',{name:'Criar novo post',exact:true}).click();
+ await openEditor(page);
+ const png=await page.evaluate(()=>{
+  const canvas=document.createElement('canvas');
+  canvas.width=canvas.height=128;
+  const context=canvas.getContext('2d');
+  context.fillStyle='#2244aa';context.fillRect(0,0,128,128);
+  return canvas.toDataURL().split(',')[1];
+ });
+ await chooseFiles(page,'Imagem-base PNG ou JPEG',{name:'artwork.png',mimeType:'image/png',buffer:Buffer.from(png,'base64')});
+ await page.getByRole('img',{name:'Arte integral da versão selecionada',exact:true}).waitFor();
+ const frame=page.getByLabel('Arte integral do post',{exact:true});
+ await page.getByRole('button',{name:'Marcar área',exact:true}).click();
+ for(const note of ['Primeira área','Área vizinha','Última área','Área extra']){
+  await frame.scrollIntoViewIfNeeded();
+  const rect=await frame.boundingBox();
+  await page.mouse.move(rect.x+40,rect.y+rect.height*0.2);
+  await page.mouse.down();
+  await page.mouse.move(rect.x+140,rect.y+150,{steps:4});
+  await page.mouse.up();
+  await page.getByLabel('O que deve mudar nesta área?',{exact:true}).fill(note);
+  await page.getByRole('button',{name:'Adicionar ao pedido',exact:true}).click();
+ }
+ const markList=page.getByRole('region',{name:'Marcações deste post',exact:true});
+ const remove=note=>markList.getByRole('listitem').filter({hasText:note}).getByRole('button');
+ const texts=page.getByRole('button',{name:'Textos',exact:true});
+
+ await texts.focus();
+ await remove('Área extra').evaluate(button=>button.click());
+ await markList.getByText('Área extra',{exact:true}).waitFor({state:'detached'});
+ assert.equal(await texts.evaluate(button=>button===document.activeElement),true,'uma remoção sem foco não rouba o foco');
+
+ const focused=[];
+ for(const note of ['Primeira área','Última área','Área vizinha']){
+  const button=remove(note);
+  await button.focus();
+  await page.keyboard.press('Enter');
+  await button.waitFor({state:'detached'});
+  focused.push(await page.evaluate(()=>{
+   const active=document.activeElement;
+   return {tag:active.tagName,label:active.getAttribute('aria-label')??(active.tagName==='BUTTON'?active.textContent.trim():null),note:active.closest('li')?.querySelector('p')?.textContent??null};
+  }));
+ }
+ assert.deepEqual(focused,[
+  {tag:'BUTTON',label:'Remover marcação 1',note:'Área vizinha'},
+  {tag:'BUTTON',label:'Remover marcação 1',note:'Área vizinha'},
+  {tag:'BUTTON',label:'Textos',note:null},
+ ],'a primeira e a última marcação focam a vizinha, e a lista vazia foca Textos');
+});
 
 test('Workspace preserva conversa, marcações e referências e exporta a arte integral sem chamada paga', {skip:!existsSync(browserPath),timeout:90000},async t=>{
  const {page,origin,session,errors,external,calls,revokedImages}=await app(t);
@@ -363,6 +477,39 @@ test('Workspace preserva conversa, marcações e referências e exporta a arte i
  assert.deepEqual(external,[]);assert.deepEqual(errors,[]);
  assert.deepEqual(revokedImages,[],'switching versions, references and previews never revokes a URL still rendered by an image');
  await page.getByRole('button',{name:'Todos os projetos',exact:true}).click();await page.waitForFunction(()=>window.liveObjectUrls.size===0);
+});
+
+test('Remover lâmina descarta as marcações dessa lâmina do pedido e do contador', {skip:!existsSync(browserPath),timeout:90000},async t=>{
+ const {page,origin,errors,external}=await app(t);
+ await page.goto(origin);await page.getByRole('button',{name:'Projeto sintético Abrir projeto',exact:true}).click();await page.getByRole('button',{name:'Criar novo post',exact:true}).click();await openEditor(page);
+ await page.getByRole('button',{name:'Configurações do Post',exact:true}).click();
+ const settings=page.getByRole('dialog',{name:'Configurações do Post',exact:true});
+ await settings.getByRole('button',{name:/^Carrossel/}).click();
+ await settings.getByRole('button',{name:'Fechar configurações do post',exact:true}).click();
+ const strip=page.getByLabel('Lâminas deste post',{exact:true});
+ await strip.getByRole('button',{name:/^2\. /}).click();
+ await page.getByLabel('Arte da lâmina 2 de 5',{exact:true}).waitFor();
+ const png=await page.evaluate(()=>{const c=document.createElement('canvas');c.width=128;c.height=160;const ctx=c.getContext('2d');ctx.fillStyle='#2244aa';ctx.fillRect(0,0,128,160);return c.toDataURL('image/png').split(',')[1];});
+ await chooseFiles(page,'Imagem-base PNG ou JPEG',{name:'lamina-2.png',mimeType:'image/png',buffer:Buffer.from(png,'base64')});
+ const frame=page.getByLabel('Arte da lâmina 2 de 5',{exact:true});
+ await frame.locator('img').waitFor();
+ await page.getByRole('button',{name:'Marcar área',exact:true}).click();
+ const rect=await frame.boundingBox();
+ await page.mouse.move(rect.x+rect.width*0.2,rect.y+rect.height*0.2);await page.mouse.down();await page.mouse.move(rect.x+rect.width*0.6,rect.y+rect.height*0.5,{steps:4});await page.mouse.up();
+ await page.getByLabel('O que deve mudar nesta área?',{exact:true}).fill('Clarear o fundo da lâmina 2');
+ await page.getByRole('button',{name:'Adicionar ao pedido',exact:true}).click();
+ const counter=page.getByRole('region',{name:'Conversa deste post',exact:true}).getByText(/marcações no post$/);
+ const removed=await eventually(()=>stored(page),value=>value?.marks?.length===1);
+ assert.match(await counter.textContent(),/· 1 marcações no post$/);
+
+ await page.getByRole('button',{name:'Ver grade (5)',exact:true}).click();
+ await page.getByRole('button',{name:'Remover lâmina 2',exact:true}).click();
+ await page.getByRole('button',{name:'Ver grade (4)',exact:true}).waitFor();
+ const state=await eventually(()=>stored(page),value=>value?.drafts?.[0]?.content.frames?.length===4);
+ assert.equal(state.drafts[0].content.frames.some(item=>item.id===removed.marks[0].frameId),false);
+ assert.deepEqual(state.marks,[],'a marcação da lâmina removida não fica órfã no estado enviado ao modelo');
+ assert.match(await counter.textContent(),/· 0 marcações no post$/);
+ assert.deepEqual(errors,[]);assert.deepEqual(external,[]);
 });
 
 test('Revisão mostra o link para cópia manual quando o navegador bloqueia a área de transferência', {skip:!existsSync(browserPath),timeout:60000},async t=>{

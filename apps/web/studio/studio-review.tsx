@@ -1,6 +1,6 @@
 "use client";
 
-import { useId, useLayoutEffect, useRef, useState } from "react";
+import { useId, useLayoutEffect, useState } from "react";
 import type { PieceFrame, PostFormat, StudioDraft } from "../lib/studio-domain";
 import { createStudioZip } from '../lib/studio-zip';
 import { composeStudioPng } from "../lib/studio-compose";
@@ -10,8 +10,9 @@ import ReviewArtPreview from "./review-art-preview";
 import StudioCaptionCount from './studio-caption-count';
 import { errorMessage } from "./studio-ui-types";
 import { useObjectUrl } from './use-object-url.ts';
+import { useReviewExportSession } from "./use-review-export-session";
 
-const EMPTY_LIST: readonly never[] = [];
+const EMPTY_FRAMES: readonly PieceFrame[] = [];
 const EMPTY_FRAME_BLOBS: Readonly<Record<string, Blob>> = {};
 
 function sanitizeFileBase(title: string) {
@@ -65,16 +66,17 @@ function FrameReviewCard({
 }
 
 export type ConfirmedFactItem = { id: string; label: string; value: string };
+const EMPTY_FACTS: readonly ConfirmedFactItem[] = [];
 
 export default function StudioReview({
   title,
   downloadTitle = title,
   postUrl,
-  confirmedFacts = EMPTY_LIST,
+  confirmedFacts = EMPTY_FACTS,
   draft,
   base,
   format = 'single',
-  frames = EMPTY_LIST,
+  frames = EMPTY_FRAMES,
   frameBlobs = EMPTY_FRAME_BLOBS,
   saving = false,
   composing = false,
@@ -103,25 +105,26 @@ export default function StudioReview({
   onSave?: () => void;
   onApprove?: () => void;
 }) {
-  const [busy, setBusy] = useState(false);
   const [downloaded, setDownloaded] = useState(false);
   const [copied, setCopied] = useState(false);
   const [linkCopyStatus, setLinkCopyStatus] = useState<'copied' | 'manual' | null>(null);
   const [postedLocal, setPostedLocal] = useState(false);
   const [editingCaption,setEditingCaption]=useState(false);
-  const controlsBusy=busy||saving||composing||uploadingArt;
   const [notice, setNotice] = useState("");
-  const generation = useRef(0);
-  const locked = useRef(false);
   const url = useObjectUrl(base);
   const availabilityId = useId();
+  const captionCountId = useId();
   const orderedFrames = [...frames].sort((a, b) => a.position - b.position);
   const frameExportKey = JSON.stringify(orderedFrames.map(({id, position, assetId}) => [id, position, assetId]));
   const exportFrameBlobs = Object.keys(frameBlobs).length > 0 ? frameBlobs : EMPTY_FRAME_BLOBS;
-  const [isCarousel, isMultiFrame, governed, render, reviewFrames, availableFrames] = frameArt(format, orderedFrames, frameBlobs, base, draft?.content);
+  const [isCarousel, isMultiFrame, governed, render, artFrames] = frameArt(format, orderedFrames, frameBlobs, base, draft?.content);
   const extension = governed ? 'jpg' : 'png';
-  const completeCarousel = isCarousel && availableFrames.length === orderedFrames.length;
-  const coverUrl = useObjectUrl(isCarousel ? reviewFrames.find(([frame]) => frame.position === 1)?.[1] ?? null : null);
+  const reviewFrames = artFrames.map(([frame, blob]) => ({frame, blob}));
+  const availableFrames = reviewFrames.filter((entry): entry is { frame: PieceFrame; blob: Blob } => entry.blob !== null);
+  const missingPositions = reviewFrames.filter(({blob}) => !blob).map(({frame}) => frame.position);
+  const partialCollection = format === 'collection' && availableFrames.length > 0 && missingPositions.length > 0;
+  const completeCarousel = isCarousel && missingPositions.length === 0;
+  const coverUrl = useObjectUrl(isCarousel ? reviewFrames.find(({frame}) => frame.position === 1)?.blob ?? null : null);
   const formatOption = postFormatOption(format);
   const caption = draft?.content.caption ?? '';
   const paragraphCount = caption ? caption.split(/\n\s*\n/).map(block => block.trim()).filter(Boolean).length : 0;
@@ -136,19 +139,19 @@ export default function StudioReview({
     setEditingCaption(false);
   }, [draft?.pieceId, draft?.baseVersion]);
 
-  useLayoutEffect(() => {
-    generation.current++;
-    locked.current = false;
-    setBusy(false);
+  const { busy, capture, tryStart } = useReviewExportSession({
+    base, pieceId: draft?.pieceId, baseVersion: draft?.baseVersion, downloadTitle, format,
+    frameExportKey, exportFrameBlobs, extension, planSha256: render?.planSha256, postUrl,
+  }, () => {
     setDownloaded(false);
     setCopied(false);
     setLinkCopyStatus(null);
     setNotice("");
-    return () => { generation.current++; };
-  }, [base, draft?.pieceId, draft?.baseVersion, downloadTitle, format, frameExportKey, exportFrameBlobs, extension, render?.planSha256, postUrl]);
+  });
+  const controlsBusy=busy||saving||composing||uploadingArt;
 
-  function triggerDownload(file: Blob, filename: string, current: number) {
-    if (current !== generation.current) return false;
+  function triggerDownload(file: Blob, filename: string, isCurrent: () => boolean) {
+    if (!isCurrent()) return false;
     const object = URL.createObjectURL(file);
     const anchor = document.createElement("a");
     anchor.href = object;
@@ -158,54 +161,66 @@ export default function StudioReview({
     return true;
   }
 
-  async function exportArt(prepare: (current: number, isCurrent: () => boolean) => Promise<void>, progress = "") {
-    if (locked.current) return;
-    const current = generation.current;
-    const isCurrent = () => current === generation.current;
-    locked.current = true;
-    setBusy(true);
-    setNotice(progress);
+  async function exportArt(prepare: (isCurrent: () => boolean) => Promise<void>, message = "") {
+    const session = tryStart();
+    if (!session) return;
+    setNotice(message);
     try {
-      await prepare(current, isCurrent);
+      await prepare(session.isCurrent);
     } catch (error) {
-      if (isCurrent()) setNotice(errorMessage(error));
+      if (session.isCurrent()) setNotice(errorMessage(error));
     } finally {
-      if (isCurrent()) { locked.current = false; setBusy(false); }
+      session.release();
     }
   }
 
-  async function downloadFrame(frame: PieceFrame, blob: Blob) {
-    if (!draft) return;
-    await exportArt(async current => {
-      const file = governed ? blob : await composeStudioPng({ base: blob });
-      triggerDownload(file, frameFilename(fileBase, frame.position, extension), current);
+  function download(prepared?: Blob) {
+    if (!base || !draft) return;
+    return exportArt(async isCurrent => {
+      if (triggerDownload(prepared ?? await composeStudioPng({ base }), `${fileBase}.png`, isCurrent)) {
+        setDownloaded(true);
+        setNotice("Arte baixada.");
+      }
     });
   }
 
-  async function download(prepared?: Blob) {
-    if (!draft || (isMultiFrame ? !availableFrames.length : !base)) return;
-    await exportArt(async (current, isCurrent) => {
-      if (isMultiFrame) {
-        for (const [frame, blob] of availableFrames) {
-          if (!triggerDownload(await composeStudioPng({ base: blob }), frameFilename(fileBase, frame.position), current)) return;
-        }
-      } else if (base && !triggerDownload(prepared ?? await composeStudioPng({ base }), `${fileBase}.png`, current)) {
-        return;
+  function downloadFrame(frame: PieceFrame, blob: Blob) {
+    if (!draft) return;
+    return exportArt(async isCurrent => {
+      const file = governed ? blob : await composeStudioPng({ base: blob });
+      if (triggerDownload(file, frameFilename(fileBase, frame.position, extension), isCurrent)) {
+        setDownloaded(true);
+        setNotice(`Lâmina ${frame.position} baixada.`);
+      }
+    });
+  }
+
+  function downloadAllFrames() {
+    if (!draft || !availableFrames.length) return;
+    return exportArt(async isCurrent => {
+      const entries = [];
+      for (const { frame, blob } of availableFrames) {
+        if (!isCurrent()) return;
+        const file = await composeStudioPng({ base: blob }).catch(() => {
+          throw new Error(`Não foi possível preparar a foto ${frame.position} de ${orderedFrames.length}. Nenhum download foi iniciado.`);
+        });
+        entries.push({ file, name: frameFilename(fileBase, frame.position) });
+      }
+      for (const { file, name } of entries) {
+        if (!triggerDownload(file, name, isCurrent)) return;
       }
       if (isCurrent()) {
         setDownloaded(true);
-        setNotice(isMultiFrame
-          ? `${availableFrames.length} ${availableFrames.length === 1 ? 'lâmina preparada' : 'lâminas preparadas'} para download em ordem.`
-          : "Arte baixada.");
+        setNotice(`${availableFrames.length} ${availableFrames.length === 1 ? 'lâmina preparada' : 'lâminas preparadas'} para download em ordem.`);
       }
     });
   }
 
-  async function downloadCarousel() {
+  function downloadCarousel() {
     if (!draft || !completeCarousel || saving) return;
-    await exportArt(async (current, isCurrent) => {
+    return exportArt(async isCurrent => {
       const entries = [];
-      for (const [frame, blob] of availableFrames) {
+      for (const {frame, blob} of availableFrames) {
         if (!isCurrent()) return;
         entries.push({name: frameFilename(fileBase, frame.position, extension), file: governed ? blob : await composeStudioPng({base: blob})});
       }
@@ -215,52 +230,57 @@ export default function StudioReview({
         entries.push({name:'alt-text.json',file:new Blob([JSON.stringify(alt,null,2)+'\n'],{type:'application/json'})});
       }
       const archive = await createStudioZip(entries, isCurrent);
-      if (archive && triggerDownload(archive, `${fileBase}.zip`, current)) {
+      if (archive && triggerDownload(archive, `${fileBase}.zip`, isCurrent)) {
         setDownloaded(true);
         setNotice('Download do ZIP iniciado.');
       }
     }, 'Preparando ZIP…');
   }
 
-  async function copyText(text: string, link = false) {
-    const current = generation.current;
-    let success = true;
+  async function copyText(link: boolean) {
+    const text = link ? postUrl : caption;
+    if (text === undefined || (link && !text)) return;
+    const isCurrent = capture();
     try {
       await navigator.clipboard.writeText(text);
+      if (isCurrent()) {
+        if (link) setLinkCopyStatus('copied');
+        else setCopied(true);
+        setNotice(link ? "Link do post copiado." : "Legenda copiada.");
+      }
     } catch {
-      success = false;
+      if (isCurrent()) {
+        if (link) setLinkCopyStatus('manual');
+        setNotice(link ? "Selecione e copie o link do post manualmente." : "Selecione e copie a legenda manualmente.");
+      }
     }
-    if (current !== generation.current) return;
-    if (link) setLinkCopyStatus(success ? 'copied' : 'manual');
-    else if (success) setCopied(true);
-    setNotice(link
-      ? success ? "Link do post copiado." : "Selecione e copie o link do post manualmente."
-      : success ? "Legenda copiada." : "Selecione e copie a legenda manualmente.");
   }
 
   async function shareNative() {
     if (!base || !draft || !canNativeShare) return;
+    const session = tryStart();
+    if (!session) return;
+    const { isCurrent, release } = session;
     let prepared: Blob | undefined;
-    let fallback = false;
-    await exportArt(async (_, isCurrent) => {
-      try {
-        prepared = await composeStudioPng({ base });
+    setNotice("");
+    try {
+      prepared = await composeStudioPng({ base });
+      if (!isCurrent()) return;
+      const file = new File([prepared], `${fileBase}.png`, { type: 'image/png' });
+      if (navigator.canShare?.({ files: [file] })) {
+        await navigator.share({ files: [file], title: downloadTitle, text: caption });
         if (!isCurrent()) return;
-        const file = new File([prepared], `${fileBase}.png`, { type: 'image/png' });
-        if (navigator.canShare?.({ files: [file] })) {
-          await navigator.share({ files: [file], title: downloadTitle, text: caption });
-          if (!isCurrent()) return;
-          setDownloaded(true);
-          if (caption) setCopied(true);
-          setNotice("Arte compartilhada.");
-          return;
-        }
-      } catch (error) {
-        if (error instanceof DOMException && error.name === 'AbortError') return;
+        setDownloaded(true);
+        if (caption) setCopied(true);
+        setNotice("Arte compartilhada.");
+        return;
       }
-      fallback = isCurrent();
-    });
-    if (fallback) await download(prepared);
+    } catch (error) {
+      if (error instanceof DOMException && error.name === 'AbortError') return;
+    } finally {
+      release();
+    }
+    if (isCurrent()) await download(prepared);
   }
 
   const statusBadge = postedLocal
@@ -270,12 +290,6 @@ export default function StudioReview({
       : isSaved
         ? `Salvo · v${draft?.baseVersion}`
         : 'Em criação';
-  const downloadDisabled = isCarousel ? controlsBusy || !completeCarousel
-    : busy || (isMultiFrame ? !availableFrames.length : !base);
-  const downloadLabel = isCarousel ? "Baixar carrossel em ZIP" : busy ? "Preparando…"
-    : isMultiFrame ? `Baixar todas (${availableFrames.length} PNGs)` : "Baixar PNG";
-  const missingPositions = isCarousel && !completeCarousel
-    ? reviewFrames.flatMap(([frame, blob]) => blob ? [] : [frame.position]) : [];
 
   return (
     <section className="studio-review-kit" aria-label="Arte e legenda do projeto">
@@ -293,13 +307,9 @@ export default function StudioReview({
         </span>
       </div>
       <ol className="studio-review-checklist" aria-label="Passos do kit para postar">
-        {([
-          [isSaved, `Salvo na nuvem · v${draft?.baseVersion} ✓`, hasLocalPreview ? 'Nova imagem local ainda não salva' : 'Rascunho local'],
-          [downloaded, 'Arte baixada ✓', 'Baixar arte'],
-          [copied, 'Legenda copiada ✓', 'Copiar legenda'],
-        ] as const).map(([done, complete, pending], index) => (
-          <li key={pending} data-done={String(done)}>{index + 1}. {done ? complete : pending}</li>
-        ))}
+        <li data-done={isSaved ? 'true' : 'false'}>{isSaved ? `1. Salvo na nuvem · v${draft?.baseVersion} ✓` : hasLocalPreview ? '1. Nova imagem local ainda não salva' : '1. Rascunho local'}</li>
+        <li data-done={downloaded ? 'true' : 'false'}>{downloaded ? '2. Arte baixada ✓' : '2. Baixar arte'}</li>
+        <li data-done={copied ? 'true' : 'false'}>{copied ? '3. Legenda copiada ✓' : '3. Copiar legenda'}</li>
       </ol>
       {hasLocalPreview && (
         <p className="studio-hint" role="status">
@@ -311,7 +321,7 @@ export default function StudioReview({
           <p className="studio-hint">Confira estes dados na arte antes de postar:</p>
           <ul className="studio-review-facts-list">
             {confirmedFacts.map(fact => (
-              <li key={fact.id}>
+              <li key={JSON.stringify([fact.id, fact.label, fact.value])}>
                 <label className="studio-review-fact-item">
                   <input type="checkbox" />
                   <span><strong>{fact.label}:</strong> {fact.value}</span>
@@ -321,11 +331,13 @@ export default function StudioReview({
           </ul>
         </div>
       )}
-      {isCarousel && !completeCarousel && (
+      {governed && !render ? (
         <p id={availabilityId} className="studio-hint" role="status">
-          {governed && !render
-            ? (composing ? 'Compondo e verificando as lâminas…' : 'Componha as lâminas deste plano para revisar as imagens.')
-            : `Carrossel incompleto. ${availableFrames.length} de ${orderedFrames.length} lâminas disponíveis. ${missingPositions.length === 1 ? 'Falta' : 'Faltam'} ${missingPositions.join(', ')}.`}
+          {composing ? 'Compondo e verificando as lâminas…' : 'Componha as lâminas deste plano para revisar as imagens.'}
+        </p>
+      ) : isCarousel && !completeCarousel && (
+        <p id={availabilityId} className="studio-hint" role="status">
+          Carrossel incompleto. {availableFrames.length} de {orderedFrames.length} lâminas disponíveis. {missingPositions.length === 1 ? 'Falta' : 'Faltam'} {missingPositions.join(', ')}.
         </p>
       )}
       {coverUrl && (
@@ -336,14 +348,14 @@ export default function StudioReview({
       )}
       {isMultiFrame ? (
         <div className="studio-review-frames-grid">
-          {reviewFrames.map(([frame, blob]) => (
+          {reviewFrames.map(({frame, blob}) => (
             <FrameReviewCard
               key={frame.id}
               frame={frame}
               blob={blob}
               alt={render?.frames.find(item=>item.frameId===frame.id)?.alt}
               busy={busy}
-              onDownload={downloadFrame}
+              onDownload={(target, blob) => { void downloadFrame(target, blob); }}
             />
           ))}
         </div>
@@ -360,10 +372,10 @@ export default function StudioReview({
       {(caption||onCaptionChange) && (
         <div className="studio-review-caption-block">
           <p>
-            <StudioCaptionCount length={caption.length} prefix={`${paragraphCount} ${paragraphCount === 1 ? 'parágrafo' : 'parágrafos'} · `} />
+            <StudioCaptionCount id={captionCountId} length={caption.length} prefix={`${paragraphCount} ${paragraphCount === 1 ? 'parágrafo' : 'parágrafos'} · `} />
           </p>
           {onCaptionChange&&editingCaption
-            ? <label>Legenda<textarea autoFocus rows={5} maxLength={4000} value={caption} onChange={event=>onCaptionChange(event.target.value)} /></label>
+            ? <label>Legenda<textarea autoFocus rows={5} maxLength={4000} aria-describedby={captionCountId} value={caption} onChange={event=>onCaptionChange(event.target.value)} /></label>
             : caption && <p className="studio-review-caption">{caption}</p>}
           {onCaptionChange&&<button type="button" className="studio-button-secondary" onClick={()=>setEditingCaption(value=>!value)}>{editingCaption?'Concluir edição':'Editar legenda'}</button>}
         </div>
@@ -383,11 +395,13 @@ export default function StudioReview({
           type="button"
           className="studio-button"
           data-downloaded={downloaded ? 'true' : undefined}
-          disabled={downloadDisabled || !draft}
+          disabled={!draft || (isCarousel ? controlsBusy || !completeCarousel : busy || !(isMultiFrame ? availableFrames.length : base))}
           aria-describedby={isCarousel && !completeCarousel ? availabilityId : undefined}
-          onClick={() => { void (isCarousel ? downloadCarousel() : download()); }}
+          onClick={() => { void (isCarousel ? downloadCarousel() : isMultiFrame ? downloadAllFrames() : download()); }}
         >
-          {downloadLabel}
+          {isCarousel ? "Baixar carrossel em ZIP" : busy ? "Preparando…" : partialCollection
+            ? `Baixar fotos disponíveis (${availableFrames.length} de ${orderedFrames.length})`
+            : isMultiFrame ? `Baixar todas (${availableFrames.length} PNGs)` : "Baixar PNG"}
         </button>
         {showNativeShare && (
           <button type="button" className="studio-button-secondary" disabled={busy || !base || !draft} onClick={() => { void shareNative(); }}>
@@ -399,7 +413,7 @@ export default function StudioReview({
           className="studio-button-secondary"
           data-copied={copied ? 'true' : undefined}
           disabled={!draft?.content.caption}
-          onClick={() => { void copyText(caption); }}
+          onClick={() => { void copyText(false); }}
         >
           Copiar legenda
         </button>
@@ -427,7 +441,7 @@ export default function StudioReview({
             <button
               type="button"
               className="studio-button-secondary"
-              onClick={() => { void copyText(postUrl, true); }}
+              onClick={() => { void copyText(true); }}
             >
               {linkCopyStatus === 'copied' ? 'Link copiado ✓' : 'Copiar link deste post'}
             </button>

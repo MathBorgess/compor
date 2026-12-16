@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createStudioTools } from "../lib/studio-tools.ts";
+import { createStudioTools, STUDIO_TOOLS } from "../lib/studio-tools.ts";
 const userId = "11111111-1111-4111-8111-111111111111",
   projectId = "22222222-2222-4222-8222-222222222222",
   requestId = "33333333-3333-4333-8333-333333333333";
@@ -54,6 +54,44 @@ test("chat e WebMCP usam o mesmo efeito e repetição não duplica alteração",
   assert.ok(native.length > 0);
   registration.dispose();
   assert.ok(native.every((t) => t.o.signal.aborted));
+});
+test("WebMCP registra os 18 comandos com descrições curtas, schemas e consentimento", async () => {
+  const tools = createStudioTools({
+    getScope: () => ({ userId, projectId, revision: 1 }),
+    handlers: {},
+  });
+  const registered = [];
+  const registration = await tools.register({ registerTool: (tool) => registered.push(tool) });
+  assert.equal(registration.native, true);
+  assert.deepEqual(registered.map(({ name }) => name), [
+    "compor_contexto", "compor_editar_briefing", "compor_editar_voz", "compor_editar_persona",
+    "compor_registrar_afirmacao_persona", "compor_propor_criterio", "compor_registrar_feedback_visual",
+    "compor_comentar_imagem_gerada", "compor_novo_post", "compor_definir_formato", "compor_definir_plano_laminas",
+    "compor_editar_lamina", "compor_editar_peca", "compor_adicionar_campo", "compor_abrir_versao",
+    "compor_salvar_versao", "compor_renomear_projeto", "compor_propor_imagem",
+  ]);
+  for (const [index, { name, description, inputSchema, annotations }] of registered.entries()) {
+    assert.ok(description.trim().length > 0 && description.length <= 100, name);
+    assert.deepEqual(inputSchema, STUDIO_TOOLS[index].inputSchema);
+    assert.deepEqual(annotations, {
+      readOnlyHint: name === "compor_contexto",
+      consequentialHint: ["compor_salvar_versao", "compor_renomear_projeto"].includes(name),
+    });
+  }
+  registration.dispose();
+});
+test("a ação usa o handler atual após persistir o recibo", async () => {
+  let handler = () => assert.fail("handler anterior");
+  const scope = { userId, projectId, revision: 1 };
+  const tools = createStudioTools({
+    getScope: () => scope,
+    handlers: () => ({ compor_editar_briefing: handler }),
+    saveReceipt: async ({ result }) => {
+      handler = () => ({ status: "completed" });
+      return result;
+    },
+  });
+  assert.equal((await tools.execute("compor_editar_briefing", args)).status, "completed");
 });
 test("contexto alterado, credencial e schema inesperado são recusados antes do efeito", async () => {
   let calls = 0;

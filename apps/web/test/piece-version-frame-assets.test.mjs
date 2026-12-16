@@ -4,10 +4,23 @@ import {createHash} from 'node:crypto';
 import sharp from 'sharp';
 import {frameVersionAssetId, prepareSavedFrameImages, publishSavedFrameImage, readSavedFrameImage} from '../lib/piece-version-frame-assets.ts';
 import {pieceContentSchema, pieceFrameSchema} from '../lib/studio-domain.ts';
+import {frameImage, unkeyedDraftBase} from '../lib/studio-review-frames.ts';
 
 const id=n=>`11111111-1111-4111-8111-${String(n).padStart(12, '0')}`;
 const source={projectId:id(1),pieceId:id(2),frameId:id(3),version:1};
 const image=value=>new Blob([Uint8Array.of(137,80,78,71,13,10,26,10,value)],{type:'image/png'});
+
+test('a base sem ID só cobre a primeira lâmina quando não é cópia de arte indexada',async()=>{
+  const first={id:id(4),position:1}, moved={id:source.frameId,position:2};
+  const frame=image(1), blobs={[moved.id]:frame};
+  const resolve=base=>unkeyedDraftBase(base,[first,moved],async item=>blobs[item.id]??null);
+  const mirror=await resolve(image(1));
+  assert.equal(frameImage(first,blobs,mirror),null);
+  assert.equal(frameImage(moved,blobs,mirror),frame);
+  const legacy=image(2);
+  assert.equal(frameImage(first,blobs,await resolve(legacy)),legacy);
+  assert.equal(await unkeyedDraftBase(legacy,[],async()=>null),legacy);
+});
 
 test('o identificador de uma lâmina vincula escopo, versão, slot e bytes',async()=>{
   const png=image(1);

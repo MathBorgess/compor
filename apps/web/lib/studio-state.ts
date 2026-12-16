@@ -1,3 +1,4 @@
+import {isUuidText as uuid} from '@compor/agents-api/uuid-text';
 import {referenceSourceSchema,studioStateSchema, type StudioState, type StudioDraft, type PieceContent, type PieceFrame, type PostFormat, type BrandVoice, type CreativeField, type Approval, type DraftContext, type StudioReference, type StudioMark, type AdjustmentContext, type Adjustment, type AdjustmentResult, type ActionResult, type ActionReceipt, type StudioMessage, type StudioEvent, type CreativeCriterion, type CreativeDecision, type Persona, type Brief, type RequestStatus} from './studio-domain.ts';
 export type * from './studio-domain.ts';
 import { parseDirection, proposeCriterion, decideCriterion } from './studio-direction.ts';
@@ -18,7 +19,6 @@ export class StudioStateError extends Error {
 function fail(): never { throw new StudioStateError(); }
 const plain = (value: unknown): value is Record<string,unknown> => value !== null && typeof value === 'object' && !Array.isArray(value) && Object.getPrototypeOf(value) === Object.prototype;
 const keys = (value: unknown, required: string[], optional: string[] = []) => plain(value) && required.every(key => Object.hasOwn(value, key)) && Object.keys(value).every(key => required.includes(key) || optional.includes(key));
-const uuid = (value: unknown): value is string => typeof value === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value);
 const integer = (value: unknown, min = 0): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value >= min;
 const text = (value: unknown, max: number, empty = true): value is string => typeof value === 'string' && value.length <= max && (empty || value.trim().length > 0) && !/sk-[A-Za-z0-9_-]{20,}/.test(value);
 const iso = (value: unknown): value is string => typeof value === 'string' && value.length <= 32 && Number.isFinite(Date.parse(value)) && new Date(value).toISOString() === value;
@@ -129,6 +129,10 @@ function invalidateCarouselRender(content: PieceContent) {
   delete content.carouselRender;
   if (content.frames) content.frames=content.frames.map(frame=>({...frame,assetId:null}));
 }
+function pruneOrphanedMarks(state: StudioState, draft: StudioDraft) {
+  const frameIds = new Set(draft.content.frames?.map(frame => frame.id));
+  state.marks = state.marks.filter(mark => !sameDraft(mark, draft) || mark.frameId === undefined || frameIds.has(mark.frameId));
+}
 export function setDraftCarouselRender(state: StudioState, source: StudioDraft, render: CarouselRender) {
   return changeStudioState(state, next=>{
     const draft=current(next);
@@ -163,6 +167,7 @@ export function setPostFormat(state: StudioState, pieceId: string, format: PostF
       }
       if (!contentValid(draft.content)) fail();
       draft.dirty = true;
+      pruneOrphanedMarks(next, draft);
     }
   });
 }
@@ -209,6 +214,7 @@ export function setDraftFrames(state: StudioState, {
     if (ordered[0]?.headline) draft.content.headline = ordered[0].headline;
     if (!contentValid(draft.content)) fail();
     draft.dirty = true;
+    pruneOrphanedMarks(next, draft);
   });
 }
 export function updateDraftFrame(state: StudioState, { pieceId, baseVersion, frameId, patch }: { pieceId: string; baseVersion: number; frameId: string; patch: Partial<Pick<PieceFrame, 'role' | 'headline' | 'body' | 'visualCue' | 'assetId'>> }) {

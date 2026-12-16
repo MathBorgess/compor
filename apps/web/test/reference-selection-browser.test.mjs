@@ -29,7 +29,7 @@ function Screen(){
  const add=(source,file)=>new Promise(resolve=>setTimeout(()=>{update([...current.current,{id:crypto.randomUUID(),name:file.name,mime:'image/png',size:file.size,width:1,height:1,source,url:URL.createObjectURL(file)}]);resolve();},50));
  const remove=async match=>{await new Promise(resolve=>setTimeout(resolve,50));update(current.current.filter(item=>!match(item)));};
  return <main>
-  <ReferenceSelectionTray items={usingShared?[...references,shared]:references} limit={20} onRemove={id=>id===shared.id?setUsingShared(false):remove(item=>item.id===id)} availableShared={usingShared?[]:[shared]} onUseShared={()=>setUsingShared(true)}/>
+  <ReferenceSelectionTray items={(usingShared?[...references,shared]:references).map(reference=>reference.source?.title==='Terracota e textura'?{...reference,onShare:()=>{}}:reference)} limit={20} onRemove={id=>id===shared.id?setUsingShared(false):remove(item=>item.id===id)} availableShared={usingShared?[]:[shared]} onUseShared={()=>setUsingShared(true)}/>
   <ReferenceExploration userId="${user}" projectId="${project}" idea="Oficina de cerâmica" selectedOrigins={references.flatMap(item=>item.source?.originUrl?[item.source.originUrl]:[])} onUseReference={(reference,file)=>add({originUrl:reference.originUrl,board:reference.board,title:reference.title},file)} onRemoveReference={originUrl=>remove(item=>item.source?.originUrl===originUrl)} onContinue={()=>{}}/>
   <ExplorationGallery projectId="${project}" completed={0} selectedIds={references.flatMap(item=>item.source?.kind==='generated'?[item.source.imageId]:[])} onRemoveReference={imageId=>remove(item=>item.source?.imageId===imageId)} onUseReference={(imageId,file,ordinal)=>add({kind:'generated',projectId:'${project}',imageId,ordinal},file)}/>
  </main>;
@@ -93,6 +93,28 @@ test('origem, seleção, quantidade e remoção ficam visíveis e o foco não se
  await page.waitForFunction(()=>document.activeElement?.id==='reference-selection-title');
  assert.equal(await page.getByRole('checkbox',{name:'Escolher imagem 3'}).isEnabled(),true);
 });
+
+for(const [position,removed,neighbor] of [
+ ['primeiro','Terracota e textura','Cor e contraste'],
+ ['do meio','Cor e contraste','Imagem 3'],
+ ['último','Imagem 3','Cor e contraste'],
+]){
+ test(`retirar o cartão ${position} foca Retirar no cartão vizinho`,options,async t=>{
+  const {page}=await fixture(t);
+  const tray=page.getByRole('region',{name:'Sua seleção'});
+  for(const name of ['Escolher referência: Terracota e textura','Escolher referência: Cor e contraste','Escolher imagem 3']){
+   await page.getByRole('checkbox',{name}).click();
+   await page.getByRole('checkbox',{name,checked:true}).waitFor();
+  }
+  await tray.getByRole('button',{name:'Compartilhar com o projeto'}).waitFor();
+  const remove=tray.getByRole('button',{name:`Remover da seleção: ${removed}`});
+  await remove.click();
+  await remove.waitFor({state:'detached'});
+  const focused=tray.locator('button:focus');
+  assert.equal(await focused.innerText(),'Retirar');
+  assert.equal(await focused.getAttribute('aria-label'),`Remover da seleção: ${neighbor}`);
+ });
+}
 
 test('a seleção cabe no celular sem rolagem horizontal da página',options,async t=>{
  const {page}=await fixture(t,{width:390,height:780});

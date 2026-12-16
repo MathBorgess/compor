@@ -29,6 +29,7 @@ function ScopedAssets({userId,projectId,pieceId,version,canSave,canonicalStorage
  const authorized=png!==null&&authorizedImage===png;
  const [selection,setSelection]=useState<{assetId:string;origin:string;serial:number}|null>(null),[review,setReview]=useState<Review>({state:'idle'}),[listRevision,setListRevision]=useState(0);
  const [acknowledged,setAcknowledged]=useState(false),[useStateMessage,setUseStateMessage]=useState('');
+ const [recoveryOpened,setRecoveryOpened]=useState(false);
  const mounted=useRef(false),uploadLock=useRef(false),sequence=useRef(0),current=useRef({png,authorized,canSave});
  current.current={png,authorized,canSave};
  useEffect(()=>{mounted.current=true;return()=>{mounted.current=false;sequence.current++;};},[]);
@@ -93,7 +94,7 @@ function ScopedAssets({userId,projectId,pieceId,version,canSave,canonicalStorage
  async function useImage(){
   if(review.state!=='found'||!review.decoded||typeof onUseImage!=='function')return;
   const selected=review,serial=sequence.current;setUseStateMessage('');
-  try{await onUseImage({blob:selected.blob,pieceId,version});if(mounted.current&&serial===sequence.current)setUseStateMessage('Imagem selecionada para a composição.');}
+  try{if(await onUseImage({blob:selected.blob,pieceId,version})===true&&mounted.current&&serial===sequence.current)setUseStateMessage('Imagem selecionada para a composição.');}
   catch{if(mounted.current&&serial===sequence.current)setUseStateMessage('Não foi possível usar a imagem. Confira a composição.');}
  }
  const blocked=['loading','validating','pending','unknown','unavailable'].includes(upload.state);
@@ -114,7 +115,7 @@ function ScopedAssets({userId,projectId,pieceId,version,canSave,canonicalStorage
    <button type="button" disabled={review.state==='loading'} onClick={()=>select(upload.assetId,'pending')}>Consultar a mesma referência</button>
    {review.assetId===upload.assetId&&['found','unverified','invalid'].includes(review.state)&&<><label htmlFor={riskId}><input id={riskId} type="checkbox" checked={acknowledged} onChange={event=>setAcknowledged(event.target.checked)}/>Entendo que o envio anterior pode ter sido concluído e um novo envio pode criar uma cópia.</label><button type="button" disabled={!acknowledged} onClick={release}>Permitir novo envio</button></>}
   </div>}
-  <AssetRecovery key={listRevision} userId={userId} projectId={projectId} pieceId={pieceId} version={version} onSelect={assetId=>select(assetId)}/>
+  {(!canonicalStorageActive||recoveryOpened)&&<AssetRecovery key={listRevision} userId={userId} projectId={projectId} pieceId={pieceId} version={version} onSelect={assetId=>select(assetId)}/>}
   {review.state==='loading'&&<p role="status">Consultando a imagem selecionada…</p>}
   {review.state==='unverified'&&<p role="alert">Não foi possível confirmar a imagem. Um envio anterior ainda pode ser concluído.</p>}
   {review.state==='invalid'&&<p role="alert">A imagem recuperada não pôde ser exibida. A referência continua com origem desconhecida.</p>}
@@ -129,7 +130,7 @@ function ScopedAssets({userId,projectId,pieceId,version,canSave,canonicalStorage
   <h3>Imagem final no projeto</h3>
   {canonicalStorageActive ? <>
    <p role="status">Arte da versão {version} salva automaticamente com este post.</p>
-   <details className="studio-assets-recovery"><summary>Recuperação avançada de arquivos</summary>{manualControls}</details>
+   <details className="studio-assets-recovery" onToggle={event=>{if(event.currentTarget.open)setRecoveryOpened(true);}}><summary>Recuperação avançada de arquivos</summary>{manualControls}</details>
   </> : manualControls}
  </section>;
 }

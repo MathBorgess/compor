@@ -9,6 +9,7 @@ import { waitForApp, stopApp } from './wait-for-app.mjs';
 import {mockPostCatalog} from './mock-post-catalog.mjs';
 import { sessionCookie } from './session-cookie.mjs';
 import { closeSettings } from './guided-navigation.mjs';
+import { connectOwnOpenAiKey } from './openai-credentials.mjs';
 
 const id = n => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 const alice = id(1), project = id(3);
@@ -193,6 +194,66 @@ test('trocar de lâmina encerra a marcação de área da lâmina anterior', { ti
     await chip(1).click();
     assert.equal(await draftMark.count(), 0);
     assert.deepEqual(errors, []);
+  } finally {
+    await page.close();
+  }
+});
+
+test('Gerar demais lâminas envia só as posições pendentes após a âncora', { timeout: 90000 }, async () => {
+  const page = await browser.newPage({ viewport: { width: 1440, height: 950 } });
+  try {
+    await page.context().addCookies([sessionCookie(origin)]);
+    let projects = [];
+    await page.route('**/*', route => {
+      const request = route.request(), url = new URL(request.url());
+      if (url.origin !== origin) return route.abort();
+      if (url.pathname === '/auth/session') return route.fulfill({json:{state:'connected', userId:alice}});
+      if (url.pathname === '/api/projects') {
+        if (request.method() === 'POST') projects = [{id:project, title:request.postDataJSON().title, revision:1}];
+        return route.fulfill({json:request.method() === 'POST' ? {project:projects[0]} : {projects}});
+      }
+      if (url.pathname === '/api/ai/credential-status') return route.fulfill({json:{defaultAvailable:false}});
+      if (url.pathname === '/api/pieces') return route.fulfill({json:{versions:[], posts:[...catalog.records.values()]}});
+      if (url.pathname === '/api/studio/chat') return route.fulfill({json:{status:'completed', text:'Turno simulado.'}});
+      if (url.pathname === '/api/agent/image/hold') return route.fulfill({json:{screen:'none'}});
+      if (url.pathname.startsWith('/api/')) return route.fulfill({status:503, json:{error:'unexpected'}});
+      return route.continue();
+    });
+    const catalog = await mockPostCatalog(page);
+    const button = name => page.getByRole('button', {name, exact:true});
+    await page.goto(origin);
+    await page.getByLabel('Nome do projeto', {exact:true}).fill('Estúdio Editorial');
+    await button('Criar projeto e continuar').click();
+    await page.getByRole('heading', {name:'Crie seu primeiro post', exact:true}).waitFor();
+    await button('Posts do projeto').click();
+    await button('Criar novo post').click();
+    await page.getByLabel('Nome do post', {exact:true}).fill('Carrossel com lacunas');
+    await page.getByRole('combobox', {name:'Formato', exact:true}).selectOption('carousel');
+    await page.getByLabel('Quantas lâminas no carrossel?', {exact:true}).fill('5');
+    await button('Abrir no editor').click();
+    await page.locator('.studio-frame-chip').nth(4).waitFor();
+    await connectOwnOpenAiKey(page, 'sk-synthetic-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx');
+    await closeSettings(page);
+
+    const png = await page.evaluate(() => document.createElement('canvas').toDataURL('image/png').split(',')[1]);
+    async function uploadFrame(position) {
+      const frame = page.locator('.studio-frame-chip').nth(position - 1);
+      await frame.click();
+      const input = page.getByLabel('Imagem-base PNG ou JPEG', {exact:true});
+      if (!await input.isVisible()) await button('Imagem-base').click();
+      await input.setInputFiles({name:`lamina-${position}.png`, mimeType:'image/png', buffer:Buffer.from(png, 'base64')});
+      await frame.getByText('Gerada', {exact:true}).waitFor();
+    }
+
+    await uploadFrame(3);
+    await page.getByRole('button', {name:/^Gerar demais lâminas/}).waitFor({state:'hidden'});
+    await uploadFrame(1);
+    await uploadFrame(4);
+    const [chat] = await Promise.all([
+      page.waitForRequest(request => new URL(request.url()).pathname === '/api/studio/chat' && request.method() === 'POST'),
+      button('Gerar demais lâminas (2)').click(),
+    ]);
+    assert.equal(chat.postDataJSON().message, 'A Lâmina 1 (âncora visual) está aprovada como referência de estilo. Gere a próxima lâmina pendente (2, 5) mantendo a coesão visual da Lâmina 1 e os textos revisados de cada lâmina.');
   } finally {
     await page.close();
   }
@@ -519,6 +580,96 @@ test('formatos, Voz da marca e download completo do carrossel funcionam sem gera
       await uploadArt();
       await artBadge('✓ Arte').waitFor();
     });
+
+    for (const format of ['carousel', 'collection']) {
+      await t.test(`Mover a capa não duplica sua arte no formato ${format}`, async t => {
+        await button('Posts do projeto').click();
+        await button('Criar novo post').click();
+        await page.getByLabel('Nome do post', {exact:true}).fill(`Capa movida · ${format}`);
+        await page.getByRole('combobox', {name:'Formato', exact:true}).selectOption(format);
+        if (format === 'carousel') await page.getByLabel('Quantas lâminas no carrossel?', {exact:true}).fill('3');
+        await button('Abrir no editor').click();
+        await uploadFrame(1);
+        await button('Ver grade (3)').click();
+        await button('Mover lâmina 1 para depois').click();
+        const grid = page.locator('.studio-frame-grid-card');
+        const strip = page.locator('.studio-frame-chip');
+        const coverPng = Buffer.from(assets[0], 'base64');
+
+        await t.test('editor deixa a nova capa vazia na grade, na faixa e na prévia', async () => {
+          await grid.nth(1).locator('img').waitFor();
+          assert.equal(await grid.nth(0).locator('img').count(), 0, 'a nova capa não herda o PNG na grade');
+          assert.equal(await strip.nth(0).getByText('Planejada', {exact:true}).count(), 1);
+          assert.equal(await strip.nth(1).getByText('Gerada', {exact:true}).count(), 1);
+          await strip.nth(0).click();
+          assert.equal(await page.getByRole('img', {name:'Arte integral da lâmina 1', exact:true}).count(), 0);
+          await strip.nth(1).click();
+          const art = page.getByRole('img', {name:'Arte integral da lâmina 2', exact:true});
+          const bytes = await art.evaluate(async image => Array.from(new Uint8Array(await (await fetch(image.src)).arrayBuffer())));
+          assert.deepEqual(Buffer.from(bytes), coverPng);
+        });
+
+        await button('Revisar post').click();
+        await t.test('revisão disponibiliza apenas o PNG da lâmina movida', async () => {
+          await button('Baixar lâmina 2').and(page.locator(':enabled')).waitFor();
+          assert.equal(await button('Baixar lâmina 1').isDisabled(), true);
+          const download = page.waitForEvent('download');
+          await button('Baixar lâmina 2').click();
+          assert.deepEqual(await readFile(await (await download).path()), coverPng);
+        });
+
+        await t.test('salvamento grava uma única imagem, na lâmina movida', async () => {
+          const storedCount = privateImages.size;
+          await button('Salvar versão').click();
+          await page.getByRole('status').filter({hasText:'Nova versão salva.'}).waitFor();
+          const saved = versions.at(-1);
+          assert.equal(saved.content.carouselPlan, undefined);
+          const [first, moved] = saved.content.frames;
+          assert.equal(first.assetId, null, 'a nova capa não recebe assetId');
+          assert.ok(moved.assetId, 'a imagem pertence à lâmina movida');
+          const key = [saved.piece_id, saved.version].join('/');
+          assert.equal(coverBindings.has(key), false, 'não vincula uma capa vazia');
+          assert.equal(privateImages.size, storedCount + 1);
+          assert.deepEqual(privateImages.get(`${key}/${moved.assetId}`), coverPng);
+        });
+      });
+    }
+    for (const [from, to, label] of [['carousel', 'single', 'Post único'], ['collection', 'story', 'Story']]) {
+      await t.test(`Trocar ${from} para ${label} preserva o PNG da capa`, async () => {
+        await button('Posts do projeto').click();
+        await button('Criar novo post').click();
+        await page.getByLabel('Nome do post', {exact:true}).fill(`Capa convertida · ${from}`);
+        await page.getByRole('combobox', {name:'Formato', exact:true}).selectOption(from);
+        await button('Abrir no editor').click();
+        await uploadFrame(1);
+        await uploadFrame(2);
+        await button('Configurações do Post').click();
+        const settings = page.getByRole('dialog', {name:'Configurações do Post', exact:true});
+        await settings.getByRole('button', {name:new RegExp(`^${label} `)}).click();
+        await button('Fechar configurações do post').click();
+        await page.locator(`.studio-post-frame[data-format="${to}"]`).waitFor();
+        const art = page.locator(`.studio-post-frame[data-format="${to}"] img.studio-post-base`);
+        await art.waitFor({timeout:5000}).catch(() => assert.fail('o editor perdeu a arte da capa ao trocar o formato'));
+        const bytes = await art.evaluate(async image => Array.from(new Uint8Array(await (await fetch(image.src)).arrayBuffer())));
+        const coverPng = Buffer.from(assets[0], 'base64');
+        assert.deepEqual(Buffer.from(bytes), coverPng);
+
+        await button('Revisar post').click();
+        const download = page.waitForEvent('download');
+        await button('Baixar PNG').click();
+        assert.deepEqual(await readFile(await (await download).path()), coverPng);
+
+        const storedCount = privateImages.size;
+        await button('Salvar versão').click();
+        await page.getByRole('status').filter({hasText:'Nova versão salva.'}).waitFor();
+        const saved = versions.at(-1);
+        assert.equal(saved.content.format, to);
+        assert.equal(saved.content.frames, undefined);
+        const key = [saved.piece_id, saved.version].join('/');
+        assert.equal(privateImages.size, storedCount + 1);
+        assert.deepEqual(privateImages.get(`${key}/${coverBindings.get(key)}`), coverPng);
+      });
+    }
     assert.equal(calls.some(path => path === '/api/studio/chat' || path === '/api/agent/image'), false, 'trocar formato e editar não gera imagem automaticamente');
     assert.deepEqual(errors, []);
   } finally {

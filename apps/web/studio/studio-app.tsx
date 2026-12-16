@@ -7,6 +7,7 @@ import {useProjectNameDisclosure} from "./project-name-tooltip";
 import {recordEvent} from "../lib/product-events";
 import PersonaStep from "./persona-step";
 import StudioDirection from "./studio-direction";
+import CampaignDirectionWorkspace from './campaign-direction-workspace';
 import StudioEditor from "./studio-editor";
 import StudioReview from "./studio-review";
 import VariantCards from "./studio-variant-cards";
@@ -31,6 +32,7 @@ import { recordReferenceSelection } from "../lib/reference-selection";
 import {recordExternalReferenceSelection,recordGeneratedReferenceSelection} from '../lib/studio-reference-client';
 import { StudioStorageError } from '../lib/studio-storage.ts';
 import {readSavedFrameImage,prepareSavedFrameImages,publishSavedFrameImage} from '../lib/piece-version-frame-assets';
+import {unkeyedDraftBase} from '../lib/studio-review-frames.ts';
 import {carouselPreviewId} from '../lib/studio-carousel-client';
 import {sha256Hex} from '../lib/browser-bytes.ts';
 import {bindVersionImage, lookupVersionImage, publishVersionPng, readVersionImage} from '../lib/piece-version-image.ts';
@@ -98,8 +100,10 @@ import StudioAssets from "./studio-assets";
 import type { Project, PieceVersion, ImageSelection } from './studio-ui-types';
 import { createStudioProject, deleteStudioProject, listStudioProjects, renameStudioProject } from '../lib/studio-project-client.ts';
 import { approveStudioVersion, listStudioVersions } from '../lib/studio-piece-client.ts';
-import type { StudioState, StudioReference, ActionResult, PieceFrame, PieceContent } from '../lib/studio-domain';
+import type { StudioState, StudioReference, ActionResult, PieceFrame, PieceContent, PostFormat } from '../lib/studio-domain';
 import type { ActionInputByName, StudioActionName, StudioAction } from '@compor/agents-api/studio-chat-tools';
+
+export {default as ReferenceOnboarding} from './reference-onboarding';
 declare global { interface Document { readonly modelContext?: StudioModelContext } }
 type StudioHandlers = {[Name in StudioActionName]:(input:ActionInputByName[Name], context?:{signal?:AbortSignal;conversationId?:string})=>Promise<ActionResult>};
 const carouselSaveHint='Componha as lâminas na revisão antes de salvar esta versão.';
@@ -478,6 +482,7 @@ function ProjectStudio({
   const session = useStudioState({ userId, projectId: project.id, prepare:initialPrepare,projectIdea:initialObjective }), s=session.state;
   const local = {...session,get:():StudioState=>{const value=session.get();if(!value)throw Error("O estúdio ainda está carregando.");return value;}};
   const [projectIntent, setProjectIntent] = useState(false);
+  const [campaignOpen, setCampaignOpen] = useState(false);
   const [referenceScope,setReferenceScope]=useState('references');
   const [serialInspection,setSerialInspection]=useState<{scope:string;message:string}|null>(null);
   const currentReferenceScope=useRef(referenceScope);currentReferenceScope.current=referenceScope;
@@ -512,6 +517,7 @@ function ProjectStudio({
     [versions, setVersions] = useState<PieceVersion[]>([]),
     [notice, setNotice] = useState(""),
     [saving, setSaving] = useState(false),
+    [approving, setApproving] = useState(false),
     [base, setBase] = useState<Blob|null>(null),
     [previewVersions, setPreviewVersions] = useState<Record<string,boolean>>({}),
     [chatPromptRequest, setChatPromptRequest] = useState<{conversationId:string;text:string;nonce:number}|null>(null),
@@ -541,6 +547,7 @@ function ProjectStudio({
     confirmResolver = useRef<((value:boolean)=>void)|null>(null),
     active = useRef(true),
     saveLock = useRef(false),
+    approveLock = useRef(false),
     creationLock = useRef(false),
     versionsReadSequence=useRef(0),
     proposalRequest=useRef({scope:'',sequence:0,pending:false});
@@ -612,17 +619,12 @@ function ProjectStudio({
   }
   stateRef.current = s;
   versionRef.current = versions;
-  const EXIT_SAVE_ERROR = "Não foi possível preservar o projeto antes de sair.";
-  const leaveWith = async (action: () => void) => {
-    try { await local.flush(); if (active.current) action(); }
-    catch { setNotice(EXIT_SAVE_ERROR); }
-  };
   useEffect(() => onRegisterLeaveGuard(project.id, async () => {
     try {
       if (!session.loading) await session.flush();
       return active.current;
     } catch {
-      setNotice(EXIT_SAVE_ERROR);
+      setNotice("Não foi possível preservar o projeto antes de sair.");
       return false;
     }
   }), [project.id, session.loading, session.flush, onRegisterLeaveGuard]);
@@ -727,7 +729,7 @@ function ProjectStudio({
   async function signOutSafely() {
     exploration.pause();
     try { if (!session.loading) await session.flush(); }
-    catch (error) { setNotice(EXIT_SAVE_ERROR); throw error; }
+    catch (error) { setNotice("Não foi possível preservar o projeto antes de sair."); throw error; }
     await onSignOut?.();
   }
   async function refreshVersions() {
@@ -803,7 +805,9 @@ function ProjectStudio({
         return preview.file;
       }
     }
-    return (await storage.getDraftAsset(scope,{pieceId, baseVersion, kind:'base'}))?.file??null;
+    const file=(await storage.getDraftAsset(scope,{pieceId,baseVersion,kind:'base'}))?.file??null;
+    const frames=baseVersion===0&&local.get().drafts.find(item=>item.pieceId===pieceId&&item.baseVersion===0)?.content.frames;
+    return file&&frames ? unkeyedDraftBase(file,frames,frame=>workingFrameImage(pieceId,baseVersion,frame)) : file;
   }
   async function cacheSavedImage(pieceId:string, version:number, file:Blob, frameId?:string) {
     const storage=local.storage.current;
@@ -846,48 +850,39 @@ function ProjectStudio({
   });
   const versionBusy=saving||composingCarousel||uploadingCarouselArt;
   const inPostCatalog = s?.workflow.view==='posts';
-  const {activeFrameId,setActiveFrameId,frameBlobs,setFrameBlobs,visibleFrameBlobs,invalidateBaseLoad}=useStudioArtLoader({
+  const {activeFrameId,setActiveFrameId,setFrameBlobs,visibleFrameBlobs,invalidateBaseLoad}=useStudioArtLoader({
     draft,storage:local.storage,inPostCatalog,workingImage,canonicalImage,workingFrameImage,setBase,setNotice,
   });
+  function reportImageStorageError() {
+    if(active.current)setNotice("Não foi possível preservar a imagem no navegador. O arquivo anterior foi mantido.");
+  }
   async function useBase({ blob, pieceId, version, frameId, assetId, creationContext }:ImageSelection) {
-    invalidateBaseLoad();
+    if (!frameId || version >= 1) invalidateBaseLoad();
     try {
       if(!local.storage.current)throw Error("Armazenamento indisponível.");
       const storage=local.storage.current;
       const scope={userId, projectId:project.id};
       if(local.get().drafts.find(item=>item.pieceId===pieceId&&item.baseVersion===version)?.content.carouselPlan)
         throw Error('Use a composição do carrossel para criar as lâminas deste plano.');
-      if (frameId) {
-        await storage.putDraftAsset({
-          ...scope,
-          pieceId,
-          baseVersion: version,
-          kind: "base",
-          frameId,
-          file: blob,
-        });
-      }
-      const targetFrame = frameId
-        ? local.get().drafts.find(item => item.pieceId === pieceId && item.baseVersion === version)?.content.frames?.find(item => item.id === frameId)
-        : undefined;
       let shown=blob;
-      if (!frameId || targetFrame?.position === 1) {
+      const address={pieceId,baseVersion:version,kind:'base' as const};
+      if(frameId)await storage.putDraftAsset({...scope,...address,frameId,file:blob});
+      const targetFrame=frameId&&local.get().drafts.find(item=>item.pieceId===pieceId&&item.baseVersion===version)?.content.frames?.find(item=>item.id===frameId);
+      if(!frameId||(version>=1&&targetFrame&&targetFrame.position===1)){
         if(assetId&&version>=1){
-          const bound=await bindVersionImage({projectId:project.id, pieceId, version, assetId});
+          const bound=await bindVersionImage({projectId:project.id,pieceId,version,assetId});
           if(bound==='unknown')throw Error('vínculo indisponível');
           if(bound==='conflict'){
-            const existing=await storage.getDraftAsset(scope,{pieceId, baseVersion:version, kind:'base'});
+            const existing=await storage.getDraftAsset(scope,address);
             if(!existing)throw Error('imagem já vinculada');
             shown=existing.file;
-          }else await cacheSavedImage(pieceId, version, blob);
+          }else await cacheSavedImage(pieceId,version,blob);
         }else{
-          await storage.putDraftAsset({...scope, pieceId, baseVersion:version, kind:version>=1?'preview':'base', file:blob});
+          await storage.putDraftAsset({...scope,...address,kind:version>=1?'preview':'base',file:blob});
           if(version>=1)setPreviewVersions(current=>({...current,[`${pieceId}:${version}`]:true}));
         }
       }
-      if (frameId && targetFrame && assetId) {
-        local.change(value => updateDraftFrame(value, { pieceId, baseVersion: version, frameId, patch: { assetId } }));
-      }
+      if(frameId&&targetFrame&&assetId)local.change(value=>updateDraftFrame(value,{pieceId,baseVersion:version,frameId,patch:{assetId}}));
       if(local.get().drafts.some(item=>item.pieceId===pieceId&&item.baseVersion===version)){
         local.change(value=>freezeCreationContext(value,pieceId,version,creationContext??{postContext:postContext(value,pieceId),references:[]}));
         await local.flush();
@@ -900,7 +895,7 @@ function ProjectStudio({
       ) {
         if (frameId) {
           setFrameBlobs(prev => ({ ...prev, [frameId]: blob }));
-          if (current.content.frames?.find(item => item.id === frameId)?.position === 1) setBase(shown);
+          if (version >= 1 && current.content.frames?.find(item => item.id === frameId)?.position === 1) setBase(shown);
         } else {
           setBase(shown);
         }
@@ -910,10 +905,7 @@ function ProjectStudio({
       if (creationContext && assetId && shown === blob) recordEvent('prototype_generated');
       return true;
     } catch {
-      if (active.current)
-        setNotice(
-          "Não foi possível preservar a imagem no navegador. O arquivo anterior foi mantido.",
-        );
+      reportImageStorageError();
       return false;
     }
   }
@@ -957,6 +949,20 @@ function ProjectStudio({
     isActive:isStudioActive,isRemoved,
     locks:{creation:creationLock,save:saveLock},
   });
+  async function changePostFormat(pieceId:string,format:PostFormat,frameCount?:number) {
+    const storage=local.storage.current;
+    const {selection,drafts}=local.get();
+    const target=drafts.find(item=>item.pieceId===pieceId&&(selection?.pieceId!==pieceId||selection.baseVersion===item.baseVersion));
+    if(storage&&target?.baseVersion===0&&!target.content.carouselPlan&&target.content.frames&&!postFormatOption(format).multiFrame){
+      const scope={userId,projectId:project.id};
+      const address={pieceId,baseVersion:0,kind:'base' as const};
+      const frameId=target.content.frames.find(frame=>frame.position===1)?.id;
+      if(await storage.copyDraftAsset(scope,{...address,frameId},address,true)==='missing'&&!await workingImage(pieceId,0))
+        await storage.removeDraftAsset(scope,address);
+      if(!isStudioActive())throw Error('context_changed');
+    }
+    journey.setPostFormat(pieceId,format,frameCount);
+  }
   function newPost(pieceId:string = crypto.randomUUID(),fromAgent=false) {
     if(isRemoved(pieceId))throw Error("Post excluído.");
     const value=local.get();
@@ -1070,12 +1076,14 @@ function ProjectStudio({
           const scope={userId:input.userId, projectId:input.projectId};
           const {projectId,pieceId,version}=input;
           const governed=input.content.carouselPlan!==undefined;
-          const frameLookup=(!args||governed)&&input.content.format==='carousel'&&input.content.frames?.length
+          const frames=input.content.frames ?? [];
+          const baseVersion=input.source.baseVersion;
+          const frameLookup=(!args||governed)&&frames.length
+            && (input.content.format==='carousel'||input.content.format==='collection')
             ? await lookupVersionImage({projectId,pieceId,version})
             : null;
           if(frameLookup?.status==='unknown'||(governed&&frameLookup?.status!=='enabled'))return {status:'unknown'};
           if(frameLookup?.status==='enabled'){
-            const baseVersion=input.source.baseVersion;
             const prepared=await prepareSavedFrameImages({
               version:{projectId,pieceId,version},
               content:input.content,
@@ -1106,17 +1114,22 @@ function ProjectStudio({
             }};
           }
           const preview=input.source.baseVersion>=1?await storage.getDraftAsset(scope,{...input.source, kind:'preview'}):null;
-          const source=preview??await storage.getDraftAsset(scope, input.source);
+          const cover=frames.find(frame=>frame.position===1);
+          const source=frameLookup&&baseVersion===0&&cover
+            ? await workingFrameImage(pieceId,baseVersion,cover) ?? await workingImage(pieceId,baseVersion)
+            : (preview??await storage.getDraftAsset(scope, input.source))?.file;
           if(!source)return {status:'absent'};
           const link=frameLookup??await lookupVersionImage({projectId,pieceId,version});
           if(link.status==='unknown')return {status:'unknown'};
-          const assetId=link.status==='enabled'?link.assetId:null;
-          if(link.status==='disabled'||assetId){
-            const query=assetId
-              ? new URLSearchParams({projectId,pieceId,version:String(version),assetId})
-              : null;
+          if(link.status==='disabled')return {status:'ready',publish:async savedVersion=>{
+            if(!isStudioActive())return 'unknown';
+            await cacheSavedImage(pieceId,savedVersion,source);
+            return 'published';
+          }};
+          if(link.status==='enabled'&&link.assetId){
+            const query=new URLSearchParams({projectId,pieceId,version:String(version),assetId:link.assetId});
             return {status:'ready',publish:async savedVersion=>{
-              const file=query?await fetchPrivateImage(query,{fetch:authenticatedFetch,signal:AbortSignal.timeout(30000)}):source.file;
+              const file=await fetchPrivateImage(query,{fetch:authenticatedFetch,signal:AbortSignal.timeout(30000)});
               if(!isStudioActive())return 'unknown';
               await cacheSavedImage(pieceId,savedVersion,file);
               return 'published';
@@ -1124,8 +1137,8 @@ function ProjectStudio({
           }
           let png:Blob;
           try{
-            await studioImageDimensions(source.file,{maxDimension:2048,maxPixels:2048**2});
-            png=await composeStudioPng({base:source.file});
+            await studioImageDimensions(source,{maxDimension:2048,maxPixels:2048**2});
+            png=await composeStudioPng({base:source});
           }catch{return {status:'image_unsupported'};}
           if(png.size>4*1024*1024)return {status:'image_unsupported'};
           return {status:'ready',publish:async savedVersion=>{
@@ -1177,7 +1190,7 @@ function ProjectStudio({
       return { status: "completed", local: true };
     },
     compor_definir_formato: async (args) => {
-      local.change(value => setPostFormat(value, args.pieceId, args.format, args.frameCount));
+      await changePostFormat(args.pieceId,args.format,args.frameCount);
       return { status: "completed", local: true, pieceId: args.pieceId };
     },
     compor_definir_plano_laminas: async (args) => {
@@ -1322,26 +1335,7 @@ function ProjectStudio({
           revision: value?.revision,
         };
       },
-      handlers: {
-        compor_contexto: args => handlersRef.current.compor_contexto(args),
-        compor_editar_briefing: (args,context) => handlersRef.current.compor_editar_briefing(args,context),
-        compor_editar_voz: args => handlersRef.current.compor_editar_voz(args),
-        compor_definir_formato: args => handlersRef.current.compor_definir_formato(args),
-        compor_definir_plano_laminas: args => handlersRef.current.compor_definir_plano_laminas(args),
-        compor_editar_lamina: args => handlersRef.current.compor_editar_lamina(args),
-        compor_editar_persona: args => handlersRef.current.compor_editar_persona(args),
-        compor_registrar_afirmacao_persona: args => handlersRef.current.compor_registrar_afirmacao_persona(args),
-        compor_registrar_feedback_visual: (args, context) => handlersRef.current.compor_registrar_feedback_visual(args, context),
-        compor_comentar_imagem_gerada: (args, context) => handlersRef.current.compor_comentar_imagem_gerada(args, context),
-        compor_propor_criterio: (args,context) => handlersRef.current.compor_propor_criterio(args,context),
-        compor_novo_post: args => handlersRef.current.compor_novo_post(args),
-        compor_editar_peca: args => handlersRef.current.compor_editar_peca(args),
-        compor_adicionar_campo: args => handlersRef.current.compor_adicionar_campo(args),
-        compor_abrir_versao: args => handlersRef.current.compor_abrir_versao(args),
-        compor_salvar_versao: args => handlersRef.current.compor_salvar_versao(args),
-        compor_renomear_projeto: args => handlersRef.current.compor_renomear_projeto(args),
-        compor_propor_imagem: args => handlersRef.current.compor_propor_imagem(args),
-      },
+      handlers: () => handlersRef.current,
       confirm: confirmAction,
       getReceipt: (id) =>
         local.get()?.actionReceipts.find((receipt) => receipt.requestId === id),
@@ -1557,6 +1551,7 @@ function ProjectStudio({
       frameBlobs={visibleFrameBlobs}
       canTriggerAI={canUseProjectAI}
       hasLocalPreview={hasLocalPreview}
+      approving={approving}
       onSelectFrame={setActiveFrameId}
       onUpdateFrame={(frameId, patch) => {
         if (!draft) return;
@@ -1582,10 +1577,8 @@ function ProjectStudio({
           ? `Revise e aprimore os textos das lâminas deste ${activeFormatOption.label.toLowerCase()} usando copy-na-imagem (gancho direct response na capa, complementos com continuidade e adequação ao meu perfil/tom). Proponha até 3 opções de gancho para a capa e ajustes nos complementos sem gerar imagem ainda.`
           : `Revise e aprimore o texto desta imagem (${activeFormatOption.label} ${activeFormatOption.ratioLabel}) usando copy-na-imagem com foco em gancho, direct response e adequação ao meu perfil/tom de voz. Proponha até 3 opções de gancho sem gerar imagem ainda.`);
       }}
-      onGenerateRemainingFrames={draft?.content.carouselPlan ? undefined : () => {
+      onGenerateRemainingFrames={draft?.content.carouselPlan ? undefined : pendingPositions => {
         if (!draft) return;
-        const pendingPositions = [...activeFrames].sort((a, b) => a.position - b.position).slice(1).filter(item => !frameBlobs[item.id]).map(item => item.position);
-        if (!pendingPositions.length) return;
         triggerChatAction(`A Lâmina 1 (âncora visual) está aprovada como referência de estilo. Gere a próxima lâmina pendente (${pendingPositions.join(', ')}) mantendo a coesão visual da Lâmina 1 e os textos revisados de cada lâmina.`);
       }}
       panels={[
@@ -1639,25 +1632,26 @@ function ProjectStudio({
         )
       }
       onRemoveMark={(id) => local.change((value) => removeMark(value, id))}
-      onApprove={() => { void approveCurrentDraft(); }}
+      onApprove={() => approveCurrentDraft()}
     />
   );
   async function approveCurrentDraft() {
+    if (approveLock.current) return;
     const selected = getCurrentDraft(local.get());
     const version = versionRef.current.find(
       (v) =>
         v.piece_id === selected?.pieceId &&
         v.version === selected?.baseVersion,
     );
-    const hasPreview = Boolean(
-      selected &&
-        selected.baseVersion >= 1 &&
-        previewVersions[`${selected.pieceId}:${selected.baseVersion}`],
-    );
-    if (!selected || selected.dirty || hasPreview || !version) {
+    if (!selected || selected.dirty || hasPreview(selected.pieceId, selected.baseVersion) || !version) {
       setNotice("Salve a versão antes de aprovar.");
       return;
     }
+    if (selected.approval?.status === "approved" || version.metadata?.approval.status === "approved") {
+      return;
+    }
+    approveLock.current = true;
+    setApproving(true);
     try {
       const approved=await approveStudioVersion({
         projectId:project.id,
@@ -1691,6 +1685,9 @@ function ProjectStudio({
       setNotice(
         "Não foi possível confirmar a aprovação. Consulte as versões antes de repetir.",
       );
+    } finally {
+      approveLock.current = false;
+      if (active.current) setApproving(false);
     }
   }
   const parallelRecovery=referencesOpen&&(!usingParallel||!explorationRequested||parallel.phase==='blocked'||parallel.paused||parallel.awaitingFeedback)&&<ParallelExplorationRecovery {...(referenceAuthorityEnabled?{createVisualAuthoritySnapshot,visualAuthorityHeaders}:{})} userId={userId} projectId={project.id} conversationId={referenceScope} credentialSource={credentialSource} credentialEpoch={credentialEpoch} replacementAvailable={usingParallel&&!visualUnavailable} allowReplacement={!referenceUploading&&usingParallel&&!visualUnavailable&&(!referenceAuthorityEnabled||authorityStatus==='ready')&&canUseProjectAI&&parallel.ready&&Boolean(s&&!s.adjustments.some(item=>!['completed','failed'].includes(item.status)))} getReplacementReferences={getReplacementReferences} generationFingerprint={s?JSON.stringify({idea,post:referenceScope==='references'?null:postContext(s,referenceScope),brief:s.brief,persona:s.persona,direction:s.direction,offerFacts:s.offerFacts,references:s.references}):undefined} getReplacementContext={async()=>{const value=session.get();if(!value)throw Error('context_unavailable');const state=conversationContext(value,referenceScope);const currentIdea=referenceScope==='references'?idea:postContext(state,referenceScope).message||idea;return parallelExplorationContext(state,project.id,referenceScope,currentIdea);}} getApiKey={getApiKey} isAuthenticated={isAuthenticated} onCompleted={async (...args)=>{await onExplorationCompleted(...args);if(active.current)setRecoveredCompletions(value=>value+1);}} onContinuePlan={!pendingTurn&&!referenceUploading&&canUseProjectAI&&usingParallel&&!parallel.running&&!visualUnavailable&&(!referenceAuthorityEnabled||authorityStatus==='ready')&&parallel.ready&&parallel.epochReady?runProposalRequest:undefined}/>;
@@ -1829,22 +1826,10 @@ function ProjectStudio({
   // ADR 0056: nome do post, versão e ações ficam no topo do próprio post; a barra superior é fixa.
   const artwork=(<div className="studio-post-workspace">
           <div className="studio-post-workspace-header">
-            <div className="studio-post-identity"><h2 title={postTitle}>{postTitle}</h2><span className="studio-badge" data-status={versionStatus}>{postVersionLabel}</span>{draft&&<span className="studio-badge studio-badge-format">{activeFormatOption.label} · {activeFormatOption.ratioLabel}</span>}
-              <span className="studio-readiness-pills" aria-label="Prontidão do post">
-                {([[artLabel,artDone],['Legenda',hasReadyCaption],['Salvo',isCleanSaved]] as const).map(([label,done])=>
-                  <span key={label} data-done={done||undefined}>{done?'✓':'○'} {label}</span>)}
-              </span>
-            </div>
-            <div className="studio-post-actions" role="toolbar" aria-label="Ações deste post">
-            {([
-              ['references','Escolher mais referências','Referências',()=>{setReferenceScope(draft?.pieceId??'references');setDrawer(null);setSettings('references','post');}],
-              ['settings','Configurações do Post','Configurações',()=>setPostSettingsOpen(true)],
-              ['eye','Revisar post','Revisar',()=>nextStage('review'),s.workflow.view==='prepare-post'],
-            ] as const).map(([icon,label,text,onClick,disabled])=>(
-              <button key={icon} type="button" className="studio-button-secondary" aria-label={label} title={label} onClick={onClick} disabled={disabled}>
-                <StudioIcon name={icon} size={16} strokeWidth={1.8}/>{text}
-              </button>
-            ))}
+            <div className="studio-post-identity"><h2 title={postTitle}>{postTitle}</h2><span className="studio-badge" data-status={versionStatus}>{postVersionLabel}</span>{draft&&<span className="studio-badge studio-badge-format">{activeFormatOption.label} · {activeFormatOption.ratioLabel}</span>}<span className="studio-readiness-pills" aria-label="Prontidão do post"><span data-done={artDone?'true':undefined}>{artDone?'✓':'○'} {artLabel}</span><span data-done={hasReadyCaption?'true':undefined}>{hasReadyCaption?'✓':'○'} Legenda</span><span data-done={isCleanSaved?'true':undefined}>{isCleanSaved?'✓':'○'} Salvo</span></span></div>
+            <div className="studio-post-actions" role="toolbar" aria-label="Ações deste post"><button type="button" className="studio-button-secondary" aria-label="Escolher mais referências" title="Escolher mais referências" onClick={()=>{setReferenceScope(draft?.pieceId??'references');setDrawer(null);setSettings('references','post');}}><StudioIcon name="references" size={16} strokeWidth={1.8}/>Referências</button>
+            <button type="button" className="studio-button-secondary" aria-label="Configurações do Post" title="Configurações do Post" onClick={()=>setPostSettingsOpen(true)}><StudioIcon name="settings" size={16} strokeWidth={1.8}/>Configurações</button>
+            <button type="button" className="studio-button-secondary" aria-label="Revisar post" title="Revisar post" disabled={s.workflow.view==='prepare-post'} onClick={()=>nextStage('review')}><StudioIcon name="eye" size={16} strokeWidth={1.8}/>Revisar</button>
             <button type="button" className="studio-button" data-save-state={saving?'saving':isCleanSaved?'saved':'unsaved'} aria-label={saving?undefined:'Salvar versão'} aria-describedby={compositionPending?'studio-carousel-save-hint':undefined} title="Salvar versão" disabled={versionBusy||compositionPending||isCleanSaved||s.workflow.view==='prepare-post'} onClick={()=>{void saveCurrent();}}><StudioIcon name="version" size={16} strokeWidth={1.8}/>{saving?'Salvando…':isCleanSaved?`Salvo · v${draft?.baseVersion} ✓`:'Salvar'}</button></div></div>
 
           {compositionPending&&<p id="studio-carousel-save-hint" className="studio-hint">{carouselSaveHint}</p>}
@@ -1965,7 +1950,11 @@ function ProjectStudio({
   const preparedName=pendingPost?.name??(draft?s.posts[draft.pieceId]?.name??'':'');
   const preparedFormat=pendingPost?.format??(draft?postFormatOf(s,draft.pieceId):'single');
   const preparedFrameCount=pendingPost?.targetFrameCount??(draft?postTargetFrameCountOf(s,draft.pieceId):1);
-  const changePreparation=journey.changePreparation;
+  const changePreparation=(patch:Parameters<typeof journey.changePreparation>[0])=>{
+    if(draft&&patch.format&&!pendingPost){
+      void changePostFormat(draft.pieceId,patch.format,patch.targetFrameCount).catch(reportImageStorageError);
+    }else journey.changePreparation(patch);
+  };
   const validPostName=postNameSchema.safeParse(preparedName).success;
   const initialPost=Boolean(pendingPost?.initial);
   const canGenerateFirstPost=canUseProjectAI&&!visualUnavailable&&(!referenceAuthorityEnabled||authorityStatus==='ready')&&!pendingTurn;
@@ -2027,6 +2016,7 @@ function ProjectStudio({
   const canvas=<>
     {referencesOpen&&!referencesModal&&renderReferencePanel()}
     <div className="studio-workspace-host" hidden={referencesOpen&&!referencesModal}>
+      {(preparing || inPostCatalog || preparingPost || composer) && <button type="button" className="studio-button-secondary" onClick={() => setCampaignOpen(true)}>Direção criativa de campanha</button>}
       {onReturnToDraft&&!composer&&stage==='studio'&&<button type="button" className="studio-button-secondary" onClick={()=>{void returnToDraft();}}>Voltar ao rascunho</button>}
       {pendingTurn&&!preparing&&!composer&&!viewingPendingConversation&&<p className="studio-hint" role="status">Há um pedido ainda não confirmado. <button type="button" onClick={()=>{if(!pendingTurn.context.conversationId){setSettings('history');}else if(pendingTurn.context.conversationId==='references'){setReferenceScope('references');setSettings('references');}else{setChatMinimized(false);openPost(pendingTurn.context.pieceId);}}}>Abrir a conversa desse pedido</button></p>}
       {preparing&&s.workflow.phase!=='references'&&<><PreparationSteps phase={s.workflow.phase}/>{s.workflow.phase==='context'?<ProjectQuestions state={s} defaultAvailable={defaultAvailable} canSkipToPost={defaultAvailable||canUseAI} aiBadgeLabel={credentialSource==='byok'&&canUseAI?'✦ Sua chave OpenAI conectada':defaultAvailable?'✦ IA do Compor incluída':undefined} onChange={patch=>local.change(value=>updateWorkflow(updateBrief(value,patch),{contextStarted:true}))} onStep={contextStep=>local.change(value=>updateWorkflow(value,{contextStep}))} onContinue={()=>local.change(value=>updateWorkflow(value,{phase:'ai'}))} onSkipToPost={()=>prepareInitialComposer(credentialSource)}/>:aiPanel}</>}
@@ -2045,8 +2035,12 @@ function ProjectStudio({
       onOpenProfile={()=>{exploration.pause();setExplorationRequested(false);onOpenProfile();}}
       canOpenStudio
       onTabChange={() => {setDrawer(null);nextStage("studio");}}
-      onNewProject={() => leaveWith(onCreateNew)}
-      onNavigate={value => value === "projects" ? leaveWith(onBack) : nextStage(value)}
+      onNewProject={async () => {try {await local.flush();if(active.current) onCreateNew();} catch {setNotice("Não foi possível preservar o projeto antes de sair.");}}}
+      onNavigate={async value => {
+        if(value !== "projects") return nextStage(value);
+        try {await local.flush();if(active.current) onBack();}
+        catch {setNotice("Não foi possível preservar o projeto antes de sair.");}
+      }}
       navigationLocked={proposalsLocked&&!composerPanelOpen}
       sidebar={!preparing?<StudioNavigation locked={proposalsLocked&&!composerPanelOpen} projectTitle={projectDetails.title} onRenameProject={renameProject} actions={[
         {id:'posts',label:'Posts do projeto',disabled:creatingPost||deletingPost,onClick:showPosts,current:!currentSettings&&s.workflow.view==='posts'&&stage==='studio'},
@@ -2064,17 +2058,20 @@ function ProjectStudio({
       overlays={
         <>
           {accountOverlays}
+          {campaignOpen && session.storage.current && <CampaignDirectionWorkspace
+            scope={{userId, projectId: project.id}} storage={session.storage.current}
+            brief={s.brief.offer || s.projectIdea} audience={s.brief.audience}
+            canGenerate={canUseProjectAI} getApiKey={getApiKey} onClose={() => setCampaignOpen(false)}
+          />}
           <div hidden>{renderChat('references',false,false,true)}</div>
           {postDeleteTarget&&<StudioDialog title="Excluir post?" onClose={()=>{if(!deletingPost)setPostDeleteTarget(null);}}><p>Excluir “{postDeleteTarget.name}” da lista de posts deste projeto?</p><p>As imagens e o histórico já registrados são preservados.</p>{postDeleteError&&<p role="alert">{postDeleteError}</p>}<div className="guided-actions"><button type="button" className="studio-button-secondary" disabled={deletingPost} onClick={()=>setPostDeleteTarget(null)}>Cancelar</button><button type="button" className="studio-button" disabled={deletingPost} onClick={()=>{void confirmPostDeletion();}}>{deletingPost?'Excluindo…':'Excluir post'}</button></div></StudioDialog>}
           {referencesModal&&referencesModalKind==='post'&&<StudioDialog title="Referências deste post" className="studio-modal-framed reference-post-modal" closeLabel="Fechar referências do post" closeDisabled={proposalsLocked} onClose={()=>{void finishReferences();}}>{renderReferencePanel()}</StudioDialog>}
           {currentSettings&&(currentSettings!=='references'||referencesModal&&referencesModalKind==='project')&&<StudioDialog title="Configurações do projeto" className="studio-modal-framed" closeLabel="Fechar configurações" closeDisabled={proposalsLocked} onClose={()=>{if(currentSettings==='references')void finishReferences();else closeSettings();}}><nav className="guided-settings-tabs" aria-label="Configurações" inert={proposalsLocked}>{settingsSections.map(([tab,label])=><button type="button" className="studio-button-secondary" key={tab} aria-pressed={currentSettings===tab} onClick={()=>{void(async()=>{if(currentSettings==='references'&&tab!=='references'&&!await finishReferences(false))return;setDrawer(null);if(tab==='references')setReferenceScope('references');setSettings(tab,'project');})();}}>{label}</button>)}</nav>{currentSettings==='context'?<><p>Ideia inicial: {idea||'Ainda não informada'}</p><ContextStrip state={s} onBrief={patch=>local.change(value=>updateBrief(value,patch))} onFacts={facts=>local.change(value=>updateOfferFacts(value,facts))}/></>:currentSettings==='ai'?aiPanel:currentSettings==='direction'?directionPanel:currentSettings==='materials'?basesPanel:currentSettings==='references'?renderReferencePanel():<><p>Histórico preservado da versão anterior. Novos pedidos são feitos na conversa de cada post.</p><div className="guided-reference-chat">{renderChat(undefined,false,true)}</div></>}</StudioDialog>}
-          {postSettingsOpen&&draft&&<StudioDialog title="Configurações do Post" closeLabel="Fechar configurações do post" onClose={()=>setPostSettingsOpen(false)}><PostSettings value={postContext(s,draft.pieceId)} format={postFormatOf(s,draft.pieceId)} targetFrameCount={postTargetFrameCountOf(s,draft.pieceId)} legacyAction={s.brief.action} onChange={patch=>{
-            const contextPatch:{objective?:string;message?:string;action?:string}={};
-            if(patch.objective!==undefined)contextPatch.objective=patch.objective;
-            if(patch.message!==undefined)contextPatch.message=patch.message;
-            if(patch.action!==undefined)contextPatch.action=patch.action;
+          {postSettingsOpen&&draft&&<StudioDialog title="Configurações do Post" closeLabel="Fechar configurações do post" onClose={()=>setPostSettingsOpen(false)}><PostSettings value={postContext(s,draft.pieceId)} format={postFormatOf(s,draft.pieceId)} targetFrameCount={postTargetFrameCountOf(s,draft.pieceId)} legacyAction={s.brief.action} onChange={({format,targetFrameCount,...contextPatch})=>{
             if(Object.keys(contextPatch).length)journey.updatePostContext(draft.pieceId,contextPatch);
-            if(patch.format!==undefined||patch.targetFrameCount!==undefined)journey.setPostFormat(draft.pieceId,patch.format??postFormatOf(s,draft.pieceId),patch.targetFrameCount);
+            if(format!==undefined||targetFrameCount!==undefined){
+              void changePostFormat(draft.pieceId,format??postFormatOf(s,draft.pieceId),targetFrameCount).catch(reportImageStorageError);
+            }
           }}/>{s.posts[draft.pieceId]?.direction.criteria.length>0&&<StudioDirection direction={s.posts[draft.pieceId].direction} references={references.filter(reference=>effectiveReferences(s,draft.pieceId).some(item=>item.id===reference.id))} onPropose={criterion=>local.change(value=>addPostCriterion(value,draft.pieceId,criterion))} onDecide={decision=>local.change(value=>decidePostCriterion(value,draft.pieceId,decision))}/>}</StudioDialog>}
           {artPreview&&<StudioDialog title="Arte do post" closeLabel="Fechar visualização" onClose={()=>setArtPreview(null)}><GuidedArtPreview image={artPreview}/></StudioDialog>}
           {dialog && (

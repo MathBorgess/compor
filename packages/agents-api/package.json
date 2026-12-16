@@ -95,6 +95,11 @@
       "import": "./src/image-proposal.mjs",
       "default": "./src/image-proposal.mjs"
     },
+    "./uuid-text": {
+      "types": "./src/uuid-text.d.ts",
+      "import": "./src/uuid-text.mjs",
+      "default": "./src/uuid-text.mjs"
+    },
     "./artwork-input": {
       "types": "./src/artwork-input.d.ts",
       "import": "./src/artwork-input.mjs",
@@ -124,6 +129,11 @@
       "types": "./src/exploration-plan-contract.d.ts",
       "import": "./src/exploration-plan-contract.mjs",
       "default": "./src/exploration-plan-contract.mjs"
+    },
+    "./format-limits": {
+      "types": "./src/creative-skills/format-limits.d.ts",
+      "import": "./src/creative-skills/format-limits.mjs",
+      "default": "./src/creative-skills/format-limits.mjs"
     },
     "./creative-skills": {
       "types": "./src/creative-skills/index.d.ts",
