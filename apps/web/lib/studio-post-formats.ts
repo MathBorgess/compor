@@ -1,3 +1,4 @@
+import { FORMAT_FRAME_LIMITS } from '@compor/agents-api/format-limits';
 import type { PieceFrame, PostFormat } from './studio-domain.ts';
 
 export interface PostFormatOption {
@@ -12,10 +13,10 @@ export interface PostFormatOption {
 }
 
 export const POST_FORMAT_OPTIONS: readonly PostFormatOption[] = Object.freeze([
-  Object.freeze({ id: 'single', label: 'Post único', ratioLabel: '4:5', shortHint: 'Uma arte de feed pronta para parar a rolagem', minFrames: 1, maxFrames: 1, defaultFrames: 1, multiFrame: false }),
-  Object.freeze({ id: 'carousel', label: 'Carrossel', ratioLabel: '4:5', shortHint: 'Sequência narrativa de 3 a 10 lâminas', minFrames: 3, maxFrames: 10, defaultFrames: 5, multiFrame: true }),
-  Object.freeze({ id: 'collection', label: 'Coleção', ratioLabel: '4:5', shortHint: 'Série editorial de 2 ou mais fotos coesas', minFrames: 2, maxFrames: 10, defaultFrames: 3, multiFrame: true }),
-  Object.freeze({ id: 'story', label: 'Story', ratioLabel: '9:16', shortHint: 'Vertical tela cheia com zonas seguras', minFrames: 1, maxFrames: 1, defaultFrames: 1, multiFrame: false }),
+  Object.freeze({ id: 'single', label: 'Post único', ratioLabel: '4:5', shortHint: 'Uma arte de feed pronta para parar a rolagem', ...FORMAT_FRAME_LIMITS.single }),
+  Object.freeze({ id: 'carousel', label: 'Carrossel', ratioLabel: '4:5', shortHint: 'Sequência narrativa de 3 a 10 lâminas', ...FORMAT_FRAME_LIMITS.carousel }),
+  Object.freeze({ id: 'collection', label: 'Coleção', ratioLabel: '4:5', shortHint: 'Série editorial de 2 ou mais fotos coesas', ...FORMAT_FRAME_LIMITS.collection }),
+  Object.freeze({ id: 'story', label: 'Story', ratioLabel: '9:16', shortHint: 'Vertical tela cheia com zonas seguras', ...FORMAT_FRAME_LIMITS.story }),
 ]);
 
 export function postFormatOption(format: PostFormat | undefined): PostFormatOption {

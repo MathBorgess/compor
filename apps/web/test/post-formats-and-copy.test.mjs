@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { FORMAT_FRAME_LIMITS, POST_FORMATS } from '@compor/agents-api/format-limits';
 import {
   createStudioState,
   updateBrandVoice,
@@ -16,7 +17,7 @@ import {
   completePostPreparation,
 } from '../lib/studio-workflow.ts';
 import { postFormatOf, postTargetFrameCountOf } from '../lib/studio-post-context.ts';
-import { confirmFrameCount, frameCountInRange, postFormatSummary } from '../lib/studio-post-formats.ts';
+import { POST_FORMAT_OPTIONS, confirmFrameCount, frameCountInRange, postFormatSummary } from '../lib/studio-post-formats.ts';
 import { prepareArtworkInput } from '../lib/studio-artwork-input.ts';
 import { parallelExplorationContext } from '../lib/parallel-exploration-context.ts';
 
@@ -30,6 +31,13 @@ const pngBytes = (() => {
   b.writeUInt32BE(10, 20);
   return b;
 })();
+
+test('opções do estúdio mantêm os limites do contrato compartilhado em todos os formatos', () => {
+  assert.deepEqual(POST_FORMAT_OPTIONS.map(({ id }) => id), POST_FORMATS);
+  for (const { id, minFrames, maxFrames, defaultFrames, multiFrame } of POST_FORMAT_OPTIONS) {
+    assert.deepEqual({ minFrames, maxFrames, defaultFrames, multiFrame }, FORMAT_FRAME_LIMITS[id], id);
+  }
+});
 
 test('preparação de post preserva formato, contagem de lâminas e Voz da marca no estado validado', () => {
   const userId = uuid(1), projectId = uuid(2), pieceId = uuid(3);
