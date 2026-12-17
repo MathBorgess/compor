@@ -137,6 +137,28 @@
 }
 :where(.root) :global(.first-post-composer__preview-frame)[data-ratio='9:16'] { --preview-ratio: 9 / 16; }
 :where(.root) :global(.first-post-composer__preview-frame) h3 { font-size: 17px; }
+.cover { width: 100%; height: 100%; object-fit: contain; }
+.plan { display: grid; gap: 8px; padding: 0; margin: 0; list-style: none; }
+.plan li {
+  display: grid;
+  grid-template-columns: 2rem minmax(0, 1fr);
+  align-items: center;
+  gap: 12px;
+  padding: 12px;
+  border-radius: 10px;
+  background: var(--studio-blue-tint);
+  overflow-wrap: anywhere;
+  font-weight: 600;
+}
+.plan span {
+  display: grid;
+  place-items: center;
+  aspect-ratio: 4 / 5;
+  color: var(--studio-cobalt);
+  background: white;
+  border-radius: 5px;
+  font-variant-numeric: tabular-nums;
+}
 
 :where(.root) :global(.first-post-composer__reference-dialog) {
   position: fixed;

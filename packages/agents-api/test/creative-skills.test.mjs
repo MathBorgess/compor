@@ -24,6 +24,12 @@ import { createStudioBindings } from '../src/studio-chat-bindings.mjs';
 const uuid = n => `10000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAAB', 'base64').toString('base64');
 
+test('plano de carrossel com composição termina em revisão antes de propor imagens integrais', () => {
+  const {instructions} = resolveCreativeSkillBundle({format: 'carousel', surface: 'chat'});
+  assert.match(instructions, /compositionMode.*encerre o turno sem chamar generate_image/);
+  assert.match(instructions, /Revisar plano.*Compor lâminas/);
+});
+
 test('catálogo de skills resolve duas camadas + copy-na-imagem e exatamente uma skill de formato por vez', () => {
   assert.deepEqual(POST_FORMATS, ['single', 'carousel', 'collection', 'story']);
   assert.equal(formatImageSize('single'), '1024x1280');

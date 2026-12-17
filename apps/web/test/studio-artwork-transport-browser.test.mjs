@@ -43,6 +43,8 @@ const original=await new Promise(resolve=>canvas.toBlob(resolve,'image/png'));
 const reference=new Blob([Uint8Array.from(atob('${png}'),char=>char.charCodeAt(0))],{type:'image/png'});
 const authorityMode=new URLSearchParams(location.search).has('authority');const referenceMetadata={id:ids.refId,name:'Referência original',mime:'image/png',size:reference.size,width:1,height:1,source:{kind:'local-upload'}};
 const carouselMode = new URLSearchParams(location.search).has('carousel');
+window.phases=[];
+const carouselEvents=carouselMode?{onReviewPlan:()=>{window.reviewed=true;},onComposerPhase:phase=>window.phases.push(phase)}:{};
 const storyMode = new URLSearchParams(location.search).has('story');
 window.saveVisual=async()=>{const visual=await prepareSelectedVisualCandidates({references:[referenceMetadata],projectId:ids.projectId,externalConsent:false,loadReference:async()=>({file:reference,metadata:referenceMetadata})});const store=createParallelJournalStore();try{await store.saveRequestVisualSnapshot({userId:ids.userId,projectId:ids.projectId,conversationId:ids.pieceId,requestId:ids.requestId},visual);}finally{store.close();}};window.authorityScopes=[];
 const images=new Map([['${pieceId}:1',original],['${otherPiece}:1',reference]]);
@@ -73,11 +75,12 @@ function Fixture(){
  async function save(context){const draft=getCurrentDraft(current.current),version=draft.expectedLatestVersion+1;images.set(context.pieceId+':'+version,images.get(context.pieceId+':'+context.baseVersion));change(value=>recordSavedVersion(value,{pieceId:context.pieceId,baseVersion:context.baseVersion,version,content:draft.content,eventId:crypto.randomUUID()}));return{status:'completed',pieceId:context.pieceId,version};}
  return <main>
   <button onClick={()=>change(value=>selectDraft(value,{pieceId:ids.otherPiece,baseVersion:1}))}>Outro post</button>
+  <button onClick={()=>change(value=>selectDraft(value,{pieceId:ids.pieceId,baseVersion:1}))}>Voltar ao post</button>
   <button onClick={()=>scope('${id(12)}',ids.projectId)}>Outra conta</button>
   <button onClick={()=>scope(ids.userId,'${id(13)}')}>Outro projeto</button>
   <button onClick={()=>{images.set(ids.pieceId+':1',reference);}}>Trocar imagem na mesma versão</button>
   <output data-testid="source-size">{original.size}</output>
-  <StudioChat conversationId={authorityMode || carouselMode ? ids.pieceId : undefined} {...(authorityMode?{checkReferenceAuthority:async()=>true,createVisualAuthoritySnapshot:async()=>{},visualAuthorityHeaders:async(scope)=>{window.authorityScopes.push(scope);return {'x-compor-reference-consent':'synthetic-visual-consent'};}}:{})} state={state} getState={()=>current.current} change={change} flush={async()=>{}} tools={tools} hasApiKey getApiKey={()=>'sk-synthetic-${'x'.repeat(30)}'} loadBase={carouselMode ? undefined : loadBase} loadReference={async()=>({file:reference})} prepareImageVersion={save} onUseImage={async({blob,pieceId,version})=>{images.set(pieceId+':'+version,blob);return true;}}/>
+  <StudioChat {...carouselEvents} conversationId={authorityMode || carouselMode ? ids.pieceId : undefined} {...(authorityMode?{checkReferenceAuthority:async()=>true,createVisualAuthoritySnapshot:async()=>{},visualAuthorityHeaders:async(scope)=>{window.authorityScopes.push(scope);return {'x-compor-reference-consent':'synthetic-visual-consent'};}}:{})} state={state} getState={()=>current.current} change={change} flush={async()=>{}} tools={tools} hasApiKey getApiKey={()=>'sk-synthetic-${'x'.repeat(30)}'} loadBase={carouselMode ? undefined : loadBase} loadReference={async()=>({file:reference})} prepareImageVersion={save} onUseImage={async({blob,pieceId,version})=>{images.set(pieceId+':'+version,blob);return true;}}/>
  </main>;
 }
 createRoot(document.getElementById('root')).render(<Fixture/>);
@@ -242,10 +245,26 @@ test('chat conserva relato de capa iniciada e mostra proposta de arte integral p
     assert.deepEqual(calls.map(call => call.path), ['/api/studio/chat', '/api/studio/chat']);
     assert.equal(await page.getByRole('button', {name: 'Preparar cópias para envio', exact: true}).count(), 0);
 
-    await t.test('um plano composto oferece a orientação de revisão sem o cartão de arte integral', async () => {
+    await t.test('a revisão do plano só abre no post da proposta e mantém o texto até a recusa explícita', async () => {
       const legacyCard = page.getByRole('heading', {name: 'Gerar a arte completa', exact: true});
       assert.equal(await legacyCard.isVisible(), false, 'o cartão de arte integral concorre com a orientação de compor');
       assert.equal(await page.locator('.studio-image-consent').count(), 0);
+      const review = page.getByRole('button', {name: 'Revisar plano', exact: true});
+      const message = page.getByRole('textbox', {name: 'Sua mensagem', exact: true});
+      const send = page.getByRole('button', {name: 'Enviar →', exact: true});
+      assert.equal(await review.isVisible(), true);
+      await page.waitForFunction(() => window.phases.at(-1) === 'plan');
+      assert.ok(await page.evaluate(() => window.phases.includes('running')));
+      await page.getByRole('button', {name: 'Outro post'}).click();
+      await page.waitForFunction(() => window.phases.at(-1) === null);
+      assert.equal(await review.isVisible(), false);
+      await page.getByRole('button', {name: 'Voltar ao post'}).click();
+      await message.fill('Quero outra capa');
+      await review.click();
+      assert.ok(await page.evaluate(() => window.reviewed));
+      assert.equal(await send.isDisabled(), true);
+      assert.equal(await message.inputValue(), 'Quero outra capa');
+      assert.equal(calls.length, 2, 'abrir a revisão não envia nenhuma ação');
       allowDecline = true;
       await page.getByRole('button', {name: 'Recusar proposta', exact: true}).click();
       await page.getByText('Proposta dispensada.', {exact: true}).waitFor();
@@ -253,6 +272,9 @@ test('chat conserva relato de capa iniciada e mostra proposta de arte integral p
       assert.ok(actionCall);
       assert.equal(actionCall.body.actionBinding, 'synthetic-decline');
       assert.equal(actionCall.body.result.status, 'declined');
+      await page.waitForFunction(() => window.phases.at(-1) === null);
+      assert.equal(await send.isEnabled(), true);
+      assert.equal(await message.inputValue(), 'Quero outra capa');
     });
   });
 

@@ -1,5 +1,6 @@
 "use client";
 import type {InitialPostRequest} from "./use-first-post-request";
+import {firstPostDisplayText} from '../lib/first-post-intent';
 import {conversationContext,postContext,postFormatOf} from '../lib/studio-post-context';
 import {scheduleSelectionReading} from '../lib/selection-reading-timer';
 import { useEffect, useImperativeHandle, useMemo, useRef, useState, type Ref, type RefObject, type ReactNode, type FormEvent } from "react";
@@ -186,6 +187,8 @@ export default function StudioChat({
   allowReferenceAnalysis = true,
   onReferenceWait,
   onRevealArt,
+  onReviewPlan,
+  onComposerPhase,
   intro = false,
   referenceWorkbench = false,
   selectedVisualsAvailable = false,
@@ -197,7 +200,10 @@ export default function StudioChat({
   portalTarget,
   recoveryRef,
   onOpenAttempt,
-}: { state:StudioState;projectRevision?:number;getState:()=>StudioState;change:(update:(state:StudioState)=>StudioState)=>StudioState|null;flush:()=>Promise<unknown>;tools:RefObject<ReturnType<typeof createStudioTools>|null>;hasApiKey:boolean;getApiKey:()=>string;credentialSource?:CredentialSource;credentialEpoch?:number;canUseAI?:boolean;onUseAI?:()=>void;onUseImage:(image:ImageSelection)=>Promise<boolean>;prepareImageVersion?:(context:SaveDraftInput)=>Promise<ActionResult>;loadReference:(id:string)=>Promise<StoredImage|null|undefined>;loadBase?:(context:ImageContext&{frameId?:string})=>Promise<StoredImage|null|undefined>;loadAnchor?:(context:ImageContext,anchorFrameId:string)=>Promise<StoredImage|null|undefined>;activeFrameId?:string|null;externalPrompt?:{text:string;nonce:number}|null;initialMessage?:string;initialPostRequest?:InitialPostRequest;messageDraft?:string;onMessageDraftChange?:(value:string)=>void;connection?:ReactNode;explorationRecovery?:ReactNode;developerMode?:boolean;conversationId?:string;readOnly?:boolean;allowReferenceAnalysis?:boolean;onReferenceWait?:(conversationId:string,waiting:boolean)=>void;onRevealArt?:()=>void;intro?:boolean;referenceWorkbench?:boolean;selectedVisualsAvailable?:boolean;selectedVisualsRequired?:boolean;referenceAuthorityBlocked?:boolean;checkReferenceAuthority?:()=>Promise<boolean>;createVisualAuthoritySnapshot?:(scope:VisualAuthorityScope,manifest:VisualInputManifest)=>Promise<void>;visualAuthorityHeaders?:(scope:VisualAuthorityScope,manifest:VisualInputManifest)=>Promise<Record<string,string>>;portalTarget?:HTMLElement|null;recoveryRef?:Ref<StudioPostRecovery>;onOpenAttempt?:(origin:StudioAttemptOrigin)=>void }) {
+}: { state:StudioState;projectRevision?:number;getState:()=>StudioState;change:(update:(state:StudioState)=>StudioState)=>StudioState|null;flush:()=>Promise<unknown>;tools:RefObject<ReturnType<typeof createStudioTools>|null>;hasApiKey:boolean;getApiKey:()=>string;credentialSource?:CredentialSource;credentialEpoch?:number;canUseAI?:boolean;onUseAI?:()=>void;onUseImage:(image:ImageSelection)=>Promise<boolean>;prepareImageVersion?:(context:SaveDraftInput)=>Promise<ActionResult>;loadReference:(id:string)=>Promise<StoredImage|null|undefined>;loadBase?:(context:ImageContext&{frameId?:string})=>Promise<StoredImage|null|undefined>;loadAnchor?:(context:ImageContext,anchorFrameId:string)=>Promise<StoredImage|null|undefined>;activeFrameId?:string|null;externalPrompt?:{text:string;nonce:number}|null;initialMessage?:string;initialPostRequest?:InitialPostRequest;messageDraft?:string;onMessageDraftChange?:(value:string)=>void;connection?:ReactNode;explorationRecovery?:ReactNode;developerMode?:boolean;conversationId?:string;readOnly?:boolean;allowReferenceAnalysis?:boolean;onReferenceWait?:(conversationId:string,waiting:boolean)=>void;onRevealArt?:()=>void;
+  onReviewPlan?:()=>void;
+  onComposerPhase?:(phase:'running'|'plan'|null)=>void;
+  intro?:boolean;referenceWorkbench?:boolean;selectedVisualsAvailable?:boolean;selectedVisualsRequired?:boolean;referenceAuthorityBlocked?:boolean;checkReferenceAuthority?:()=>Promise<boolean>;createVisualAuthoritySnapshot?:(scope:VisualAuthorityScope,manifest:VisualInputManifest)=>Promise<void>;visualAuthorityHeaders?:(scope:VisualAuthorityScope,manifest:VisualInputManifest)=>Promise<Record<string,string>>;portalTarget?:HTMLElement|null;recoveryRef?:Ref<StudioPostRecovery>;onOpenAttempt?:(origin:StudioAttemptOrigin)=>void }) {
   const developerMode=process.env.NODE_ENV==='development'&&requestedDeveloperMode;
   const visualUnavailable=selectedVisualsRequired&&!selectedVisualsAvailable;
   const state=useMemo(()=>conversationContext(sourceState,conversationId),[sourceState,conversationId]);
@@ -1640,6 +1646,14 @@ export default function StudioChat({
   }
   const currentDraft=useMemo(()=>getCurrentDraft(state),[state]);
   const carouselPlanAction=Boolean(imageAction?.carouselPlan||(imageAction&&currentDraft?.pieceId===imageAction.context.pieceId&&currentDraft?.content.carouselPlan));
+  const canReviewPlan=imageAction?.carouselPlan&&pending===imageAction.requestId&&
+    currentDraft?.content.carouselPlan&&currentDraft.pieceId===imageAction.context.pieceId&&
+    currentDraft.baseVersion===imageAction.context.baseVersion&&!readOnly&&!busy&&!inspecting&&!sourceMismatch&&!imageNeedsReconciliation;
+  const phase=busy&&pending&&!sourceMismatch?'running':canReviewPlan?'plan':null;
+  useEffect(()=>{
+    onComposerPhase?.(phase);
+    return ()=>onComposerPhase?.(null);
+  },[phase,onComposerPhase]);
   const undispatched=imageScreen?.undispatched;
   const visibleMessages=useMemo(()=>conversationMessages(state,conversationId),[state,conversationId]);
   const readingContext={fingerprint:referenceSet,epoch:readReferenceRound(state)?.epoch,context:referenceContextValue!==null&&currentContext?.value===referenceContextValue?currentContext.digest:null};
@@ -1715,7 +1729,7 @@ export default function StudioChat({
               <div className="studio-message-markdown">
                 <MessageMarkdown text={item.text} />
               </div>
-            ) : <p>{item.text}</p>}
+            ) : <p>{firstPostDisplayText(item,state.adjustments)}</p>}
           </article>;
         })}
         {busy && streamingText && <article className="studio-message" data-role="assistant" data-provisional>
@@ -1755,12 +1769,16 @@ export default function StudioChat({
         )}
         {imageAction && (carouselPlanAction ? (
           <div className="studio-hint" role="status">
-            <p>Abra a revisão e componha as lâminas deste plano.</p>
+            {canReviewPlan&&<>
+              <p>Abra a revisão e componha as lâminas deste plano.</p>
+              {onReviewPlan&&<button type="button" className="studio-button" onClick={onReviewPlan}>Revisar plano</button>}
+              {imageAction.declineBinding&&<p>Para enviar outra mensagem, recuse a proposta de imagem. O plano fica no rascunho.</p>}
+            </>}
             {imageAction.declineBinding ? (
               <button
                 type="button"
                 className="studio-button-secondary"
-                disabled={busy || !canUseAI || sourceMismatch || imageNeedsReconciliation}
+                disabled={busy || inspecting || !canUseAI || sourceMismatch || imageNeedsReconciliation || pending!==imageAction.requestId}
                 onClick={declineImage}
               >
                 Recusar proposta

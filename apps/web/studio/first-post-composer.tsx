@@ -5,6 +5,7 @@ import type { PostFormatOption } from '../lib/studio-post-formats';
 import styles from './first-post-composer.module.css';
 import StudioIcon from './studio-icon';
 import { useFirstPostReferencePanel } from './use-first-post-reference-panel';
+import { useObjectUrl } from './use-object-url';
 
 export type FirstPostUploadRole = 'reference' | 'product';
 
@@ -49,9 +50,12 @@ export type FirstPostComposerProps = {
   primaryAction?: FirstPostAction;
   secondaryActions?: ReactNode;
   status?: string;
-  issue?: {title: string; description?: ReactNode; action?: FirstPostAction; inReferences?: boolean};
+  issue?: {title: string; description?: ReactNode; action?: FirstPostAction; inReferences?: boolean; informational?: boolean};
   question?: {prompt: string; choices: readonly FirstPostAction[]};
   chatDetails?: ReactNode;
+  chatOpen?: boolean;
+  plan?: readonly {id:string; position:number; headline:string; role:string}[];
+  cover?: Blob|null;
   readOnly?: boolean;
   notice?: string;
   previewStatus?: string;
@@ -98,8 +102,9 @@ export default function FirstPostComposer({
   details, materials = noMaterials, referenceSelectionPending = false, onRemoveMaterial, onMaterialRoleChange,
   referencesOpen, onOpenReferences, onCloseReferences, references,
   primaryAction, secondaryActions, status, issue, question, chatDetails, readOnly = false,
-  notice, previewRatio, previewStatus,
+  notice, previewRatio, previewStatus, plan, cover, chatOpen,
 }: FirstPostComposerProps) {
+  const coverUrl = useObjectUrl(cover ?? null);
   const headingId = useId(), messageId = useId(), nameId = useId(), contextId = useId(), dialogId = useId(), previewId = useId();
   const contextHeadingId = useId(), contextDescriptionId = useId();
   const addRef = useRef<HTMLButtonElement>(null);
@@ -111,7 +116,7 @@ export default function FirstPostComposer({
   const materialSummary = waiting
     ? materials.length === 1 ? '1 referência aguardando vínculo' : materials.length + ' referências aguardando vínculo'
     : summarizeMaterials(materials);
-  const selectionCount = waiting ? materialSummary : materials.length + (materials.length === 1 ? ' escolhida' : ' escolhidas');
+  const selectionCount = waiting ? materialSummary : materials.length + ' no post';
   const action = issue || question ? undefined : primaryAction;
   useEffect(() => {
     const id = removedMaterial.current;
@@ -208,8 +213,9 @@ export default function FirstPostComposer({
               <p role="status">{notice}</p>
             </div>}
 
-            {issue && <section className="first-post-composer__notice" data-tone="attention" aria-label={issue.title}>
+            {issue && <section className="first-post-composer__notice" data-tone={previewStatus||issue.informational?undefined:'attention'} aria-label={issue.title}>
               <p role="status"><strong>{issue.title}</strong></p>
+              {previewStatus && <div className="studio-thinking-track" role="progressbar" aria-label="Acompanhamento da tentativa"><span /></div>}
               {issue.description}
               {issue.action && !panelAction && <IssueAction action={issue.action}/>}
             </section>}
@@ -225,7 +231,7 @@ export default function FirstPostComposer({
               {secondaryActions&&<div className="first-post-composer__inline-actions">{secondaryActions}</div>}
             </div>}
           </form>
-          {chatDetails && <details className="first-post-composer__chat-details">
+          {chatDetails && <details className="first-post-composer__chat-details" open={chatOpen}>
             <summary>Ver conversa</summary>
             {chatDetails}
           </details>}
@@ -236,11 +242,17 @@ export default function FirstPostComposer({
             <header className="first-post-composer__preview-header">
               <h2 id={previewId}>Prévia do post</h2>
             </header>
-            <div className="first-post-composer__preview-frame" data-ratio={previewRatio}>
-              {previewStatus
-                ? <p className="first-post-composer__preview-notice" role="status">{previewStatus}</p>
-                : <h3>Seu post aparece aqui</h3>}
-            </div>
+            {previewStatus && <p className="first-post-composer__preview-notice" role="status">{previewStatus}</p>}
+            {plan && !coverUrl ? (
+              <ol className={styles.plan} aria-label="Plano do carrossel">
+                {[...plan].sort((a,b)=>a.position-b.position).map(frame =>
+                  <li key={frame.id}><span>{frame.position}</span>{frame.headline || frame.role}</li>
+                )}
+              </ol>
+            ) : <div className="first-post-composer__preview-frame" data-ratio={previewRatio}>
+              {coverUrl ? <img className={styles.cover} src={coverUrl} alt={plan?'Capa do carrossel':'Arte do post'} />
+                : <h3>{previewStatus?'A arte vai aparecer aqui':'Seu post aparece aqui'}</h3>}
+            </div>}
           </section>
 
           <dialog id={dialogId} ref={panel.dialogRef} className="first-post-composer__reference-dialog" aria-label="Referências deste post"
