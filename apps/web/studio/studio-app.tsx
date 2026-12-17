@@ -1695,6 +1695,8 @@ function ProjectStudio({
   const renderChat = (conversationId:string|undefined,intro=false,readOnly=false,referenceWorkbench=false) => (
     <StudioChat key={`${userId}:${project.id}:${conversationId??"legacy"}`} conversationId={conversationId} selectedVisualsAvailable={selectedVisualsAvailable} selectedVisualsRequired={selectedVisualsRequired} referenceAuthorityBlocked={referenceAuthorityEnabled&&authorityStatus!=='ready'} {...(referenceAuthorityEnabled?{checkReferenceAuthority,createVisualAuthoritySnapshot,visualAuthorityHeaders}:{})} portalTarget={conversationId===referenceScope&&referencesOpen?referenceChatTarget:inFirstComposer&&conversationId===draft?.pieceId?composerChatTarget:null} intro={intro&&!inFirstComposer&&!(conversationId===referenceScope&&referenceChatTarget)} readOnly={readOnly} referenceWorkbench={referenceWorkbench||Boolean(conversationId===referenceScope&&referencesOpen)} allowReferenceAnalysis={!inFirstComposer&&referencesOpen&&(explorationRequested||Boolean(s?.references.length))&&!proposalsLocked&&conversationId===referenceScope} onReferenceWait={reportReferenceWait} onRevealArt={conversationId&&conversationId!=='references'?()=>setChatMinimized(true):undefined}
       recoveryRef={conversationId===draft?.pieceId?attempt.recoveryRef:undefined}
+      onComposerPhase={inFirstComposer&&conversationId===draft?.pieceId?firstPostComposer.setPhase:undefined}
+      onReviewPlan={carouselPlan&&conversationId===draft?.pieceId&&!referencesOpen?()=>nextStage('review'):undefined}
       onOpenAttempt={openAttempt}
       state={s}
       projectRevision={projectDetails.revision}
@@ -1819,6 +1821,7 @@ function ProjectStudio({
   const postVersionLabel=versionStatus==='approved'?"★ Pronto para postar":isCleanSaved?`Salvo · v${draft?.baseVersion}`:draft?.creationContext?.explorationSource?"v0 · Em criação":"Em criação";
   const hasReadyArt=Boolean(base||(activeFrames.length>0&&activeFrames.every(frame=>Boolean(visibleFrameBlobs[frame.id]))));
   const hasReadyCaption=Boolean(draft?.content.caption?.trim());
+  const coverFrame=activeFrames.find(frame=>frame.position===1);
   // ADR 0056: nome do post, versão e ações ficam no topo do próprio post; a barra superior é fixa.
   const artwork=(<div className="studio-post-workspace">
           <div className="studio-post-workspace-header">
@@ -1984,6 +1987,7 @@ function ProjectStudio({
     composer:firstPostComposer,s,draft,local,getState:session.get,projectId:project.id,attempt,pendingTurn,pendingPostAttempt,
     referenceUploading,creatingPost,canGenerateFirstPost,canUseProjectAI,proposalsLocked,proposalsRunning,pauseUnconfirmed:parallel.pauseState==='unconfirmed',
     referenceScope,composerPanelOpen,references,postTitle,activeFormat,activeFormatOption,changePreparation,readyForReview:hasReadyArt&&hasReadyCaption,isStudioActive,
+    cover:carouselPlan?(draft.content.carouselRender&&coverFrame?visibleFrameBlobs[coverFrame.id]??null:null):base,
     stopExploration:stopExplorationForComposer,pauseExploration:()=>exploration.pause(),setExplorationRequested,send:sendComposerRequest,
     armFirstPostReview,confirmCurrentComposer,attachPendingComposerReference,useGeneratedReference,removeFile,canonicalImage,
     base,setBase,setNotice,notice,openAttempt,returnToDraft:onReturnToDraft?returnToDraft:undefined,setReferenceScope,setSettings,
@@ -2011,7 +2015,7 @@ function ProjectStudio({
 
   const canvas=<>
     {referencesOpen&&!referencesModal&&renderReferencePanel()}
-    <div className="studio-workspace-host" hidden={referencesOpen&&!referencesModal}>
+    <div className="studio-workspace-host" hidden={stage!=='studio'||referencesOpen&&!referencesModal}>
       {(preparing || inPostCatalog || preparingPost || composer) && <button type="button" className="studio-button-secondary" onClick={() => setCampaignOpen(true)}>Direção criativa de campanha</button>}
       {onReturnToDraft&&!composer&&stage==='studio'&&<button type="button" className="studio-button-secondary" onClick={()=>{void returnToDraft();}}>Voltar ao rascunho</button>}
       {pendingTurn&&!preparing&&!composer&&!viewingPendingConversation&&<p className="studio-hint" role="status">Há um pedido ainda não confirmado. <button type="button" onClick={()=>{if(!pendingTurn.context.conversationId){setSettings('history');}else if(pendingTurn.context.conversationId==='references'){setReferenceScope('references');setSettings('references');}else{setChatMinimized(false);openPost(pendingTurn.context.pieceId);}}}>Abrir a conversa desse pedido</button></p>}
@@ -2050,7 +2054,6 @@ function ProjectStudio({
         try { await local.flush(); if(active.current) onOpenProject(target); }
         catch { setNotice("Não foi possível preservar este projeto antes de trocar."); }
       }}
-      canvas={canvas}
       overlays={
         <>
           {accountOverlays}
@@ -2112,6 +2115,8 @@ function ProjectStudio({
         </>
       }
     >
+      {/* Keep the post chat and its bound proposal alive while inspecting the plan. */}
+      {(stage==='studio'||stage==='review'&&carouselPlan&&pendingPostAttempt)&&canvas}
       {(stage === "review" || stage === "export") && (
         <StudioPanel
           eyebrow="ARTE E LEGENDA"
@@ -2143,7 +2148,13 @@ function ProjectStudio({
             }}
             onApprove={() => { void approveCurrentDraft(); }}
           />
-          <button type="button" className="studio-button-secondary" onClick={() => nextStage("studio")}>
+          <button type="button" className="studio-button-secondary" onClick={() => {
+            if(carouselPlan&&draft&&s.workflow.view==='compose'){
+              firstPostComposer.setAdjusting(draft.pieceId);
+              setChatMinimized(false);
+            }
+            nextStage("studio");
+          }}>
             Pedir ajuste no estúdio
           </button>
           {onReturnToDraft&&<button type="button" className="studio-button-secondary" onClick={()=>{void returnToDraft();}}>Voltar ao rascunho</button>}

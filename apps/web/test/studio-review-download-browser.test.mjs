@@ -366,7 +366,9 @@ for (const initialCaption of ['', 'Legenda original']) {
     const { page, button, caption } = await openCaptionReview(t, initialCaption);
     await button('Editar legenda').click();
     assert.equal(await caption.evaluate(element => element === document.activeElement), true);
-    await page.keyboard.press('End');
+    // On macOS, End can scroll the view without moving the insertion point.
+    await page.keyboard.press(process.platform === 'darwin' ? 'Meta+ArrowRight' : 'End');
+    assert.deepEqual(await caption.evaluate(el => [el.selectionStart, el.selectionEnd]), [initialCaption.length, initialCaption.length]);
     await page.keyboard.insertText('!');
     assert.equal(await caption.inputValue(), `${initialCaption}!`);
   });

@@ -8,7 +8,7 @@ import {useFirstPostGeneration} from './use-first-post-generation';
 import type {CredentialSource} from './use-ai-credentials';
 import type {useStudioNavigation} from './use-studio-navigation';
 import type {useStudioState} from './use-studio-state';
-import {composerDateConflict,postRequestTextIsValid,suggestFirstPostContext} from '../lib/first-post-intent';
+import {composerDateConflict,composerDayDecision,postRequestTextIsValid,suggestFirstPostContext} from '../lib/first-post-intent';
 import {postNameSchema,postNameText} from '../lib/post-catalog';
 import {recordEvent} from '../lib/product-events';
 import {effectiveReferences,postContext,postTargetFrameCountOf,setPostProductPhoto,updatePostContext} from '../lib/studio-post-context';
@@ -34,6 +34,8 @@ export function useFirstPostComposer({
   credentialEpoch:number;
 }) {
   const [chatTarget,setComposerChatTarget]=useState<HTMLDivElement|null>(null);
+  const [phase,setPhase]=useState<'running'|'plan'|null>(null);
+  const [adjusting,setAdjusting]=useState<string|null>(null);
   const [dateQuestion,setDateQuestion]=useState<{pieceId:string;message:string}|null>(null);
   const composerReferences=useComposerReferences(draft?.pieceId);
   const generation=useFirstPostGeneration(draft?.pieceId);
@@ -55,7 +57,7 @@ export function useFirstPostComposer({
     return true;
   }
 
-  return {chatTarget,setComposerChatTarget,dateQuestion,setDateQuestion,composerReferences,generation,isCurrentCredential,addComposerLink};
+  return {chatTarget,setComposerChatTarget,phase,setPhase,adjusting,setAdjusting,dateQuestion,setDateQuestion,composerReferences,generation,isCurrentCredential,addComposerLink};
 }
 
 type ComposerWorkspaceOptions = {
@@ -83,6 +85,7 @@ type ComposerWorkspaceOptions = {
   activeFormatOption:PostFormatOption;
   changePreparation:(patch:Parameters<ReturnType<typeof createStudioJourneyController>['changePreparation']>[0])=>void;
   readyForReview:boolean;
+  cover:Blob|null;
   isStudioActive:()=>boolean;
   stopExploration:()=>Promise<boolean>;
   pauseExploration:()=>void;
@@ -111,7 +114,7 @@ type ComposerWorkspaceOptions = {
 export function renderFirstPostComposer({
   composer,s,draft,local,getState,projectId,attempt,pendingTurn,pendingPostAttempt,
   referenceUploading,creatingPost,canGenerateFirstPost,canUseProjectAI,proposalsLocked,proposalsRunning,pauseUnconfirmed,
-  referenceScope,composerPanelOpen,references,postTitle,activeFormat,activeFormatOption,changePreparation,readyForReview,isStudioActive,
+  referenceScope,composerPanelOpen,references,postTitle,activeFormat,activeFormatOption,changePreparation,readyForReview,cover,isStudioActive,
   stopExploration,pauseExploration,setExplorationRequested,send,armFirstPostReview,confirmCurrentComposer,attachPendingComposerReference,
   useGeneratedReference,removeFile,canonicalImage,base,setBase,setNotice,notice,openAttempt,returnToDraft,setReferenceScope,
   setSettings,closeSettings,setChatMinimized,renderReferencePanel,openReview,
@@ -182,7 +185,7 @@ export function renderFirstPostComposer({
     const before=local.get();
     setDateQuestion(null);
     return runComposerGeneration({
-      scope:{pieceId,context:composerContext,expected:before,references:composerMaterials,proposal:composerReferences.picked,productPhotoId,...(day?{confirmedDecision:`O dia do evento que deve constar na arte e na legenda é ${day.toLowerCase()}.`}:{})},
+      scope:{pieceId,context:composerContext,expected:before,references:composerMaterials,proposal:composerReferences.picked,productPhotoId,confirmedDecision:day?composerDayDecision(day):undefined},
       canGenerate:canGenerateFirstPost&&!referenceUploading,
       getState,isActive:isStudioActive,
       isCurrentCredential,
@@ -205,7 +208,14 @@ export function renderFirstPostComposer({
   }
   const composerBusy=composerGenerating||referenceUploading||creatingPost;
   const openingAttempt=attempt.status==='checking';
-  const attemptRunning=composerGenerating||attempt.status==='running'||!attempt.status&&attempt.hold?.screen==='running_with_lease';
+  const following=composerGenerating||composer.phase==='running';
+  const attemptRunning=following||attempt.status==='running'||!attempt.status&&attempt.hold?.screen==='running_with_lease';
+  const hasPlan=Boolean(draft.content.carouselPlan);
+  const reviewPlan=hasPlan&&!draft.content.carouselRender;
+  // Only a decision about this plan can replace recovery for the current request.
+  const awaitingPlan=hasPlan&&pendingPostAttempt&&!attempt.samePost&&!following&&
+    (composer.phase==='plan'||attempt.status==='action_required');
+  const reviewAction={label:reviewPlan?'Revisar plano':'Revisar post',onClick:openReview};
   const retryCatalog=!pendingCatalog||Boolean(composerRecord?.composer?.checkedMissing);
   async function consultComposerAttempt() {
     const {pieceId,baseVersion}=draft;
@@ -224,11 +234,16 @@ export function renderFirstPostComposer({
       description:'Seu pedido e suas escolhas continuam no mesmo rascunho.',
       inReferences:true,
       action:{label:retryCatalog?'Confirmar salvamento':'Verificar salvamento',disabled:composerBusy,onClick:()=>{void verifyComposerSaving(draft.pieceId,retryCatalog?'save':'check');}},
+    }:awaitingPlan?{
+      title:reviewPlan?'Plano pronto para revisão':'Carrossel composto',
+      description:composer.phase==='plan'?'A proposta de imagem aguarda sua resposta na conversa. Você pode revisar o carrossel sem recusá-la.':'Há uma decisão pendente na conversa.',
+      informational:true,
+      action:reviewAction,
     }:ownAttempt?{
       title:openingAttempt?'Consultando tentativa…':attemptRunning?'Geração em andamento':'Resultado a confirmar',
       description:attempt.status==='action_required'?'Há uma decisão aguardando você. Veja os detalhes da conversa deste post.':
         attempt.status==='unavailable'?'A consulta está indisponível por enquanto. A tentativa continua preservada.':undefined,
-      action:attempt.requestId?{label:'Consultar tentativa',onClick:()=>{void consultComposerAttempt();},disabled:openingAttempt||composerGenerating}:undefined,
+      action:attempt.requestId&&!following?{label:'Consultar tentativa',onClick:()=>{void consultComposerAttempt();},disabled:openingAttempt}:undefined,
     }:proposalNeedsCheck?{
       title:'Resultado das propostas a confirmar',
       action:{label:'Consultar propostas',onClick:openComposerReferences},
@@ -240,7 +255,7 @@ export function renderFirstPostComposer({
   return <FirstPostComposer
     key={draft.pieceId}
     heading={ownAttempt?postTitle:postIds(s).length===1?'Crie seu primeiro post':'Novo post'}
-    status={composerIssue?undefined:composerRecord?.prepared===false?'Rascunho neste navegador':'Em criação'}
+    status={composerIssue?undefined:reviewPlan?'Plano pronto para revisão':composerRecord?.prepared===false?'Rascunho neste navegador':'Em criação'}
     postName={composerRecord?.composer?composerRecord.name:postTitle}
     onPostNameChange={!pendingCatalog&&composerRecord?.prepared===false?name=>{if(postNameText.safeParse(name).success)changePreparation({name});}:undefined}
     format={<div><label htmlFor="composer-post-format">Formato</label><select id="composer-post-format" value={activeFormat} disabled={composerBusy||ownAttempt} onChange={event=>{
@@ -255,6 +270,7 @@ export function renderFirstPostComposer({
     question={dateChoices&&!composerIssue?{prompt:'Qual dia vai na arte?',choices:dateChoices.map(day=>({label:day,onClick:()=>{void generateFromComposer(day);}}))}:undefined}
     referenceSelectionPending={Boolean(unlinkedReference)}
     chatDetails={ownAttempt||composerNotice?.recover||conversationMessages(s,draft.pieceId).length?<div className="guided-conversation" ref={setComposerChatTarget}/>:undefined}
+    chatOpen={composer.adjusting===draft.pieceId}
     message={composerContext.message} onMessageChange={updateComposerMessage}
     offer={s.brief.offer} onOfferChange={offer=>{if(postRequestTextIsValid(offer))local.change(state=>updateBrief(state,{offer}));}}
     audience={s.brief.audience} onAudienceChange={audience=>{if(postRequestTextIsValid(audience))local.change(state=>updateBrief(state,{audience}));}}
@@ -269,7 +285,7 @@ export function renderFirstPostComposer({
       if(role==='product'?composerMaterials.some(item=>item.id===id):productPhotoId===id)local.change(state=>setPostProductPhoto(state,draft.pieceId,role==='product'?id:null));
     }}
     referencesOpen={composerPanelOpen} onOpenReferences={openComposerReferences} onCloseReferences={closeSettings} references={referenceScope===draft.pieceId?<div inert={composerGenerating}>{renderReferencePanel(true)}</div>:null}
-    primaryAction={readyForReview?{label:'Revisar post',onClick:openReview}:
+    primaryAction={hasPlan||readyForReview?reviewAction:
       {label:composerGenerating?'Preparando seu pedido…':pauseUnconfirmed?'Consultar pausa e gerar':proposalsRunning?'Pausar propostas e gerar post':'Gerar post',
         disabled:composerBusy||!composerContext.message.trim()||!composerNameValid||!canGenerateFirstPost,
         onClick:()=>{void generateFromComposer();}}}
@@ -279,7 +295,8 @@ export function renderFirstPostComposer({
       {!ownAttempt&&<button type="button" className="studio-button-secondary studio-button-quiet" disabled={composerBusy} onClick={manualComposer}>{composerNotice?.recover?'Abrir conversa':'Abrir no editor'}</button>}
     </>}
     notice={composerNotice?.message??(!canGenerateFirstPost&&notice?notice:undefined)}
-    previewStatus={composerGenerating?'Preparando seu pedido…':undefined}
+    previewStatus={following||ownAttempt&&attemptRunning?'Preparando seu pedido…':undefined}
+    plan={hasPlan?draft.content.frames:undefined} cover={cover}
     details={<ReviewDisclosureBadge compact />}
   />;
 }

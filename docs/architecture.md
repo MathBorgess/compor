@@ -34,11 +34,11 @@ Envios de texto do Estúdio negociam SSE em `POST /api/studio/chat`: o texto pro
 ```text
 apps/
   web/
-    pages/               página do estúdio, documento e 46 entradas HTTP do estúdio
+    pages/               página do estúdio, documento e 53 entradas HTTP do estúdio
     handlers/            implementações HTTP delegadas por Pages API
     studio/              componentes TSX e CSS do estúdio
     lib/                 domínio TS, schemas e adaptadores locais/servidor
-    proxy.ts             entrada sem sessão em HTML sem JavaScript
+    proxy.ts             entrada sem sessão em HTML e resolução das URLs públicas
     public/studio/       fontes e ativos oficiais da interface
     test/                contratos HTTP, estado e navegação
   site/                  site público Astro estático
@@ -84,6 +84,8 @@ A conversa do compositor roda recolhida e acompanha o pedido explícito. `use-co
 As ações de navegação, configurações, revisão e salvamento ficam num menu lateral recolhível com ícones e nomes acessíveis. O compositor permanece vazio até um pedido explícito. Para turnos de referências antes do primeiro post, `workflow.referencePieceId` identifica uma origem técnica local excluída da lista e reutilizada sem criar outro rascunho ao voltar. As extensões locais do schema 3 usam valores padrão, sem upgrade do IndexedDB; clientes antigos estritos não aceitam os campos novos. Preparações antigas já associadas a uma peça continuam legíveis, conforme o histórico do [ADR 0049](adr/0049-lista-de-posts-preparacao-e-menu-lateral.md).
 
 `page.tsx` abre sempre o estúdio atual. O caminho legado e seu seletor foram retirados por autorização de Matheus ([ADR 0036](adr/0036-remocao-da-interface-legada.md)). A entrada oferece Google. `workspace.tsx` verifica sessão e carrega o estúdio por importação dinâmica após autenticação. O símbolo usa os ativos da marca e respeita movimento reduzido.
+
+O [proxy de rotas](adr/0102-rotas-publicas-no-proxy.md) resolve os endereços de projeto, autenticação, OAuth, descoberta e favicon no servidor. A navegação dentro da página continua pelo histórico do navegador.
 
 Na primeira visita sem cookie de sessão do Supabase, com login configurado, `proxy.ts` responde `GET /` antes de renderizar a página do estúdio. `lib/light-entry.ts` gera HTML sem script externo, com a cópia de `lib/entry-content.ts` e os mesmos arquivos CSS, importados como texto por uma regra do Turbopack. Um script inline grava o rascunho com as chaves que `workspace.tsx` reivindica depois do login. Com cookie, sem login configurado ou com login local, `/` segue para `page.tsx`. Ver [ADR 0034](adr/0034-entrada-leve-sem-runtime.md) e, sobre o bundle, o [ADR 0033](adr/0033-turbopack-e-analise-do-bundle.md).
 
@@ -168,6 +170,10 @@ Em `busy`, o estúdio consulta a reserva em `/api/agent/image/status` com interv
 Uma resposta HTTP definitiva do provedor de imagem não fica mais em `unknown`. Recusa 400 encerra como falha; 429 e 5xx ficam classificados como retentáveis e também encerram o pedido, sem repetir a chamada. Timeout e morte da função continuam incertos, com prazo de lease e encerramento explícito que não cria outra reserva nem chama o provedor. A tela distingue geração dentro do prazo, recusa e resultado incerto; a mensagem de imagem retida pela revisão permanece a do [ADR 0075](adr/0075-revisao-de-candidatas-a-imagem.md). Ver [ADR 0076](adr/0076-saida-de-falha-de-imagem.md). A migration `20261119000045` só entra no repositório: aplicá-la no banco remoto depende de autorização do Matheus.
 
 Uma decisão explícita da pessoa pode encerrar administrativamente uma exploração serial incerta de um projeto já excluído. O estado `closed_unknown` libera a espera da conta e conserva o recibo e o resultado incerto. O contrato HTTP serial mantém `unknown` e o mesmo ID fica impedido de iniciar outra geração. Ver [ADR 0070](adr/0070-encerramento-de-exploracao-serial-incerta.md).
+
+## Revisão e referências de um post
+
+O compositor acompanha o estado do chat ativo e apresenta a espera mesmo com a conversa recolhida. A prévia mostra os títulos do plano em ordem até haver uma capa composta. O plano com composição segue para revisão após a legenda. Se houver uma proposta de imagem pendente, é possível abrir a revisão e voltar ao chat com a mesma tentativa. O envio de outra mensagem aguarda a decisão explícita sobre a proposta. Consultar e navegar preservam o pedido.
 
 ## Biblioteca de referências aprovadas
 

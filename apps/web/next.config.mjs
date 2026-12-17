@@ -1,6 +1,8 @@
 // Project agent instructions are owner-managed; Next.js must not rewrite them.
 const nextConfig = {
   agentRules: false,
+  // Preserve the exact origin for internal rewrites, including 127.0.0.1 in local runs.
+  skipProxyUrlNormalize: true,
   // Reduce production chunk overhead; see the measured cache trade-off in docs/quality.
   experimental: {
     turbopackCjsTreeShaking: true,
@@ -23,20 +25,6 @@ const nextConfig = {
       './public/studio/dm-sans-regular.ttf',
       './public/studio/dm-sans-bold.ttf',
     ],
-  },
-  // Project and post URLs render the single studio page; lib/studio-route.ts reads the path on the client.
-  async rewrites() {
-    return [
-      { source: '/projetos/:path*', destination: '/' },
-      { source: '/.well-known/oauth-protected-resource/api/mcp', destination: '/api/__compor_bridge/discovery/oauth-protected-resource/api/mcp' },
-      { source: '/auth/callback', destination: '/api/__compor_bridge/auth/callback' },
-      { source: '/auth/session', destination: '/api/__compor_bridge/auth/session' },
-      { source: '/auth/sign-in', destination: '/api/__compor_bridge/auth/sign-in' },
-      { source: '/auth/sign-out', destination: '/api/__compor_bridge/auth/sign-out' },
-      { source: '/favicon.ico', destination: '/api/__compor_bridge/favicon' },
-      { source: '/oauth/consent', destination: '/api/__compor_bridge/oauth/consent' },
-      { source: '/oauth/decision', destination: '/api/__compor_bridge/oauth/decision' },
-    ];
   },
   turbopack: {
     rules: {
