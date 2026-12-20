@@ -2,7 +2,7 @@
 // Never forward a production credential, listen on a port or contact a model.
 import assert from 'node:assert/strict';
 import { json } from 'node:stream/consumers';
-import { generationFlow, service } from '../../scripts/quality/fixtures/generation-flow.mjs';
+import { generationFlow, postReferenceScenarios, service } from '../../scripts/quality/fixtures/generation-flow.mjs';
 
 const { API_URL, ANON_KEY } = await json(process.stdin);
 const root = new URL(API_URL);
@@ -29,4 +29,10 @@ async function account() {
 
 const actor = await account(), other = await account();
 const result = await generationFlow({actor, other, key:ANON_KEY, fetchApi});
+assert.deepEqual(result, {plans:2, proposals:3, postCalls:3});
 console.log('PASS Supabase local', result);
+for (const scenario of postReferenceScenarios) {
+  const next = await generationFlow({actor:await account(), other, key:ANON_KEY, fetchApi, scenario});
+  assert.deepEqual(next, {plans:2, proposals:3, postCalls:0});
+  console.log('PASS Supabase local', scenario, next);
+}

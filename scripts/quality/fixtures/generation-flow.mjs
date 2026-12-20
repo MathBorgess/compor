@@ -59,7 +59,7 @@ async function readPng(response, color) {
   for (let i = 0; i < raw.length; i++) assert.equal(raw[i], i % 28 === 0 ? 0 : color);
 }
 
-function references({actor, config, fetchApi, projectId}) {
+function references({actor, config, fetchApi, colorBase}) {
   const bindings = createExplorationPlannerBindings({secret, source:'byok', apiKey});
   const store = createExplorationIntentStore(config, fetchApi);
   const batchStore = createExplorationBatchStore(config, fetchApi);
@@ -80,7 +80,7 @@ function references({actor, config, fetchApi, projectId}) {
   const plan = createExplorationPlannerRoute({...auth, allowSubmit:true, plannerFor:intent =>
     createExplorationPlanner({store:createExplorationPlannerStore(config, fetchApi, intent), bindings, provider, authorize})});
   const batch = createExplorationBatchRoute({...auth, store:batchStore, intentState:store.state,
-    verifyPlan:async value => verifyExplorationPlan({bindings, input:{actor, projectId, conversationId:value.conversationId,
+    verifyPlan:async value => verifyExplorationPlan({bindings, input:{actor, projectId:value.projectId, conversationId:value.conversationId,
       batchId:value.batchId, requestId:value.requestId, context}, plan:value.plan, token:value.token}),
     intentSecret:value => deriveExplorationIntent(bindings, value).intentSecret,
     generate:async (_actor, _key, prompt) => {
@@ -89,9 +89,9 @@ function references({actor, config, fetchApi, projectId}) {
       return fixturePng(colors.get(prompt));
     },
   });
-  async function propose() {
+  async function propose({projectId, pieceId}) {
     const batchId = randomUUID(), requestId = randomUUID(), intentId = randomUUID();
-    const inputs = {projectId, conversationId:'references', batchId, context};
+    const inputs = {projectId, conversationId:pieceId ?? 'references', batchId, context};
     const {epoch} = await store.epoch({actor});
     const intent = await (await intents.create(request({...inputs, intentId, purpose:'batch', expectedEpoch:epoch, apiKey}))).json();
     assert.equal(intent.status, 'created');
@@ -101,7 +101,7 @@ function references({actor, config, fetchApi, projectId}) {
     const out = await poll();
     assert.equal(out.status, 'completed');
     assert.equal(out.plan.items.length, 3);
-    out.plan.items.forEach((item,index) => colors.set(item.prompt, 10 + index));
+    out.plan.items.forEach((item,index) => colors.set(item.prompt, colorBase + index));
     assert.deepEqual((await poll()).plan, out.plan);
     const imageIds = [randomUUID(),randomUUID(),randomUUID()];
     const execute = () => batch.post(request({...inputs, planRequestId:requestId, plan:out.plan, planBinding:out.planBinding,
@@ -115,7 +115,11 @@ function references({actor, config, fetchApi, projectId}) {
   return {propose, batchStore, generated, count:() => plans};
 }
 
-export async function generationFlow({actor, other, key, fetchApi}) {
+export const postReferenceScenarios = ['same-post', 'other-post', 'other-project'];
+
+export async function generationFlow({actor, other, key, fetchApi, scenario = 'references'}) {
+  assert.ok(scenario === 'references' || postReferenceScenarios.includes(scenario));
+  const colorBase = 10 * (2 + postReferenceScenarios.indexOf(scenario));
   const config = {app, service, key};
   function send(path, body, who = actor) {
     return fetchApi(new URL(path, service), {
@@ -181,10 +185,58 @@ export async function generationFlow({actor, other, key, fetchApi}) {
     return response.json();
   }
 
+  const refs = references({actor, config, fetchApi, colorBase});
+  async function completeBatch(destination, inspectFrom) {
+    const fresh = await refs.propose(destination);
+    const replies = await Promise.all([fresh.execute(),fresh.execute()]);
+    assert.deepEqual(replies.map(r => r.status).sort(), [200,409]);
+    assert.equal((await fresh.execute()).status, 409);
+    assert.equal(refs.count(), 2);
+    assert.equal(refs.generated.length, 3);
+    assert.equal(new Set(refs.generated).size, 3);
+    const receipt = await refs.batchStore.getBatch(actor, destination.projectId, fresh.batchId);
+    assert.equal(receipt.state, 'completed');
+    assert.equal(receipt.pieceId, destination.pieceId ?? null);
+    assert.deepEqual(receipt.images.map(x => x.status), ['completed', 'completed', 'completed']);
+    assert.equal(Date.parse(receipt.nextAt) - Date.parse(receipt.completedAt), 15000);
+    assert.deepEqual(receipt.images.map(x => x.requestId), fresh.imageIds);
+    for (const [index,image] of fresh.imageIds.entries()) {
+      const path = '/storage/v1/object/authenticated/compor-exploration-images/' + [actor.userId,destination.projectId,image + '.png'].join('/');
+      await readPng(await send(path), colorBase + index);
+      assert.equal((await send(path, null, other)).ok, false);
+    }
+    const snapshot = await recovery({op:'inspect', projectId:inspectFrom, batchId:fresh.batchId, intentId:fresh.intentId});
+    assert.deepEqual(snapshot, {post:null, references:{
+      projectId:destination.projectId, conversationId:destination.pieceId ?? 'references',
+      batchId:fresh.batchId, intentId:fresh.intentId, status:'completed',
+    }});
+  }
+
+  // A new account per scenario keeps the real per-owner cooldown intact.
+  if (scenario !== 'references') {
+    const origin = await post(await project(actor));
+    const revoked = await refs.propose(origin);
+    await revoked.revoke();
+    const destination = scenario === 'same-post' ? origin :
+      await post(scenario === 'other-post' ? origin.projectId : await project(actor));
+    assert.equal(destination.projectId === origin.projectId, scenario !== 'other-project');
+    assert.equal(destination.pieceId === origin.pieceId, scenario === 'same-post');
+    const inspect = () => recovery({op:'inspect', projectId:destination.projectId,
+      batchId:revoked.batchId, intentId:revoked.intentId});
+    const expected = {post:null, references:{projectId:origin.projectId, conversationId:origin.pieceId,
+      batchId:revoked.batchId, intentId:revoked.intentId, status:'archivable'}};
+    assert.deepEqual(await inspect(), expected);
+    assert.equal((await revoked.execute()).status, 409);
+    assert.equal(refs.generated.length, 0);
+    await completeBatch(destination, origin.projectId);
+    assert.deepEqual(await inspect(), expected);
+    assert.equal(await refs.batchStore.getBatch(actor, origin.projectId, revoked.batchId), null);
+    return {postCalls:0, proposals:refs.generated.length, plans:refs.count()};
+  }
+
   const a = await project(actor), b = await project(actor), c = await project(actor);
   const foreign = await project(other);
-  const refs = references({actor, config, fetchApi, projectId:a});
-  const revoked = await refs.propose();
+  const revoked = await refs.propose({projectId:a});
   await revoked.revoke();
   const same = await post(b);
   const old = await start(same, 0);
@@ -259,21 +311,6 @@ export async function generationFlow({actor, other, key, fetchApi}) {
     await run();
     assert.equal(postCalls - before, 1);
   }
-  const fresh = await refs.propose();
-  const replies = await Promise.all([fresh.execute(),fresh.execute()]);
-  assert.deepEqual(replies.map(r => r.status).sort(), [200,409]);
-  assert.equal((await fresh.execute()).status, 409);
-  assert.equal(refs.count(), 2);
-  assert.equal(refs.generated.length, 3);
-  assert.equal(new Set(refs.generated).size, 3);
-  const receipt = await refs.batchStore.getBatch(actor, a, fresh.batchId);
-  assert.equal(receipt.state, 'completed');
-  assert.equal(Date.parse(receipt.nextAt) - Date.parse(receipt.completedAt), 15000);
-  assert.deepEqual(receipt.images.map(x => x.requestId), fresh.imageIds);
-  for (const [index,image] of fresh.imageIds.entries()) {
-    await readPng(await send('/storage/v1/object/authenticated/compor-exploration-images/' + [actor.userId,a,image + '.png'].join('/')), 10 + index);
-  }
-  const snapshot = await recovery({op:'inspect', projectId:c, batchId:fresh.batchId, intentId:fresh.intentId});
-  assert.equal(snapshot.references.status, 'completed');
+  await completeBatch({projectId:a}, c);
   return {postCalls, proposals:refs.generated.length, plans:refs.count()};
 }

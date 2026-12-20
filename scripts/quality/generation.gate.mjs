@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createSyntheticDatabase } from '../verification/infra/synthetic-database.mjs';
-import { generationFlow, service } from './fixtures/generation-flow.mjs';
+import { generationFlow, postReferenceScenarios, service } from './fixtures/generation-flow.mjs';
 
 const actor = {userId:'11111111-1111-4111-8111-111111111111', token:'fixture-alice'};
 const other = {userId:'22222222-2222-4222-8222-222222222222', token:'fixture-bob'};
@@ -11,13 +11,13 @@ const tables = new Set(['reserve_exploration_batch_proven','reserve_image_tool_c
 
 // A single PGlite connection serializes statements. The local Supabase run
 // exercises this same scenario through independent PostgREST connections.
-function transport(db) {
+function transport(db, accounts) {
   const objects = new Map();
   let tail = Promise.resolve();
   async function handle(url, {headers, method, body}) {
     assert.equal(url.origin, service);
     assert.equal(headers.apikey, key);
-    const who = [actor, other].find(a => headers.authorization === 'Bearer ' + a.token);
+    const who = accounts.find(a => headers.authorization === 'Bearer ' + a.token);
     assert.ok(who);
     await db.query("select set_config('request.jwt.claims',$1,false)", [JSON.stringify({
       role:'authenticated',sub:who.userId,session_id:who.userId,exp:4102444800,
@@ -73,15 +73,29 @@ function transport(db) {
 
 test('novo pedido após descarte gera uma vez por post e três propostas privadas por lote', {timeout:60000}, async t => {
   const db = await createSyntheticDatabase(t);
-  await db.query('insert into auth.users(id) values ($1),($2)', [actor.userId, other.userId]);
+  assert.deepEqual(postReferenceScenarios, ['same-post','other-post','other-project']);
+  const owners = postReferenceScenarios.map((scenario, index) => ({
+    userId:'33333333-3333-4333-8333-33333333333' + index, token:'fixture-' + scenario,
+  }));
+  const accounts = [actor, other, ...owners];
+  for (const {userId} of accounts) await db.query('insert into auth.users(id) values ($1)', [userId]);
   await db.exec('create table auth.sessions(id uuid primary key,user_id uuid,not_after timestamptz); insert into auth.sessions(id,user_id) select id,id from auth.users');
   await db.exec('set role authenticated');
-  const result = await generationFlow({actor, other, key, fetchApi:transport(db)});
+  const fetchApi = transport(db, accounts);
+  const result = await generationFlow({actor, other, key, fetchApi});
   assert.deepEqual(result, {plans:2, proposals:3, postCalls:3});
+  for (const [index, scenario] of postReferenceScenarios.entries()) {
+    await t.test('lote revogado no post → ' + scenario, async () => {
+      const next = await generationFlow({actor:owners[index], other, key, fetchApi, scenario});
+      assert.deepEqual(next, {plans:2, proposals:3, postCalls:0});
+    });
+  }
   await db.exec('reset role');
   for (const table of ['exploration_images','image_tool_executions']) {
-    const {rows} = await db.query('select state, count(*)::int as total from ' + table + ' group by state');
-    assert.deepEqual(rows, [{state:'completed',total:3}]);
+    const {rows} = await db.query('select owner_id, state, count(*)::int as total from ' + table +
+      ' group by owner_id, state order by owner_id');
+    const expected = table === 'exploration_images' ? [actor, ...owners] : [actor];
+    assert.deepEqual(rows, expected.map(a => ({owner_id:a.userId, state:'completed', total:3})));
   }
-  assert.equal((await db.query('select count(*)::int as total from storage.objects')).rows[0].total, 6);
+  assert.equal((await db.query('select count(*)::int as total from storage.objects')).rows[0].total, 15);
 });
