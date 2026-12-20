@@ -27,38 +27,65 @@ const art = `<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="750" v
 <path fill="#7f685a" opacity=".24" filter="url(#grain)" d="M0 0H1080V750H0z"/></svg>`;
 let media:Promise<string>|undefined;
 let typography:Promise<string>|undefined;
+const regularFont=join(process.cwd(),'public','studio','dm-sans-regular.ttf');
+const boldFont=join(process.cwd(),'public','studio','dm-sans-bold.ttf');
 function baseMedia(){
   media??=sharp(Buffer.from(art)).jpeg({quality:87}).toBuffer().then(bytes=>bytes.toString('base64'));
   return media;
 }
 function embeddedTypography(){
-  typography??=Promise.all(['dm-sans-regular.ttf','dm-sans-bold.ttf','DM-Sans-OFL.txt'].map(file=>
-    readFile(join(process.cwd(),'public','studio',file)))).then(([regular,bold,license])=>
-    `<desc>${escapeMarkup(license.toString('utf8'))}</desc><style>@font-face{font-family:DM Sans;src:url(data:font/ttf;base64,${regular.toString('base64')})}@font-face{font-family:DM Sans;src:url(data:font/ttf;base64,${bold.toString('base64')});font-weight:700}</style>`);
+  typography??=Promise.all([readFile(regularFont),readFile(boldFont),readFile(join(process.cwd(),'public','studio','DM-Sans-OFL.txt'))])
+    .then(([regular,bold,license])=>
+      `<desc>${escapeMarkup(license.toString('utf8'))}</desc><style>@font-face{font-family:"DM Sans";src:url(data:font/ttf;base64,${regular.toString('base64')}) format("truetype");font-weight:400}@font-face{font-family:"DM Sans";src:url(data:font/ttf;base64,${bold.toString('base64')}) format("truetype");font-weight:700}</style>`);
   return typography;
 }
 
-export async function atelieSvg(choice:RouteChoice,title:CampaignTitle,proof:Proof){
+type Line={text:string;x:number;y:number;size:number;bold?:boolean;color?:string;spacing?:number};
+function layout(choice:RouteChoice,title:CampaignTitle,proof:Proof){
   const banner=proof==='banner', frontal=choice==='A', w=banner?1440:1080,h=banner?640:1350;
   const [x,y,width,height]=banner?[685,0,755,640]:[58,frontal?308:154,964,674];
   const color=proof==='poster2'?'#375c54':'#a1442f';
   const titleWords=title.split(' '), middle=!banner&&titleWords.length<=3?titleWords.length:Math.ceil(titleWords.length/2);
   const titleLines=[titleWords.slice(0,middle).join(' '),titleWords.slice(middle).join(' ')].filter(Boolean);
   const titleY=banner?249:frontal?177:933, lineHeight=banner?65:62;
-  const titleMarkup=titleLines.map((line,i)=>`<tspan x="${banner?62:70}" y="${titleY+i*lineHeight}">${escapeMarkup(line)}</tspan>`).join('');
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}"><title>Ateliê Maré — prova de prototipagem</title>${await embeddedTypography()}
-<rect width="${w}" height="${h}" fill="#f6ecd9"/><rect x="0" y="0" width="${w}" height="13" fill="${color}"/>
-<image x="${x}" y="${y}" width="${width}" height="${height}" preserveAspectRatio="${banner?'xMidYMid slice':'xMidYMid meet'}" href="data:image/jpeg;base64,${await baseMedia()}"/>
-<g font-family="DM Sans, DejaVu Sans, sans-serif" fill="#30231e">
-<text x="70" y="99" font-size="37" letter-spacing="5">ATELIÊ MARÉ</text>
-<text id="titulo" data-title="${escapeMarkup(title)}" font-size="${banner?53:57}" font-weight="bold">${titleMarkup}</text>
-<text x="70" y="${banner?427:1148}" font-size="30">Para iniciantes</text>
-<text x="70" y="${banner?493:1224}" font-size="47" font-weight="bold" fill="${color}">R$ 180</text>
-<text x="70" y="${banner?590:1291}" font-size="18" letter-spacing="4">ESTUDO • ${routeNames[choice].toUpperCase()}</text></g></svg>`;
+  const headings:Line[]=titleLines.map((text,i)=>({text,x:banner?62:70,y:titleY+i*lineHeight,size:banner?53:57,bold:true}));
+  const brand:Line={text:'ATELIÊ MARÉ',x:70,y:99,size:37,spacing:5};
+  const footer:Line[]=[
+    {text:'Para iniciantes',x:70,y:banner?427:1148,size:30},
+    {text:'R$ 180',x:70,y:banner?493:1224,size:47,bold:true,color},
+    {text:'ESTUDO • '+routeNames[choice].toUpperCase(),x:70,y:banner?590:1291,size:18,spacing:4},
+  ];
+  const frame=`<rect width="${w}" height="${h}" fill="#f6ecd9"/><rect x="0" y="0" width="${w}" height="13" fill="${color}"/>`;
+  return {w,h,frame,brand,headings,footer,image:`x="${x}" y="${y}" width="${width}" height="${height}" preserveAspectRatio="${banner?'xMidYMid slice':'xMidYMid meet'}"`};
+}
+const root=(w:number,h:number)=>`<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}">`;
+const image=async(attributes:string)=>`<image ${attributes} href="data:image/jpeg;base64,${await baseMedia()}"/>`;
+const xmlLine=({text,x,y,size,bold,color,spacing}:Line)=>`<text x="${x}" y="${y}" font-size="${size}"${bold?' font-weight="700"':''}${color?` fill="${color}"`:''}${spacing?` letter-spacing="${spacing}"`:''}>${escapeMarkup(text)}</text>`;
+export async function atelieSvg(choice:RouteChoice,title:CampaignTitle,proof:Proof){
+  const design=layout(choice,title,proof);
+  const titleMarkup=design.headings.map(({text,x,y})=>`<tspan x="${x}" y="${y}">${escapeMarkup(text)}</tspan>`).join('');
+  return `${root(design.w,design.h)}<title>Ateliê Maré — prova de prototipagem</title>${await embeddedTypography()}
+${design.frame}${await image(design.image)}
+<g font-family="DM Sans" fill="#30231e">${xmlLine(design.brand)}
+<text id="titulo" data-title="${escapeMarkup(title)}" font-size="${design.headings[0].size}" font-weight="700">${titleMarkup}</text>
+${design.footer.map(xmlLine).join('')}</g></svg>`;
+}
+
+async function rasterLine({text,x,y,size,bold=false,color='#30231e',spacing=0}:Line){
+  const {data,info}=await sharp({text:{
+    text:`<span foreground="${color}" letter_spacing="${spacing*1024}">${escapeMarkup(text)}</span>`,
+    font:`DM Sans${bold?' Bold':''} ${size}`,fontfile:bold?boldFont:regularFont,dpi:72,rgba:true,
+  }}).png().toBuffer({resolveWithObject:true});
+  const capHeight=Math.round(size*.73);
+  return {input:data,left:x,top:y-Math.min(capHeight,info.height)};
 }
 
 export async function ateliePng(choice:RouteChoice,title:CampaignTitle,proof:Proof){
-  return sharp(Buffer.from(await atelieSvg(choice,title,proof))).png().toBuffer();
+  const design=layout(choice,title,proof);
+  const background=Buffer.from(`${root(design.w,design.h)}${design.frame}${await image(design.image)}</svg>`);
+  const glyphs=[];
+  for(const line of [design.brand,...design.headings,...design.footer])glyphs.push(await rasterLine(line));
+  return sharp(background).composite(glyphs).png().toBuffer();
 }
 
 export async function reopenAtelieSvg(input:string) {

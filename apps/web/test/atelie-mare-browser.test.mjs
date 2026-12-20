@@ -8,7 +8,7 @@ import {join} from 'node:path';
 import {chromium} from 'playwright-core';
 import sharp from 'sharp';
 import {atelieMareWorkspace} from '../lib/atelie-mare-workspace.ts';
-import {atelieSvg,reopenAtelieSvg} from '../lib/atelie-mare-proof.ts';
+import {ateliePng,atelieSvg,reopenAtelieSvg} from '../lib/atelie-mare-proof.ts';
 
 const projectId='11111111-1111-4111-8111-111111111111';
 const baseline='Oficina para iniciantes', title='Comece pela argila';
@@ -20,6 +20,9 @@ test('provas: cartazes variam só na cor; edição SVG mantém o raster e os fat
     [['poster1',baseline],['poster2',baseline],['banner',baseline],['poster1',title]].map(([proof,heading])=>atelieSvg('A',heading,proof)));
   assert.equal(one.replaceAll('#a1442f','#375c54'),two);
   const data=svg=>/href="data:image\/jpeg;base64,([^"]+)"/.exec(svg)?.[1];
+  const font=await readFile(new URL('../public/studio/dm-sans-bold.ttf',import.meta.url));
+  assert.ok(one.includes(`base64,${font.toString('base64')}) format("truetype");font-weight:700`));
+  assert.match(one,/<g font-family="DM Sans"/);
   assert.ok(data(one));
   assert.equal(data(one),data(banner));
   assert.match(one,/xMidYMid meet/);
@@ -27,7 +30,8 @@ test('provas: cartazes variam só na cor; edição SVG mantém o raster e os fat
   assert.equal(edited.replace(/<text id="titulo"[\s\S]*?<\/text>/,'TITLE'),one.replace(/<text id="titulo"[\s\S]*?<\/text>/,'TITLE'));
   assert.deepEqual(await reopenAtelieSvg(edited),{choice:'A',title,proof:'poster1'});
   assert.equal(await reopenAtelieSvg(edited.replace('R$ 180','R$ 190')),null);
-  const rasters=await Promise.all([one,two].map(svg=>sharp(Buffer.from(svg)).removeAlpha().raw().toBuffer({resolveWithObject:true})));
+  const rasters=await Promise.all(['poster1','poster2'].map(async proof=>
+    sharp(await ateliePng('A',baseline,proof)).removeAlpha().raw().toBuffer({resolveWithObject:true})));
   assert.deepEqual(rasters[0].info,rasters[1].info);
   const {width,height,channels}=rasters[0].info;
   assert.deepEqual([width,height,channels],[1080,1350,3]);
@@ -40,6 +44,25 @@ test('provas: cartazes variam só na cor; edição SVG mantém o raster e os fat
   }
   assert.ok(changed>1080*13);
   console.log(`Diff: ${changed} pixels mudaram só na barra e no preço; 0 fora das áreas de destaque.`);
+  const glyphBounds=(left,top,right,bottom,color)=>{
+    const points=[];
+    for(let y=top;y<bottom;y++)for(let x=left;x<right;x++){
+      const i=(y*width+x)*channels;
+      if(color.every((value,n)=>rasters[0].data[i+n]===value))points.push(x);
+    }
+    return Math.max(...points)-Math.min(...points)+1;
+  };
+  const glyphWidth=async(text,size,fontName,fontfile)=>{
+    const {data,info}=await sharp({text:{text,font:`${fontName} ${size}`,fontfile,rgba:true}}).raw().toBuffer({resolveWithObject:true});
+    const points=[];
+    for(let y=0;y<info.height;y++)for(let x=0;x<info.width;x++)if(data[(y*info.width+x)*4+3]===255)points.push(x);
+    return Math.max(...points)-Math.min(...points)+1;
+  };
+  const dm=new URL('../public/studio/dm-sans-bold.ttf',import.meta.url).pathname;
+  for(const [caption,size,width] of [[baseline,57,glyphBounds(70,125,1016,210,[48,35,30])],['R$ 180',47,glyphBounds(70,1170,350,1240,[161,68,47])]]){
+    assert.ok(Math.abs(width-await glyphWidth(caption,size,'DM Sans Bold',dm))<=3);
+    assert.ok(Math.abs(width-await glyphWidth(caption,size,'DejaVu Sans Bold'))>3);
+  }
 });
 
 test('designer percorre Ateliê Maré, edita e reabre a prova no Chromium', {skip:!browserPath,timeout:60000},async t=>{
@@ -74,13 +97,14 @@ test('designer percorre Ateliê Maré, edita e reabre a prova no Chromium', {ski
     }catch{res.writeHead(500).end();}
   });
   server.listen(0,'127.0.0.1');await once(server,'listening');
-  t.after(()=>new Promise(resolve=>server.close(resolve)));
+  t.after(()=>new Promise(resolve=>{server.close(resolve);server.closeAllConnections();}));
   const origin=`http://127.0.0.1:${server.address().port}`;
   const handler=atelieMareWorkspace({appOrigin:origin,resolveActor:async()=>({userId:'owner',token:'fixture'}),store,
     soul:{async read(){return soul;},async write(_actor,value){soul=value;}}});
   const browser=await chromium.launch({executablePath:browserPath,args:['--no-sandbox']});
   t.after(()=>browser.close());
-  const page=await browser.newPage({viewport:{width:1280,height:1000},acceptDownloads:true});
+  const context=await browser.newContext({viewport:{width:1280,height:1000},acceptDownloads:true});
+  const page=await context.newPage();
   const open=()=>page.goto(origin+'/api/studio/campaign-direction-state?projectId='+projectId);
   const click=name=>page.getByRole('button',{name,exact:true}).click();
   const visible=async text=>page.getByText(text,{exact:true}).waitFor();
@@ -121,6 +145,16 @@ test('designer percorre Ateliê Maré, edita e reabre a prova no Chromium', {ski
   await click('Desfazer só o título');assert.equal(revisions.at(-1).contract.workspace.title,baseline);
   const exportLink=page.getByRole('link',{name:'SVG editável',exact:true}).first();
   const original=await (await page.request.get(new URL(await exportLink.getAttribute('href'),origin).href)).body();
+  const svgPage=await page.context().newPage();
+  await svgPage.goto('data:image/svg+xml;base64,'+original.toString('base64'));
+  assert.deepEqual(await svgPage.evaluate(async()=>{
+    const faces=await document.fonts.load('700 57px "DM Sans"');
+    const title=document.querySelector('#titulo');
+    const embedded=title.getBBox().width;
+    title.setAttribute('font-family','monospace');
+    return [faces.map(face=>face.status),embedded!==title.getBBox().width];
+  }),[['loaded'],true]);
+  await svgPage.close();
   await page.getByLabel('SVG exportado pelo Ateliê').setInputFiles({name:'atelie.svg',mimeType:'image/svg+xml',buffer:original});
   await click('Reabrir e conferir');await visible('Arte reaberta: Mesa Aberta · Oficina para iniciantes');
   await shot('editar','07-reabertura-svg');

@@ -109,7 +109,7 @@ async function readForm(request:Request) {
 }
 const attachment=(value:BodyInit,type:string,filename?:string)=>new Response(value,{headers:{...headers,'Content-Type':type,
   ...(filename?{'Content-Disposition':`attachment; filename="${filename}"`}:{}),
-  ...(type==='image/svg+xml'?{'Content-Security-Policy':"default-src 'none'; img-src data:; sandbox"}:{}),
+  ...(type==='image/svg+xml'?{'Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; font-src data:; img-src data:; sandbox"}:{}),
 }});
 
 export function atelieMareWorkspace(options:Options){
