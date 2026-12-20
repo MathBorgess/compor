@@ -234,6 +234,10 @@
     {
       "name": "20261219000058_stored_studio_turn_admission.sql",
       "sha256": "61af340b350bb045558a0c2fe6c7dca4f79f33686a700000479d4cbc6d78d19b"
+    },
+    {
+      "name": "20261220094748_image_evaluation_vault.sql",
+      "sha256": "7a3162b9285ba4a0f6119233ed6dfae474433e510a826e221e98868f5bc4319d"
     }
   ]
 }
