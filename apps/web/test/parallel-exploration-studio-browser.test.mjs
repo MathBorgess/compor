@@ -446,7 +446,7 @@ async function visualPost(page,calls,upload,secondImage){
  assert.equal(await distance.getAttribute('aria-pressed'),'false');
  await composer.getByRole('button',{name:'Desfazer escolha',exact:true}).press('Space');
  assert.equal(await distance.getAttribute('aria-pressed'),'true');
- await composer.getByRole('button',{name:'Propostas do Compor',exact:true}).click();
+ assert.equal(await composer.getByRole('button',{name:'Pedir 3 propostas',exact:true}).isVisible(),true);
  const sentTo=endpoint=>calls.filter(call=>call.path.endsWith(endpoint)&&call.method==='POST');
  for(const endpoint of ['/intent','/plan','/execute','/chat'])assert.equal(sentTo(endpoint).length,0);
  await page.getByRole('button',{name:'Pedir 3 propostas',exact:true}).click();
@@ -472,6 +472,7 @@ async function visualPost(page,calls,upload,secondImage){
  await composer.waitFor({state:'hidden'});
  const artwork=page.getByRole('img',{name:'Arte integral da versão selecionada',exact:true});
  await artwork.waitFor({state:'visible'});
+ assert.equal(await page.getByRole('region',{name:'Conversa do post',exact:true}).isVisible(),false);
  const pixel=await artwork.evaluate(async image=>{
   await image.decode();
   const canvas=document.createElement('canvas');

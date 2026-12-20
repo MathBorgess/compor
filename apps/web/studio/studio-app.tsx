@@ -1895,6 +1895,7 @@ function ProjectStudio({
       } else {
         const retained=await retainReferenceProposal(referenceScope);
         if(chosen&&(retained.result!=='retained'||!retained.hasImage))return false;
+        if(chosen)setChatMinimized(true);
         if(retained.result==='retained')setNotice('A proposta do Compor está preservada como v0 deste post.');
       }
       if(!active.current||!isAuthenticated())return false;

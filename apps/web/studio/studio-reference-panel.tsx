@@ -107,9 +107,9 @@ export default function ReferencePanel({projectWide,onScope,embedded=false,visua
           {pasteStatus&&<p role="status">{pasteStatus}</p>}
         </div>}
         {embedded?<div inert={selectionLocked}>{selectionStatus}</div>:selectionStatus}
+        {embedded&&visualReady&&requestProposals}
         {showProposalHelp&&proposalBlock&&<div className="reference-workbench-block"><p id={proposalHelpId} role="status">{proposalBlock.message}</p>{proposalBlock.action&&<button type="button" className="studio-button-secondary" onClick={proposalBlock.action.run}>{proposalBlock.action.label}</button>}</div>}
         {showProposalHelp&&!proposalBlock&&proposalDisclosure&&<div id={proposalHelpId} className="reference-upload-help">{proposalDisclosure}</div>}
-        {embedded&&visualReady&&requestProposals}
         {uploadStatus&&<p role="status" className="reference-upload-feedback">{uploadStatus}</p>}
         {recovery}
         <div className="guided-reference-source reference-workbench-source" id={sourceId}>
