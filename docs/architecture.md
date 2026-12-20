@@ -2,6 +2,8 @@
 
 Mapa do código em 06/11/2026, atualizado a pedido de Matheus. É o ponto de entrada para desenvolvimento. O [AGENTS.md](../AGENTS.md) registra as regras de contribuição; os [ADRs](adr/README.md) preservam decisões e seu estado. Este mapa descreve implementação, não comprova deploy ou aprovação formal de propostas antigas. Os contratos aprovados em 23/11/2026 pelos adendos do Bloco 2 ([ADRs 0031](adr/0031-faixa-de-contexto-publico-unico-e-revisao.md), [0044](adr/0044-preparacao-guiada-e-estudio-por-post.md), [0058](adr/0058-referencias-focadas-e-aprendizados-do-perfil.md), [0073](adr/0073-referencias-e-primeiro-pedido.md), [0075](adr/0075-revisao-de-candidatas-a-imagem.md) e [0077](adr/0077-imagem-canonica-da-versao.md)) estão incorporados como especificação aprovada em implementação local, sem antecipar verificação final em Chromium ou deploy.
 
+Ao desenhar e revisar cada funcionalidade, consulte os [requisitos criativos do Compor](quality/requisitos-criativos.md).
+
 ## Camadas e fluxo
 
 ```mermaid

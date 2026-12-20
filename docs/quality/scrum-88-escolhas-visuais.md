@@ -1,6 +1,6 @@
 # SCRUM-88 — Da referência ao protótipo
 
-20/12/2026 · [Decisão e limites](../adr/0107-escolhas-visuais-e-avaliacao-de-imagens.md) · Base inicial `0c73586`. A validação abaixo cobre a primeira etapa, com os fornecedores simulados. O efeito dos prompts nos pixels reais, a elegibilidade dos créditos e o custo por protótipo continuam sem medição.
+20/12/2026 · [Decisão e limites](../adr/0107-escolhas-visuais-e-avaliacao-de-imagens.md) · Base inicial `0c73586`. A primeira etapa usou fornecedores simulados. O [ensaio posterior com Flare](scrum-88-flare-01.md) registrou os primeiros pixels e o uso real do modelo. A elegibilidade dos créditos e o custo por protótipo escolhido ainda aguardam verificação.
 
 ## O que reproduzir no estúdio
 
@@ -17,7 +17,9 @@ O teste de navegador em `apps/web/test/parallel-exploration-studio-browser.test.
 - `quality:browser` registrou 1.018 testes aprovados, uma medição opcional do catálogo pulada e nenhuma falha. O teste de emergência da página de erro foi corrigido no executor que inicia TSX antes da troca de diretório. A suíte completa usou a cópia anterior ao ajuste final de abertura da arte e do botão. Depois desse ajuste, 43 testes focados passaram e o cenário ampliado de refinamento passou também em execução separada.
 - `quality:unit` passou isoladamente após duas execuções concorrentes com timeout no simulador Allume. As suítes executadas pelo comando registraram 795 testes Node e 22 Python. `quality:test` passou com 133 e `quality:generation` com 18. Lint, checagem estrita de tipos, build e performance passaram. Os limites e testes do Allume foram preservados.
 - A página de comparação A/B foi exercitada offline no Chromium com PNGs sintéticos, sem pedidos HTTP. Essa verificação não substitui o parecer de uma pessoa.
-- Não houve chamada de imagem paga, ativação, publicação ou teste de credenciais reais dos fornecedores. A validação de CI e da combinação com a SCRUM-87 fica separada. Os resultados não medem o custo ou a velocidade de geração.
+- Na etapa simulada não houve chamada de imagem paga, ativação, publicação ou teste de credenciais reais dos fornecedores. A validação de CI e da combinação com a SCRUM-87 fica separada. Os resultados não medem o custo ou a velocidade de geração.
+
+Após a validação simulada, o [primeiro ensaio real com Flare](scrum-88-flare-01.md) registrou tempos, uso e custo estimado para três cenas elaboradas manualmente. A avaliação humana permanece pendente.
 
 ## Controle e avaliação humana
 
