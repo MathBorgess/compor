@@ -164,7 +164,7 @@ O orçamento torna visível o custo de novas dependências. Componentes pesados 
 | `npm run quality:test` | Node 24 e Git | Testes do avaliador de orçamento, das áreas, do gate e da estimativa de minutos |
 | `node scripts/quality/changed-areas.mjs BASE HEAD` | Git com os dois commits | Áreas que um PR entre esses commits ligaria |
 | `npm run quality:maintenance` | Instalação da raiz | `quality-results/maintainability/complexity.json` |
-| `npm run quality:generation` | Node 24, instalação da raiz e do web | Geração, recuperação, isolamento e limites de espera |
+| `npm run quality:generation` | Node 24, instalação da raiz, de `apps/web` e de `packages/agents-api` | Geração, recuperação, isolamento e limites de espera |
 | `npm run quality:unit` | Instalação web, dos pacotes `private-images`, `remote-mcp`, `agile-deliberation`, `agents-api` e do protótipo, Python 3, `psql`, `cwebp`/`dwebp` no `PATH` e histórico Git completo | Resultados dos testes de pacotes e migrações |
 | `npm run quality:browser` | Instalação web, `remote-mcp` e `agile-deliberation`, `BROWSER_EXECUTABLE_PATH` definido | Suíte web completa |
 | `npm run quality:build` | Instalação web | Build Next de produção |
