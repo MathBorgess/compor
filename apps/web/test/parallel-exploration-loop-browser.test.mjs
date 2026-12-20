@@ -174,6 +174,12 @@ test('pausa imediata durante espera, antes do despacho e no limite de 15s libera
   const batches=new Map();window.calls=[];window.intentAborted=false;
   window.fetch=async(path,options)=>{
    const body=JSON.parse(options.body);window.calls.push({path,body});
+   if((mode==='timeout-intent'&&path.endsWith('/intent'))||
+      (mode==='timeout-plan'&&path.endsWith('/plan')&&body.op==='submit')){
+    // Simula um servidor que responde com sucesso mesmo após o abort local.
+    window.pendingSignal=options.signal;
+    await new Promise(resolve=>{window.completePending=resolve;});
+   }
    if(path.endsWith('/intent/epoch'))return Response.json({epoch:0});
    if(path.endsWith('/intent')){
     if(mode==='hold-intent'){
@@ -269,6 +275,35 @@ test('pausa imediata durante espera, antes do despacho e no limite de 15s libera
   assert.equal(calls.filter(c=>c.path.endsWith('/plan')||c.path.endsWith('/execute')).length,0);
   await context.close();
  }
+
+ for(const stage of ['intent','plan'])await t.test('pausar após 120 s de /'+stage+' revoga a intenção original e impede o avanço tardio',async()=>{
+  const context=await browser.newContext(),page=await context.newPage();
+  await page.clock.install({time:new Date('2026-11-21T20:45:00Z')});
+  await page.goto(`http://127.0.0.1:${server.address().port}/?timeout-${stage}`);
+  await page.waitForFunction(()=>document.querySelector('button')&&!document.querySelector('button').disabled);
+  await page.clock.pauseAt(new Date('2026-11-21T20:45:13Z'));
+  await page.getByRole('button',{name:'Pedir propostas'}).click();
+  await waitForPage(page,()=>Boolean(window.pendingSignal),'o comando deve estar em voo');
+  await page.clock.fastForward(120000);
+  await page.getByText(/pausada após 2 minutos/).waitFor();
+  const commands=()=>page.evaluate(()=>window.calls.filter(c=>['/intent','/plan','/execute','/revoke'].some(path=>c.path.endsWith(path))));
+  const before=await commands();
+  const {intentId}=before[0].body;
+  assert.ok(intentId);
+  assert.deepEqual(before.map(c=>[c.path.split('/').at(-1),c.body.intentId,c.body.op]),
+    stage==='intent'?[['intent',intentId,undefined]]:[['intent',intentId,undefined],['plan',intentId,'submit']]);
+  assert.deepEqual(await page.evaluate(()=>[window.pendingSignal.aborted,window.loopState.running]),[false,true]);
+  const pause=page.getByRole('button',{name:'Pausar',exact:true});
+  await pause.click();
+  await waitForPage(page,()=>window.pendingSignal.aborted&&!window.loopState.running,'a pausa aborta e libera o comando');
+  await pause.click();
+  await page.evaluate(()=>window.completePending());
+  await page.clock.fastForward(120000);
+  assert.deepEqual((await commands()).map(c=>[c.path,c.body.intentId]),[
+   ...before.map(c=>[c.path,c.body.intentId]),['/api/studio/exploration-batches/intent/revoke',intentId],
+  ]);
+  await context.close();
+ });
 
  // O prazo da observação não cancela o comando, nem impede uma pausa posterior.
  for(const action of ['pause','hidden','settled']){

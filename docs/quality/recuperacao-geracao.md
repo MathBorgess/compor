@@ -56,13 +56,18 @@ Funcionalidade: Voltar a propor e gerar sem pedir à pessoa que encontre o plano
     E a interface relê o recibo antes de liberar o próximo pedido
     E repetir a confirmação não consulta o provedor de novo
 
-  Cenário: Pausa depois do prazo de observação
-    Dado que o comando de execução continua sem resposta
+  Esquema do Cenário: Pausa depois do prazo de observação
+    Dado que o comando de <etapa> continua sem resposta
     Quando passam 120 segundos de observação
     Então a galeria volta a responder e a pausa continua disponível
     Quando a pessoa pausa a exploração
     Então o Compor interrompe a requisição e pede a revogação uma vez
     E nenhum segundo comando de geração é enviado
+    Exemplos:
+      | etapa               |
+      | criação da intenção |
+      | envio do plano      |
+      | execução do lote    |
 
   Cenário: A reserva vence o encerramento
     Dado que o banco reservou a imagem em outra transação
@@ -141,7 +146,7 @@ A base de publicação é `a790b7e`, com histórico até `20261214000056`. A ins
 | Conversa em outra aba | Na rodada após a revisão, o último post passou de `stored` com `deliveryPending` para o mesmo recibo sem pendência. O turno ficou `completed` no Supabase. Houve duas leituras simuladas da API gerenciada e nenhuma leitura adicional ao repetir a confirmação. |
 | Novos lotes | Quatro destinos, incluindo a conversa geral de referências. Os quatro planos revogados produziram zero imagens. Cada novo lote produziu três imagens distintas e devolveu 200 e 409 na concorrência e 409 na repetição. |
 | Persistência | A diferença entre as contagens no banco antes e depois da rodada final foi de quatro lotes concluídos, doze imagens de propostas, três execuções de post, um encerramento de turno e quinze objetos privados. O teste conferiu os bytes dos quinze PNGs. |
-| Sensibilidade do gate | Duas alterações deliberadas em cópia isolada, um segundo envio contabilizado e uma versão com PNG divergente, reprovaram o gate separadamente. Após a restauração e a ampliação da matriz, passaram os 17 casos sem skips. |
+| Sensibilidade do gate | Duas alterações deliberadas em cópia isolada, um segundo envio contabilizado e uma versão com PNG divergente, reprovaram o gate separadamente. Após a restauração e a ampliação da matriz, passaram os 18 casos sem skips, incluindo a resposta tardia da retomada. |
 
 O build local de produção do Next passou nos 14 cenários de recuperação de post no Chromium com respostas simuladas. Em dois ensaios adicionais da versão anterior à revisão, a rota de consulta e encerramento foi ligada por um adaptador de teste ao handler real com Supabase local. No mesmo projeto e em outro, um clique encerrou a tentativa no PostgreSQL, limpou o marcador certo e gerou um único pedido de imagem ao simulador. O restante da interface nesses dois ensaios usou fixtures. Não houve inferência paga.
 
@@ -156,13 +161,13 @@ Medição local em macOS arm64, Node 24.16.0 e Next 16.4.6. A entrada sem sessã
 | `release0`, base de publicação | 297.396 bytes | 345.589 bytes |
 | `release1`, recuperação antes das otimizações finais | 302.784 bytes | 352.849 bytes |
 | `release5`, antes da revisão | 299.716 bytes | 350.339 bytes |
-| `release7`, após a revisão | 299.885 bytes | 350.557 bytes |
+| `release8`, após a revisão | 299.920 bytes | 350.562 bytes |
 
 A contagem de partes usa arquivo de saída e caminho de fonte, sem duplicar por rota. A compressão por parte difere da compressão do arquivo completo. Os maiores acréscimos foram a recuperação de post (1.621 bytes atribuídos), a recuperação de referências (886) e o chat (849).
 
 O contrato do [ADR 0033](../adr/0033-turbopack-e-analise-do-bundle.md) continua vigente. O matcher da rota do Next usa `safeRouteMatcher`, mas o CommonJS de `next/dist/compiled/path-to-regexp` também entrava no cliente sem consumo dos seus métodos. A fachada ESM permite ao Turbopack excluir o código não utilizado (2.380 bytes atribuídos). Só é aplicada ao arquivo revisado do Next no navegador em produção, com o hash exato. O teste compara os sete métodos e verifica o retorno ao código original quando o arquivo muda.
 
-A página privada passou a carregar o módulo do estúdio junto com `workspace.tsx`. Isso elimina uma requisição depois de validar a sessão e antecipa o download para quem entra na página completa, inclusive com cookie vencido. A montagem ainda exige identidade confirmada. O proxy mantém a entrada leve em `/` sem cookie de sessão. A tentativa de alterar os construtores Zod foi revertida para preservar os contratos originais. A margem final é de 115 bytes. O Lighthouse, em cinco medições da entrada pública local, registrou medianas de LCP de 641 ms, TBT de 0 ms e CLS de 0,008. Não mede o tempo de geração.
+A página privada passou a carregar o módulo do estúdio junto com `workspace.tsx`. Isso elimina uma requisição depois de validar a sessão e antecipa o download para quem entra na página completa, inclusive com cookie vencido. A montagem ainda exige identidade confirmada. O proxy mantém a entrada leve em `/` sem cookie de sessão. A tentativa de alterar os construtores Zod foi revertida para preservar os contratos originais. A margem final é de 80 bytes. O Lighthouse, em cinco medições da entrada pública local, registrou medianas de LCP de 636 ms, TBT de 0 ms e CLS de 0,008. Não mede o tempo de geração.
 
 ### Possíveis vazamentos
 

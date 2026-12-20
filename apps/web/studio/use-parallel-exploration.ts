@@ -154,7 +154,7 @@ export function useParallelExploration(props:Props){
       return document.visibilityState==='visible'&&document.hasFocus()&&p.available&&p.visible&&!(p.selectedVisualsRequired&&!p.selectedVisualsAvailable)&&(p.selectedVisualsAvailable===true)===identity.visual&&p.userId===identity.userId&&p.projectId===identity.projectId&&p.conversationId===identity.conversationId&&p.source===identity.source&&p.credentialEpoch===identity.credentialEpoch&&p.hasApiKey&&p.getApiKey()===identity.key&&p.isAuthenticated()&&!s.adjustments.some(item=>!['completed','failed'].includes(item.status))&&audienceResolution(s).status!=='conflict'&&(pendingSelectionQuestion(s,identity.conversationId)===initialQuestion||pendingSelectionQuestion(s,identity.conversationId)===null)&&(snapshotFingerprint===null||fingerprint(s,p.idea)===snapshotFingerprint);
     };
     const valid=()=>active&&scopeValid();
-    const pendingExecution=()=>dispatcher?.execution;
+    const pendingCommand=()=>dispatcher?.pendingCommand;
     const stop=():Promise<ParallelPauseOutcome>=>{
       if(stopping)return stopping;
       active=false;const pausedAt=Date.now();stoppedAt=pausedAt;stopController.abort();
@@ -308,12 +308,12 @@ export function useParallelExploration(props:Props){
         store.close();
         if(run.current===owner){run.current=null;pendingStart.current=false;setRunning(false);}
       };
-      const execution=!stopping&&pendingExecution();
-      if(execution){
+      const command=!stopping&&pendingCommand();
+      if(command){
         // Observation ended. Keep only cancellation and the journal alive until
         // the command settles or a pause finishes recording its revocation.
         owner.stop=()=>stopping??stop().finally(release);
-        void execution.then(()=>{if(!stopping)release();});
+        void command.then(()=>{if(!stopping)release();});
       }else{
         if(stopping)await stopping;
         release();

@@ -36,7 +36,7 @@ A migração 58 altera a admissão de **outro ID de pedido**. Se o único turno 
 
 O chat reduz a espera após um novo recibo de ação, preservando o prazo e a contagem total. O compositor pode mostrar um PNG individual verificado antes da resposta final. Quadros de carrossel mantêm o fluxo próprio. No lote, a resposta de execução e os recibos são observados separadamente. Uma ausência transitória não decide o resultado. Uma recusa válida e uma leitura posterior de ausência encerram a espera. O prazo interrompe a observação e conserva os identificadores.
 
-Se a execução continuar após os 120 segundos de observação, a galeria volta a aceitar interação. A pessoa ainda pode pausar o comando em curso. Pausa, saída da tela, perda de foco ou mudança de credencial interrompem a requisição local e pedem revogação da intenção original. A revogação não garante que o provedor tenha interrompido um trabalho já aceito.
+Se a criação da intenção, a retomada, o envio do plano ou a execução continuar após os 120 segundos de observação, a galeria volta a aceitar interação. A pessoa ainda pode pausar o comando em curso. Pausa, saída da tela, perda de foco ou mudança de credencial interrompem a requisição local e pedem revogação da intenção original. A revogação não garante que o provedor tenha interrompido um trabalho já aceito.
 
 ## Decisões anteriores e reversão
 

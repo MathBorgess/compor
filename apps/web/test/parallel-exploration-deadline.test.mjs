@@ -75,10 +75,11 @@ function fixture(mode){
   };
   const dispatcher=createParallelDispatcher({
     store,fetchApi,allowed:()=>true,visible:()=>true,canInspect:()=>counts.reads<201,
+    beforePlan:mode==='hung-resume'?(_value,signal)=>{entered.resolve(signal);return late.promise;}:undefined,
     onPlanning:()=>{},onSnapshot:()=>{counts.observations++;},onUnavailable:()=>{},
     now:()=>counts.ms,sleep:async ms=>{counts.ms+=ms;},
   });
-  return {start:()=>dispatcher.start(input,''),counts,entered:entered.promise,reply:late.resolve,stage:()=>value.stage};
+  return {dispatcher,start:()=>dispatcher.start(input,''),counts,entered:entered.promise,reply:late.resolve,stage:()=>value.stage};
 }
 
 for(const mode of ['refused','busy'])test('reconcilia recusa e ausência após a resposta de execute, sem repetir '+mode,async()=>{
@@ -123,7 +124,7 @@ for(const mode of ['hung-plan','hung-status'])test('prazo interrompe só leitura
   assert.equal(f.counts.commands,mode==='hung-status'?1:0);
 });
 
-for(const mode of ['hung-intent','hung-submit'])test('resposta tardia não avança o despacho após o prazo em '+mode,async t=>{
+for(const mode of ['hung-intent','hung-resume','hung-submit'])test('resposta tardia não avança o despacho após o prazo em '+mode,async t=>{
   t.mock.timers.enable({apis:['setTimeout']});
   const f=fixture(mode);
   const result=assert.rejects(f.start(),error=>error.reason==='timeout');
@@ -131,10 +132,14 @@ for(const mode of ['hung-intent','hung-submit'])test('resposta tardia não avan�
   t.mock.timers.tick(120000);
   await result;
   assert.equal(signal.aborted,false);
-  f.reply(Response.json(mode==='hung-intent'?{status:'created',epoch:1}:
+  const pending=f.dispatcher.pendingCommand;
+  assert.ok(pending instanceof Promise);
+  f.reply(mode==='hung-resume'?undefined:Response.json(mode==='hung-intent'?{status:'created',epoch:1}:
     {status:'completed',requestId:input.planRequestId,batchId:input.batchId,plan,planBinding:'synthetic',retryAutomatically:false}));
+  await pending;
+  assert.equal(f.dispatcher.pendingCommand,undefined);
   await new Promise(resolve=>setImmediate(resolve));
-  assert.equal(f.counts.submits,mode==='hung-intent'?0:1);
+  assert.equal(f.counts.submits,mode==='hung-submit'?1:0);
   assert.equal(f.counts.commands,0);
   assert.equal(f.stage(),'planning');
 });

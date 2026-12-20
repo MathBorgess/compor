@@ -22,7 +22,14 @@ export function createParallelDispatcher(options:Options){
   let savingIntent:Promise<ParallelPreparation>|null=null;
   let stopping:Promise<'revoked'|'unknown'>|null=null;
   const commandAbort=new AbortController();
-  let execution:Promise<void>|undefined;
+  // Mutations are sequential. Observation may end before the current command
+  // settles, so keep it cancellable independently of the read deadline.
+  let pendingCommand:Promise<void>|undefined;
+  function track<T>(command:Promise<T>){
+    const clear=()=>{pendingCommand=undefined;};
+    pendingCommand=command.then(clear,clear);
+    return command;
+  }
   const stillAllowed=()=>active&&allowed();
   const ensure=()=>{if(!stillAllowed())throw Error('parallel_paused');};
   const abortableSleep=(ms:number)=>new Promise<void>(resolve=>{
@@ -64,9 +71,9 @@ export function createParallelDispatcher(options:Options){
         await options.createVisualAuthoritySnapshot(authorityScope(value),snapshot.manifest);ensure();remaining();
       }
       const intentAuthority=await authority(value);ensure();remaining();
-      const epoch=await intents.create(value,key,intentAuthority,commandAbort.signal);ensure();remaining();
+      const epoch=await track(intents.create(value,key,intentAuthority,commandAbort.signal));ensure();remaining();
       current=await store.updatePreparation(value.userId,value.revision,{kind:'intent_confirmed',epoch});ensure();remaining();
-      if(options.beforePlan)await options.beforePlan(current,commandAbort.signal);
+      if(options.beforePlan)await track(options.beforePlan(current,commandAbort.signal));
       return current;
     },now);
   }
@@ -82,7 +89,7 @@ export function createParallelDispatcher(options:Options){
     onPlanning('planning');
     const attempt=current;
     const plan=await observeWithinDeadline(async(signal,remaining)=>{
-      let result=await readPlan(attempt,apiKey,'submit',signal);
+      let result=await track(readPlan(attempt,apiKey,'submit',signal));
       while(result.status==='running'&&stillAllowed()){
         await abortableSleep(Math.min(3000,remaining()));
         ensure();remaining();
@@ -110,7 +117,7 @@ export function createParallelDispatcher(options:Options){
     const executionAuthority=await observeWithinDeadline(()=>authority(attempt),now);ensure();
     if(executionAuthority&&visual)assertReferenceVisualCapability(attempt.userId,visual,executionAuthority.headers);
     const command=fetchApi('/api/studio/exploration-batches/execute',{method:'POST',headers:{...headers,...executionAuthority?.headers,...credentialHeader(attempt,apiKey)},signal:commandAbort.signal,body:JSON.stringify({projectId:attempt.projectId,conversationId:attempt.conversationId,batchId:attempt.batchId,intentId:attempt.intentId,planRequestId:attempt.planRequestId,context:attempt.context,plan:attempt.plan,planBinding:binding,imageIds:attempt.imageIds,...(visual?{visualInput:visual,referenceImages:images}:{})})}).catch(()=>null);
-    execution=command.then(()=>{execution=undefined;});
+    track(command);
     let refusal:ParallelObservationError|undefined;
     void command.then(async result=>{
       if(!result||![403,409].includes(result.status))return;
@@ -189,5 +196,5 @@ export function createParallelDispatcher(options:Options){
     stopping=revokeCurrentIntent();
     return stopping;
   }
-  return {start,resumePlanned,stop,get execution(){return execution;}};
+  return {start,resumePlanned,stop,get pendingCommand(){return pendingCommand;}};
 }
