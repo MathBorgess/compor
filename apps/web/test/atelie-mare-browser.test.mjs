@@ -112,6 +112,20 @@ test('designer percorre Ateliê Maré, edita e reabre a prova no Chromium', {ski
       await page.locator('#mare-feedback[data-pending]').waitFor({state:'detached'});
   };
   const visible=async text=>page.getByText(text,{exact:true}).waitFor();
+  const assertFeedbackBelow=async section=>{
+    const desktop=page.viewportSize();
+    for(const viewport of [desktop,{width:390,height:844}]){
+      await page.setViewportSize(viewport);
+      const panel=page.locator('#'+section);
+      await panel.evaluate(element=>element.scrollIntoView({block:'center'}));
+      const feedback=page.locator('#mare-feedback');
+      assert.notEqual(await feedback.locator('span').textContent(),'');
+      const box=await panel.boundingBox();
+      assert.ok((await feedback.boundingBox()).y>=box.y+box.height,
+        `Feedback must not overlap #${section} at ${viewport.width}px`);
+    }
+    await page.setViewportSize(desktop);
+  };
   const shot=async(section,name)=>{
     if(!evidence)return;
     await mkdir(evidence,{recursive:true});
@@ -150,6 +164,7 @@ test('designer percorre Ateliê Maré, edita e reabre a prova no Chromium', {ski
   await click('A · Acolhimento frontal');
   await page.getByText('Histórico · últimas 30 revisões',{exact:true}).click();
   await shot('rotas','04-rotas');
+  await assertFeedbackBelow('provas');
   await shot('provas','05-provas');
   await page.getByLabel('Proposta de título').selectOption(title);
   await click('Prévia do agente simulado');
@@ -172,6 +187,7 @@ test('designer percorre Ateliê Maré, edita e reabre a prova no Chromium', {ski
   await svgPage.close();
   await page.getByLabel('SVG exportado pelo Ateliê').setInputFiles({name:'atelie.svg',mimeType:'image/svg+xml',buffer:original});
   await click('Reabrir e conferir');await visible('Arte reaberta: Mesa Aberta · Oficina para iniciantes');
+  await assertFeedbackBelow('editar');
   await shot('editar','07-reabertura-svg');
   await page.getByLabel('Novo título portátil').selectOption(title);
   const [download]=await Promise.all([page.waitForEvent('download'),click('Baixar SVG com título editado')]);

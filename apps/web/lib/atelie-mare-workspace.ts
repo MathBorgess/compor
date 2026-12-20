@@ -18,7 +18,7 @@ textarea{display:block;width:100%;max-width:620px}input,textarea,select{padding:
 img{display:block;width:100%;border-radius:8px}figure{margin:0}figcaption{margin-top:8px}.samples{display:flex;gap:10px}.swatch{padding:10px;color:white;border-radius:8px}
 .ref{height:82px;margin-bottom:12px;border-radius:8px;background:radial-gradient(ellipse at 58% 51%,#e9a984 21%,#854e3d 23%,#dfa481 30%,transparent 32%),linear-gradient(130deg,#e6caac,#98705a)}.hierarchy{height:82px;margin-bottom:12px;border-radius:8px;background:linear-gradient(#77412e,#77412e) 14px 14px/57% 10px,linear-gradient(#a47458,#a47458) 14px 60px/40% 8px,#f8efe1;background-repeat:no-repeat}
 [role=status]{padding:12px;background:#f3dfae;border-radius:8px;margin-top:18px}small{display:block}details{margin:12px 0}
-#mare-feedback{position:sticky;bottom:8px;margin:0 auto;max-width:min(1068px,calc(100% - 32px));z-index:1}#mare-feedback:has(span:empty){padding:0}
+#mare-feedback{margin:0 auto;max-width:min(1068px,calc(100% - 32px))}#mare-feedback:has(span:empty){padding:0}
 #route-choices .card{border:2px solid transparent}#route-choices .card[data-selected]{border-color:#663625}
 #route-choices button{border:1px solid #766a60;background:#fffbf4;color:#30231e;text-align:left}
 #route-choices button[aria-pressed=true]{background:#663625;border-color:#663625;color:white}
