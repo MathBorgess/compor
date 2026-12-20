@@ -31,7 +31,7 @@ function prepareTrial(raw:unknown){
   const {profile,projectId,position,requestId,context,plan,visualInput,referenceImages}=parsed.data;
   if(!validateVisualInputManifest(visualInput)||!validateExplorationInput(context,visualInput)||!context.visualChoice||
     !validateCompletedExplorationPlan(plan,context,visualInput)||plan.version!==2||
-    !visualInputMatchesProject(visualInput,projectId))return null;
+    !visualInputMatchesProject(visualInput,projectId)||visualInput.entries.some(entry=>entry.inputOrigin==='generated'))return null;
   const {referenceImages:references}=parseSelectedVisualInput(visualInput,referenceImages,plan.referenceIds);
   const spec=imageEvaluationSpec(profile);
   const input={
@@ -39,7 +39,8 @@ function prepareTrial(raw:unknown){
     prompt:plan.items[position-1].prompt,authorizeGeneration:true,
     images:references.map(({mime,data})=>({mime,data})),
   };
-  if(!references.length||!validateImageEvaluationInput(input))return null;
+  const describedOnly=!visualInput.entries.length&&context.visualChoice.sources.some(source=>source.description);
+  if((!references.length&&!describedOnly)||!validateImageEvaluationInput(input))return null;
   const {model,provider}=spec;
   const controlDigest=createHash('sha256').update(JSON.stringify({
     version:1,projectId,position,context,plan,manifest:visualInputDigest(visualInput),

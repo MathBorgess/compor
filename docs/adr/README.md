@@ -116,5 +116,6 @@ Para entender o código atual, comece pelo [mapa da arquitetura](../architecture
 | [0104](0104-recuperacao-de-tentativas-no-servidor.md) | implementação local | Inspeção autenticada, encerramento sem reserva e admissão após imagem salva |
 | [0107](0107-escolhas-visuais-e-avaliacao-de-imagens.md) | aplicação local e migração remota | Escolhas visuais, preferência de v0 e avaliação privada de modelos |
 | [0108](0108-refinamento-por-gesto.md) | implementação local | Gesto variável e correção de mãos no planejador V3 |
+| [0109](0109-exploracao-por-texto-e-roteamento.md) | implementação local | Escolhas geradas por texto e roteamento do lote visual V3 |
 
 Mudanças posteriores não apagam registros anteriores. Registre a parte substituída, sua razão, a fonte da decisão e a evidência disponível. Não promova um status por inferência a partir da existência de código. Em especial, o uso atual da Agents API está documentado no ADR 0016, enquanto o status histórico do ADR 0011 permanece inalterado.

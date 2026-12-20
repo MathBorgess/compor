@@ -9,6 +9,8 @@ import type {IntentStore} from './exploration-intent-route.ts';
 import {ExplorationCredentialsRejected} from './exploration-image-route.ts';
 import {ExplorationProviderClosed,ExplorationQualityHeld,explorationImageOutcomes,isReplaceableExplorationOutcome,type ExplorationClosureReason,type ExplorationProviderOutcome,type ExplorationQualityReason,type ExplorationReviewOptions} from './exploration-image-outcome.ts';
 import {dispatchReservedExplorationBatch,ExplorationBatchRejected} from './exploration-batch-coordinator.ts';
+import {routeStudioExploration,explorationDestination} from './exploration-image-routing.ts';
+import type {ReferenceAuthorityStore} from './reference-authority-store.ts';
 
 const id=z.string().uuid();
 const item=z.strictObject({position:z.number().int().min(1).max(3),creativePrompt:z.string().min(1).max(4000),composition:z.string().min(1).max(300),contrast:z.string().min(1).max(300),differenceFromOthers:z.string().min(1).max(500),prompt:z.string().min(1).max(8000)});
@@ -32,7 +34,7 @@ type BatchStore={
  hold:(actor:Actor,projectId:string,requestId:string,secret:string,reason:ExplorationQualityReason)=>Promise<void>;
  fail?:(actor:Actor,projectId:string,requestId:string,secret:string,closureReason:ExplorationClosureReason,providerOutcome:ExplorationProviderOutcome)=>Promise<void>;
 };
-type Dependencies={appOrigin:string;generationAvailable?:boolean;visualEnabled?:boolean;visualRequired?:boolean;resolveActor:()=>Promise<Actor|null>;ownsProject:(actor:Actor,projectId:string)=>Promise<boolean>;prepareVisualAuthority?:(input:VisualScope)=>Promise<VisualAuthority|null>;checkVisualDispatch?:(input:VisualScope & {authority:VisualAuthority;intentId:string;intentEpoch:number})=>Promise<boolean>;verifyPlan:(input:{actor:Actor;apiKey:string;projectId:string;conversationId:string;batchId:string;requestId:string;context:BatchInput['context'];plan:BatchInput['plan'];token:string;visualInput?:VisualInputManifest})=>Promise<boolean>;intentSecret:(input:{actor:Actor;projectId:string;conversationId:string;batchId:string;intentId:string;context:BatchInput['context'];purpose:'batch'|'replacement';position?:number;previousId?:string;visualInput?:VisualInputManifest})=>string;intentState:IntentStore['state'];store:BatchStore;generate:(actor:Actor,key:string,prompt:string,images:readonly VisualReferenceImage[],review:ExplorationReviewOptions,size?:PostImageSize)=>Promise<Uint8Array>};
+type Dependencies={appOrigin:string;generationAvailable?:boolean;visualEnabled?:boolean;visualRequired?:boolean;resolveActor:()=>Promise<Actor|null>;ownsProject:(actor:Actor,projectId:string)=>Promise<boolean>;prepareVisualAuthority?:(input:VisualScope)=>Promise<VisualAuthority|null>;checkVisualDispatch?:(input:VisualScope & {authority:VisualAuthority;intentId:string;intentEpoch:number})=>Promise<boolean>;verifyPlan:(input:{actor:Actor;apiKey:string;projectId:string;conversationId:string;batchId:string;requestId:string;context:BatchInput['context'];plan:BatchInput['plan'];token:string;visualInput?:VisualInputManifest})=>Promise<boolean>;intentSecret:(input:{actor:Actor;projectId:string;conversationId:string;batchId:string;intentId:string;context:BatchInput['context'];purpose:'batch'|'replacement';position?:number;previousId?:string;visualInput?:VisualInputManifest})=>string;intentState:IntentStore['state'];store:BatchStore;generate:(actor:Actor,key:string,prompt:string,images:readonly VisualReferenceImage[],review:ExplorationReviewOptions & {destination?:ReturnType<typeof explorationDestination>},size?:PostImageSize)=>Promise<Uint8Array>};
 const reply=(value:unknown,status:number)=>Response.json(value,{status,headers:{'Cache-Control':'no-store'}});
 const hash=(value:string|Uint8Array)=>createHash('sha256').update(value).digest('hex');
 async function readBody(request:Request){
@@ -43,17 +45,35 @@ function parseManifest(input:{visualInput?:unknown;referenceImages?:unknown;proj
  if(input.visualInput===undefined&&input.referenceImages===undefined)return null;
  if(input.visualInput===undefined||input.referenceImages===undefined)throw Error('missing visual input');
  const visualInput=parseVisualInputManifest(input.visualInput);
+ if(visualInput.entries.some(entry=>entry.inputOrigin==='generated'))throw Error('generated attachment');
  if(!visualInputMatchesProject(visualInput,input.projectId)||visualInput.version!==input.plan.version)throw Error('invalid visual scope');
  return visualInput;
 }
 function planDigest(plan:BatchInput['plan'],visualInput?:VisualInputManifest){return hash(JSON.stringify(visualInput===undefined?plan:{type:'parallel-visual-plan-v1',plan,visualInputDigest:visualInputDigest(visualInput)}));}
-function promptDigest(entry:BatchInput['plan']['items'][number],batchId:string,visualInput?:VisualInputManifest,referenceIds?:string[]){
- const value={prompt:entry.prompt,plan:{composition:entry.composition,contrast:entry.contrast},batch:{id:batchId,position:entry.position}};
+function promptDigest(entry:BatchInput['plan']['items'][number],batchId:string,visualInput?:VisualInputManifest,referenceIds?:string[],destination?:ReturnType<typeof explorationDestination>){
+ const value={prompt:entry.prompt,plan:{composition:entry.composition,contrast:entry.contrast},batch:{id:batchId,position:entry.position},destination};
  return hash(JSON.stringify(visualInput===undefined?value:{type:'parallel-visual-prompt-v1',...value,visualInputDigest:visualInputDigest(visualInput),...(referenceIds?{referenceIds}: {})}));
 }
 
+type SelectionStore=Pick<ReferenceAuthorityStore,'readSnapshot'>;
+
+// Two different generated selections can have the same empty file manifest.
+// Tie the replacement snapshot to the original plan before reservation. SQL
+// checks the replacement revision against the live mirror again at dispatch.
+async function sameSelectionRevision(store:SelectionStore,scope:VisualScope,planRequestId:string,digest:string){
+ const {actor,projectId,conversationId,batchId,requestId}=scope;
+ const [original,replacement]=await Promise.all([
+  store.readSnapshot(actor,projectId,planRequestId),store.readSnapshot(actor,projectId,requestId),
+ ]);
+ return !!original&&!!replacement&&original.requestId===planRequestId&&original.purpose==='parallel'&&
+  replacement.requestId===requestId&&replacement.purpose==='replacement'&&
+  original.selectionRevision===replacement.selectionRevision&&
+  [original,replacement].every(snapshot=>snapshot.projectId===projectId&&snapshot.conversationId===conversationId&&
+   snapshot.batchId===batchId&&snapshot.manifestDigest===digest);
+}
+
 /** HTTP adapter: plan proof and durable reservation precede any image call. */
-export function createExplorationBatchRoute(deps:Dependencies){
+export function createExplorationBatchRoute(deps:Dependencies & {requiresPixelReview?:boolean;selectionStore?:SelectionStore}){
  async function beforeDispatch(actor:Actor,projectId:string,intentId:string,initial:z.infer<typeof intentStateSchema>,signal:AbortSignal,visualScope?:VisualScope,authority?:VisualAuthority){
   if(signal.aborted||initial.state!=='active')throw Error('intent unavailable');
   if(visualScope||authority){
@@ -85,12 +105,15 @@ export function createExplorationBatchRoute(deps:Dependencies){
    try{if(!await deps.verifyPlan({actor,apiKey:key,projectId:input.projectId,conversationId:input.conversationId,batchId:input.batchId,requestId:input.planRequestId,context:input.context,plan:input.plan,token:input.planBinding,...visualScope}))return reply({error:'invalid_plan'},403);}catch{return reply({error:'invalid_plan'},403);}
    let visual:ReturnType<typeof parseVisualInput>|null;try{visual=manifest?(input.plan.version===2?parseSelectedVisualInput(manifest,input.referenceImages,input.plan.referenceIds):parseVisualInput(manifest,input.referenceImages)):null;}catch{return reply({error:'invalid_visual_input'},400);}
    if(request.signal.aborted)return reply({status:'unknown',batchId:input.batchId,retryAutomatically:false},409);
+   const route=routeStudioExploration(input.context,visual?.visualInput,visual?.referenceImages.length??0);
+   if(route.status==='routed'&&deps.requiresPixelReview)return reply({error:'incompatible_pixel_review',retryAutomatically:false},503);
+   if(route.status==='blocked')return reply({error:'image_route_unavailable'},409);
    let intentSecret:string;try{intentSecret=deps.intentSecret({actor,projectId:input.projectId,conversationId:input.conversationId,batchId:input.batchId,intentId:input.intentId,context:input.context,purpose:'batch',...visualScope});}catch{return reply({error:'invalid_intent'},403);}
    let intent:z.infer<typeof intentStateSchema>;try{intent=intentStateSchema.parse(await deps.intentState({actor,projectId:input.projectId,intentId:input.intentId}));}catch{return reply({status:'unknown',batchId:input.batchId,retryAutomatically:false},503);}
    const proofs=input.imageIds.map(()=>randomBytes(32).toString('hex'));
    const children=input.plan.items.map((entry,index)=>({requestId:input.imageIds[index],prompt:entry.prompt,proof:proofs[index]}));
    let reservation:BatchReservation;
-   try{reservation=reservationSchema.parse(await deps.store.reserveBatch(actor,{projectId:input.projectId,batchId:input.batchId,pieceId:input.conversationId==='references'?null:input.conversationId,intentId:input.intentId,intentSecret,planDigest:planDigest(input.plan,visual?.visualInput),imageIds:input.imageIds,promptDigests:input.plan.items.map(entry=>promptDigest(entry,input.batchId,visual?.visualInput,input.plan.version===2?input.plan.referenceIds:undefined)),rejectionDigests:proofs.map(proof=>hash(Buffer.from(proof,'hex'))),...(visualAuthority?{visualAuthority}:{})}));}catch{return reply({status:'unknown',batchId:input.batchId,retryAutomatically:false},503);}
+   try{reservation=reservationSchema.parse(await deps.store.reserveBatch(actor,{projectId:input.projectId,batchId:input.batchId,pieceId:input.conversationId==='references'?null:input.conversationId,intentId:input.intentId,intentSecret,planDigest:planDigest(input.plan,visual?.visualInput),imageIds:input.imageIds,promptDigests:input.plan.items.map(entry=>promptDigest(entry,input.batchId,visual?.visualInput,input.plan.version===2?input.plan.referenceIds:undefined,route.status==='routed'&&route.bindRoute?explorationDestination(route,entry.position):undefined)),rejectionDigests:proofs.map(proof=>hash(Buffer.from(proof,'hex'))),...(visualAuthority?{visualAuthority}:{})}));}catch{return reply({status:'unknown',batchId:input.batchId,retryAutomatically:false},503);}
    if(!reservation.isNew)return reply({status:reservation.state,batchId:input.batchId,retryAutomatically:false},409);
    if(reservation.state!=='running')return reply({status:'unknown',batchId:input.batchId,retryAutomatically:false},503);
    const authorizeReview=async()=>{await beforeDispatch(actor,input.projectId,input.intentId,intent,request.signal,visualCheck,visualAuthority);return true;};
@@ -103,7 +126,7 @@ export function createExplorationBatchRoute(deps:Dependencies){
      // authorities; the subsequent network dispatch is not atomic with SQL.
      await authorizeReview();
      const size=input.context.postFormat!==undefined?formatImageSize(input.context.postFormat):undefined;
-     try{return await (size!==undefined?deps.generate(actor,key,child.prompt,visual?.referenceImages??[],{signal:request.signal,authorizeReview},size):deps.generate(actor,key,child.prompt,visual?.referenceImages??[],{signal:request.signal,authorizeReview}));}catch(error){if(error instanceof ExplorationCredentialsRejected)throw new ExplorationBatchRejected();throw error;}
+     try{return await deps.generate(actor,key,child.prompt,visual?.referenceImages??[],{signal:request.signal,authorizeReview,destination:explorationDestination(route,entry.position)},size);}catch(error){if(error instanceof ExplorationCredentialsRejected)throw new ExplorationBatchRejected();throw error;}
     },
     put:(child,bytes)=>deps.store.put(actor,input.projectId,child.requestId,bytes),
     finish:(child,state)=>deps.store.finish(actor,input.projectId,child.requestId,state,child.proof),
@@ -134,11 +157,21 @@ export function createExplorationBatchRoute(deps:Dependencies){
    try{if(!await deps.verifyPlan({actor,apiKey:key,projectId:input.projectId,conversationId:input.conversationId,batchId:input.batchId,requestId:input.planRequestId,context:input.context,plan:input.plan,token:input.planBinding,...visualScope}))return reply({error:'invalid_plan'},403);}catch{return reply({error:'invalid_plan'},403);}
    let visual:ReturnType<typeof parseVisualInput>|null;try{visual=manifest?(input.plan.version===2?parseSelectedVisualInput(manifest,input.referenceImages,input.plan.referenceIds):parseVisualInput(manifest,input.referenceImages)):null;}catch{return reply({error:'invalid_visual_input'},400);}
    if(request.signal.aborted)return reply({status:'unknown',batchId:input.batchId,requestId:input.requestId,retryAutomatically:false},409);
+   const route=routeStudioExploration(input.context,visual?.visualInput,visual?.referenceImages.length??0);
+   if(route.status==='routed'&&deps.requiresPixelReview)return reply({error:'incompatible_pixel_review',retryAutomatically:false},503);
+   if(route.status==='blocked')return reply({error:'image_route_unavailable'},409);
+   if(route.status==='routed'&&route.bindRoute){
+    if(!deps.selectionStore||!visualCheck||!visualAuthority)return reply({error:'visual_authorization_unavailable'},503);
+    try{
+     if(!await sameSelectionRevision(deps.selectionStore,visualCheck,input.planRequestId,visualAuthority.manifestDigest))
+      return reply({error:'visual_authorization_unavailable'},403);
+    }catch{return reply({error:'visual_authorization_unavailable'},503);}
+   }
    let intentSecret:string;try{intentSecret=deps.intentSecret({actor,projectId:input.projectId,conversationId:input.conversationId,batchId:input.batchId,intentId:input.intentId,context:input.context,purpose:'replacement',position:input.position,previousId:input.previousId,...visualScope});}catch{return reply({error:'invalid_intent'},403);}
    let intent:z.infer<typeof intentStateSchema>;try{intent=intentStateSchema.parse(await deps.intentState({actor,projectId:input.projectId,intentId:input.intentId}));}catch{return reply({status:'unknown',batchId:input.batchId,requestId:input.requestId,retryAutomatically:false},503);}
    const entry=input.plan.items[input.position-1],proof=randomBytes(32).toString('hex');
    let reservation:BatchReservation;
-   try{reservation=reservationSchema.parse(await deps.store.replaceRejected(actor,{projectId:input.projectId,batchId:input.batchId,position:input.position,previousId:input.previousId,requestId:input.requestId,intentId:input.intentId,intentSecret,promptDigest:promptDigest(entry,input.batchId,visual?.visualInput,input.plan.version===2?input.plan.referenceIds:undefined),rejectionDigest:hash(Buffer.from(proof,'hex')),...(visualAuthority?{visualAuthority}:{})}));}catch{return reply({status:'unknown',batchId:input.batchId,requestId:input.requestId,retryAutomatically:false},503);}
+   try{reservation=reservationSchema.parse(await deps.store.replaceRejected(actor,{projectId:input.projectId,batchId:input.batchId,position:input.position,previousId:input.previousId,requestId:input.requestId,intentId:input.intentId,intentSecret,promptDigest:promptDigest(entry,input.batchId,visual?.visualInput,input.plan.version===2?input.plan.referenceIds:undefined,route.status==='routed'&&route.bindRoute?explorationDestination(route,entry.position):undefined),rejectionDigest:hash(Buffer.from(proof,'hex')),...(visualAuthority?{visualAuthority}:{})}));}catch{return reply({status:'unknown',batchId:input.batchId,requestId:input.requestId,retryAutomatically:false},503);}
    if(!reservation.isNew)return reply({status:reservation.state,batchId:input.batchId,requestId:input.requestId,retryAutomatically:false},409);
    if(reservation.state!=='running')return reply({status:'unknown',batchId:input.batchId,requestId:input.requestId,retryAutomatically:false},503);
    const authorizeReview=async()=>{await beforeDispatch(actor,input.projectId,input.intentId,intent,request.signal,visualCheck,visualAuthority);return true;};
@@ -148,7 +181,7 @@ export function createExplorationBatchRoute(deps:Dependencies){
     await authorizeReview();
     const size=input.context.postFormat!==undefined?formatImageSize(input.context.postFormat):undefined;
     let bytes:Uint8Array;
-    try{bytes=await (size!==undefined?deps.generate(actor,key,entry.prompt,visual?.referenceImages??[],{signal:request.signal,authorizeReview},size):deps.generate(actor,key,entry.prompt,visual?.referenceImages??[],{signal:request.signal,authorizeReview}));}
+    try{bytes=await deps.generate(actor,key,entry.prompt,visual?.referenceImages??[],{signal:request.signal,authorizeReview,destination:explorationDestination(route,entry.position)},size);}
     catch(error){
      if(error instanceof ExplorationQualityHeld){await deps.store.hold(actor,input.projectId,input.requestId,proof,error.reason);return reply({status:'quality_held',batchId:input.batchId,requestId:input.requestId,qualityReason:error.reason,retryAutomatically:false},200);}
      if(error instanceof ExplorationCredentialsRejected){await deps.store.reject(actor,input.projectId,input.requestId,proof);return reply({status:'rejected',batchId:input.batchId,requestId:input.requestId,retryAutomatically:false},200);}

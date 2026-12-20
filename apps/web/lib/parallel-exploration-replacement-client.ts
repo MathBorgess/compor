@@ -4,7 +4,7 @@ import * as z from './schema.ts';
 import type {ParallelPreparation} from './parallel-exploration-journal.ts';
 import {parseVisualInputManifest} from '@compor/agents-api/visual-input-contract';
 import {validateCompletedExplorationPlan,validateExplorationContext} from '@compor/agents-api/exploration-plan-contract';
-import {selectedVisualInputImages,type SelectedVisualInput} from './selected-visual-input.ts';
+import {assertOriginalFilesOnly,selectedVisualInputImages,type SelectedVisualInput} from './selected-visual-input.ts';
 import {assertReferenceVisualCapability} from './reference-visual-authority.ts';
 
 const id=z.uuid(),epoch=z.number().check(z.int()).check(z.nonnegative()).check(z.maximum(Number.MAX_SAFE_INTEGER-1));
@@ -22,6 +22,7 @@ export function createParallelReplacementClient(fetchApi:typeof fetch=fetch){
   async function create(preparation:ParallelPreparation,input:ParallelReplacementClaim,key:string,signal:AbortSignal,authority?:{requestId:string;headers:Record<string,string>}):Promise<number>{
     const claim=claimSchema.parse(input);if(claim.previousId===claim.requestId)throw Error('replacement_invalid');
     const visualInput=preparation.visualInput===undefined?undefined:parseVisualInputManifest(preparation.visualInput);
+    assertOriginalFilesOnly(visualInput);
     if(authority&&visualInput)assertReferenceVisualCapability(preparation.userId,visualInput,authority.headers);
     const response=await fetchApi('/api/studio/exploration-batches/intent',{method:'POST',headers:{'content-type':'application/json',...authority?.headers,...credentialHeader(preparation,key,true)},signal,body:JSON.stringify({projectId:preparation.projectId,conversationId:preparation.conversationId,batchId:preparation.batchId,intentId:claim.intentId,...(authority?{authorityRequestId:authority.requestId}:{}),purpose:'replacement',position:claim.position,previousId:claim.previousId,context:preparation.context,expectedEpoch:claim.expectedEpoch,...(visualInput?{visualInput}:{})})});
     if(!response.ok)throw Error('intent_unconfirmed');const receipt=created.parse(await response.json());
@@ -33,6 +34,7 @@ export function createParallelReplacementClient(fetchApi:typeof fetch=fetch){
     let visual;
     if(preparation.visualInput!==undefined){
       const visualInput=parseVisualInputManifest(preparation.visualInput);
+      assertOriginalFilesOnly(visualInput);
       if(!snapshot||JSON.stringify(visualInput)!==JSON.stringify(parseVisualInputManifest(snapshot.manifest))||!validateExplorationContext(preparation.context)||!validateCompletedExplorationPlan(preparation.plan,preparation.context,visualInput))throw Error('visual_snapshot_unavailable');
       const ids=preparation.plan.version===2?preparation.plan.referenceIds:visualInput.entries.map(entry=>entry.id);
       visual={visualInput,referenceImages:await selectedVisualInputImages(snapshot,ids)};

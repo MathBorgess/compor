@@ -13,12 +13,12 @@ const plan={version:1,items:[1,2,3].map(position=>({position,creativePrompt:`Cam
 const body={projectId:id(2),conversationId:'references',batchId:id(3),intentId:id(10),planRequestId:id(4),context:{idea:'Ideia sintética'},plan,planBinding:'signed-synthetic',imageIds:[id(5),id(6),id(7)]};
 const request=(value=body,headers={},signal)=>new Request(origin+'/api/studio/exploration-batches/execute',{method:'POST',headers:{origin,'content-type':'application/json','x-compor-openai-key':key,...headers},body:JSON.stringify(value),signal});
 const deferred=()=>{let resolve,reject;const promise=new Promise((a,b)=>{resolve=a;reject=b});return {promise,resolve,reject};};
-function fixture({visualEnabled=false,visualRequired=false,authorizeVisualInput}={}){const calls=[],pending=new Map(),state={reservation:{state:'running',isNew:true},permitted:true,proof:true,intent:'active',epoch:1};const store={
+function fixture({visualEnabled=false,visualRequired=false,authorizeVisualInput,selectionStore,requiresPixelReview}={}){const calls=[],pending=new Map(),state={reservation:{state:'running',isNew:true},permitted:true,proof:true,intent:'active',epoch:1};const store={
  reserveBatch:async(...args)=>{calls.push(['reserve',...args]);if(state.reservation.isNew)state.intent='consumed';return state.reservation;},
  replaceRejected:async(...args)=>{calls.push(['replace',...args]);if(state.reservation.isNew)state.intent='consumed';return state.reservation;},
  plan:async(a,p,id,value)=>{calls.push(['plan',id,value]);if(state.planGate)await state.planGate.promise;if(state.planGates?.get(id))await state.planGates.get(id).promise;},put:async(a,p,id,bytes)=>{calls.push(['put',id,bytes.length]);},
  finish:async(a,p,id,value,proof)=>{calls.push(['finish',id,value,proof]);},hold:async(a,p,id,proof,reason)=>{calls.push(['hold',id,proof,reason]);if(state.holdError)throw Error('lost receipt');},reject:async(a,p,id,proof)=>{calls.push(['reject',id,proof]);},
- };const route=createExplorationBatchRoute({appOrigin:origin,visualEnabled,visualRequired,
+ };const route=createExplorationBatchRoute({appOrigin:origin,visualEnabled,visualRequired,selectionStore,requiresPixelReview,
  prepareVisualAuthority:async input=>{calls.push(['authority',input]);if(state.authorityDenied)return null;if(input.visualInput.version===2&&input.visualInput.entries.some(entry=>entry.inputOrigin!=='local-upload')&&(!authorizeVisualInput||!await authorizeVisualInput(input)))return null;return {requestId:input.requestId,manifestDigest:visualInputDigest(input.visualInput),consentSecret:null};},
  checkVisualDispatch:async input=>{calls.push(['dispatchAuthority',input]);if(input.visualInput.version===2&&input.visualInput.entries.some(entry=>entry.inputOrigin!=='local-upload')&&authorizeVisualInput&&!await authorizeVisualInput(input))return false;return !state.intentError&&state.intent==='consumed'&&state.epoch===input.intentEpoch&&!state.dispatchDenied;},
  resolveActor:async()=>actor,ownsProject:async()=>state.permitted,verifyPlan:async input=>{state.lastVerify=input;return state.proof;},intentSecret:input=>{state.lastIntent=input;return 'a'.repeat(64);},intentState:async(value)=>{calls.push(['intentState',value]);if(state.intentError)throw Error('private database detail');return state.intentResult??{state:state.intent,epoch:state.epoch,revocationEpoch:state.intent==='revoked'?state.epoch:null};},store,generate:async(a,k,prompt,images,options)=>{calls.push(['generate',prompt,images]);if(state.generate)return state.generate(a,k,prompt,images,options);if(state.instant)return new Uint8Array([1]);const d=deferred();pending.set(prompt,d);return d.promise;}});return {route,calls,pending,state};}
@@ -29,6 +29,17 @@ function visualFixture(){
  const entries=[1,2].map((ordinal)=>({id:id(100+ordinal),ordinal,role:'reference',inputOrigin:'local-upload',original,transport:{...original,width:1,height:1},transformation:'none'}));
  return {visualInput:{version:1,policy:'optimized-v1',entries},referenceImages:entries.map(entry=>({id:entry.id,mime:'image/png',data:bytes.toString('base64')}))};
 }
+
+test('nem um plano antigo com prova válida permite reanexar geradas em lote ou reposição',async()=>{
+ const f=fixture({visualEnabled:true,authorizeVisualInput:async()=>true}),visual=visualFixture();
+ f.state.instant=true;
+ const [entry]=visual.visualInput.entries;
+ const {imageIds,...value}={...body,plan:{...plan,version:2,referenceIds:[entry.id]},referenceImages:visual.referenceImages.slice(0,1),
+   visualInput:{...visual.visualInput,version:2,externalConsent:false,entries:[{...entry,inputOrigin:'generated',source:{projectId:body.projectId,imageId:id(23)}}]}};
+ assert.equal((await f.route.post(request({...value,imageIds}))).status,400);
+ assert.equal((await f.route.replace(request({...value,position:1,previousId:imageIds[0],requestId:id(27)}))).status,400);
+ assert.deepEqual(f.calls,[]);
+});
 
 test('as três chamadas usam o conjunto de PNGs validado na ordem e vinculam manifesto à prova',async()=>{
  const f=fixture({visualEnabled:true}),visual=visualFixture(),promise=f.route.post(request({...body,...visual}));await wait(()=>f.pending.size===3);
@@ -70,6 +81,58 @@ test('reposição preserva mesmo digest visual e envia apenas o filho escolhido'
  const f=fixture({visualEnabled:true});f.state.instant=true;const response=await f.route.replace(request({...base,...visual,position:2,previousId:imageIds[1],requestId:id(8)}));
  assert.equal((await response.json()).status,'completed');assert.equal(f.calls.find(call=>call[0]==='replace')[2].promptDigest,original.promptDigests[1]);
  assert.deepEqual(f.calls.filter(call=>call[0]==='generate').map(call=>call[2]),[visual.referenceImages]);
+});
+test('reposição de B e E01 exige a revisão do plano mesmo com dois manifestos vazios',async()=>{
+ const visualInput={version:2,policy:'optimized-v1',externalConsent:false,entries:[]};
+ const context={idea:'',offer:'',audience:'',goal:'',direction:'',offerFacts:[],accepted:[],rejected:[],feedback:[],
+  visualChoice:{version:3,intent:'process',textMode:'none',vary:'distance',sources:[
+   {id:id(20),aspect:'subject',description:'Prato de terracota com ramo inciso.'},
+   {id:id(21),aspect:'gesture',description:'Ponta da esteca no sulco.'},
+  ]}};
+ const {imageIds,...base}={...body,visualInput,referenceImages:[],context,plan:{...plan,version:2,referenceIds:[]}};
+ const replacement={...base,position:2,previousId:imageIds[1],requestId:id(8)};
+ const {projectId,conversationId,batchId,planRequestId}=base;
+ const scope={projectId,conversationId,batchId,selectionRevision:7,manifestDigest:visualInputDigest(visualInput)};
+ const original={...scope,requestId:planRequestId,purpose:'parallel'};
+ const current={...scope,requestId:replacement.requestId,purpose:'replacement'};
+ const held=fixture({visualEnabled:true,requiresPixelReview:true});
+ for(const response of [await held.route.post(request({...base,imageIds})),await held.route.replace(request(replacement))]){
+  assert.equal(response.status,503);
+  assert.equal((await response.json()).error,'incompatible_pixel_review');
+ }
+ assert.deepEqual(held.calls.map(call=>call[0]),['authority','authority']);
+ const reads=[];
+ const make=(first,second)=>{
+  const selectionStore={readSnapshot:async(who,project,requestId)=>{
+   reads.push([who,project,requestId]);
+   return requestId===planRequestId?first:second;
+  }};
+  const f=fixture({visualEnabled:true,selectionStore});
+  f.state.instant=true;
+  return f;
+ };
+ for(const [first,second] of [
+  [original,{...current,selectionRevision:8}],[null,current],[original,null],
+  [{...original,purpose:'replacement'},current],[original,{...current,requestId:planRequestId}],
+  [{...original,batchId:id(99)},current],[original,{...current,manifestDigest:'0'.repeat(64)}],
+ ]){
+  const f=make(first,second);
+  assert.equal((await f.route.replace(request(replacement))).status,403);
+  assert.deepEqual(f.calls.map(call=>call[0]),['authority']);
+ }
+ const unavailable=fixture({visualEnabled:true,selectionStore:{readSnapshot:async()=>{throw Error('offline');}}});
+ assert.equal((await unavailable.route.replace(request(replacement))).status,503);
+ assert.deepEqual(unavailable.calls.map(call=>call[0]),['authority']);
+ reads.length=0;
+ const f=make(original,current);
+ assert.equal((await (await f.route.replace(request(replacement))).json()).status,'completed');
+ assert.deepEqual(reads,[[actor,projectId,planRequestId],[actor,projectId,replacement.requestId]]);
+ assert.deepEqual(f.calls.filter(call=>call[0]==='generate').map(call=>call[2]),[[]]);
+ const revoked=make(original,current);
+ revoked.state.dispatchDenied=true;
+ assert.equal((await (await revoked.route.replace(request(replacement))).json()).status,'unknown');
+ assert.ok(revoked.calls.some(call=>call[0]==='dispatchAuthority'));
+ assert.ok(!revoked.calls.some(call=>call[0]==='generate'));
 });
 test('revisão local retém somente os slots sem aprovação e também cobre a reposição', async()=>{
  const imageBase64='iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4AWJiYGBgAAAAAP//XRcpzQAAAAZJREFUAwAADwADJDd96QAAAABJRU5ErkJggg==';

@@ -6,7 +6,7 @@ import {createParallelExplorationClient,ParallelBatchAbsent,requestExplorationPl
 import {observeParallelBatch,observeWithinDeadline,ParallelObservationError} from './parallel-exploration-observer.ts';
 import {parseVisualInputManifest,type VisualInputManifest} from '@compor/agents-api/visual-input-contract';
 import {assertReferenceVisualCapability,type VisualAuthorityScope} from './reference-visual-authority.ts';
-import {selectedVisualInputImages,visualInputImages,type SelectedVisualInput} from './selected-visual-input.ts';
+import {assertOriginalFilesOnly,selectedVisualInputImages,visualInputImages,type SelectedVisualInput} from './selected-visual-input.ts';
 
 type Store=ReturnType<typeof createParallelJournalStore>;
 type Options={store:Store;createVisualAuthoritySnapshot?:(scope:VisualAuthorityScope,manifest:VisualInputManifest)=>Promise<void>;visualAuthorityHeaders?:(scope:VisualAuthorityScope,manifest:VisualInputManifest)=>Promise<Record<string,string>>;fetchApi?:typeof fetch;allowed:()=>boolean;canInspect:()=>boolean;visible:()=>boolean;beforePlan?:(preparation:ParallelPreparation,signal:AbortSignal)=>Promise<void>;onPlanning:(status:string)=>void;onSnapshot:(value:{snapshot:BatchSnapshot;journal:ParallelJournal})=>void|Promise<void>;onUnavailable:()=>void;sleep:(ms:number)=>Promise<void>;now:()=>number};
@@ -80,6 +80,7 @@ export function createParallelDispatcher(options:Options){
     const preparation=parseParallelPreparation(input);
     if(!preparation.intentId||preparation.expectedEpoch===undefined||preparation.stage!=='planning'||preparation.planSubmitted||preparation.revocationRequested||(preparation.credentialSource==='byok'&&!/^sk-[^\s]{20,300}$/.test(apiKey)))throw Error('parallel_invalid');
     if(Boolean(snapshot)!==(preparation.visualInput!==undefined))throw Error('visual_snapshot_unavailable');
+    assertOriginalFilesOnly(snapshot?.manifest);
     savingIntent=store.createBeforePlanning(preparation,snapshot);
     current=await savingIntent;savingIntent=null;ensure();
     current=await confirmIntent(current,apiKey,snapshot);ensure();
@@ -147,6 +148,7 @@ export function createParallelDispatcher(options:Options){
     if(started)throw Error('parallel_already_started');started=true;ensure();
     if(preparation.stage!=='planned'||!preparation.intentId||preparation.expectedEpoch===undefined||!preparation.planSubmitted||(preparation.credentialSource==='byok'&&!/^sk-[^\s]{20,300}$/.test(apiKey)))throw Error('parallel_invalid');
     const manifest=preparation.visualInput===undefined?undefined:parseVisualInputManifest(preparation.visualInput);
+    assertOriginalFilesOnly(manifest);
     if(manifest?.entries.some(entry=>entry.inputOrigin==='external')){
       const original=await observeWithinDeadline(()=>authority(preparation),now);ensure();
       if(!original)throw Error('reference_authority_unavailable');

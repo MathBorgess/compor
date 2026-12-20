@@ -71,6 +71,31 @@ for(const profile of ['muse','flux','seedream','gemini'])test('reserva V3 e chav
   assert.equal(calls.filter(([kind])=>kind==='operator').length,1);
 });
 
+for(const profile of ['muse','flux','seedream','gemini'])test('B e E01 seguem apenas como texto para '+profile,async()=>{
+  const {request,input,deps,calls}=setup(profile);
+  const sources=[{id:randomUUID(),aspect:'subject',description:'Prato assimétrico de terracota.'},
+    {id:randomUUID(),aspect:'gesture',description:'Esteca inclinada abrindo o sulco.'}];
+  input.context={...context,visualChoice:{...context.visualChoice,sources}};
+  input.visualInput={...visualInput,entries:[]};
+  input.referenceImages=[];
+  input.plan=validateExplorationPlan({version:2,referenceIds:[],items:plan.items.map(({prompt,...item})=>item)},input.context,input.visualInput);
+  assert.equal((await runImageModelEvaluation(request,input,deps)).status,'completed');
+  assert.deepEqual(calls.map(item=>item[0]),['reserve','vault','operator','finish']);
+  const body=calls[2][3];
+  assert.equal(body.prompt??body.input[0].text,input.plan.items[1].prompt);
+  assert.equal('input_references' in body,false);
+  if(profile==='gemini')assert.deepEqual(body.input.map(item=>item.type),['text']);
+  assert.ok(!sources.some(source=>JSON.stringify(body).includes(source.id)));
+});
+
+test('recusa a imagem gerada de um plano antigo antes de qualquer reserva',async()=>{
+  const {request,input,deps,calls}=setup();
+  input.visualInput={...visualInput,entries:[{...visualInput.entries[0],inputOrigin:'generated',source:{projectId,imageId:randomUUID()}}]};
+  assert.equal(describeImageTrial(input),null);
+  assert.equal((await runImageModelEvaluation(request,input,deps)).status,'invalid_request');
+  assert.deepEqual(calls,[]);
+});
+
 test('bloqueia troca de prompt ou anexo e recusa de orçamento antes da chave',async()=>{
   const {request,input,deps,calls}=setup();
   for(const change of [{profile:'unsupported'},{position:4},{referenceImages:[]},{plan:{...plan,items:plan.items.map(i=>({...i,prompt:'alterado'}))}}]){

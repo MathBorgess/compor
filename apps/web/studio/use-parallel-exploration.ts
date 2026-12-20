@@ -7,9 +7,9 @@ import {readExplorationGate} from '../lib/exploration-feedback.ts';
 import {audienceResolution} from '../lib/studio-context.ts';
 import {pendingSelectionQuestion} from '../lib/studio-state.ts';
 import {postContext} from '../lib/studio-post-context.ts';
-import {parallelExplorationContext} from '../lib/parallel-exploration-context.ts';
 import {createParallelJournalStore,type ParallelPreparation} from '../lib/parallel-exploration-journal.ts';
 import {createParallelIntentClient} from '../lib/parallel-exploration-intent-client.ts';
+import {parallelExplorationContext,parallelVisualReferences} from '../lib/parallel-exploration-context.ts';
 import {createParallelDispatcher} from '../lib/parallel-exploration-dispatch.ts';
 import {observeWithinDeadline,ParallelObservationError} from '../lib/parallel-exploration-observer.ts';
 import {resumeParallelReview} from '../lib/parallel-exploration-resume-client.ts';
@@ -271,12 +271,13 @@ export function useParallelExploration(props:Props){
           const context=await read(signal=>parallelExplorationContext(state,identity.projectId,identity.conversationId,current.current.idea,fetch,signal));if(!valid())return;
           if(existing&&JSON.stringify(existing.context)!==JSON.stringify(context)){setStatus('O contexto mudou desde o planejamento. Consulte a tentativa anterior antes de continuar.');setPhase('blocked');return;}
           if(existing&&identity.visual&&existing.visualInput===undefined){setStatus('O plano anterior não contém as imagens selecionadas. Consulte a tentativa antes de continuar.');setPhase('blocked');return;}
-          if(identity.visual&&!current.current.loadReference)throw Error('visual_storage_unavailable');
+          const references=parallelVisualReferences(state.references);
+          if(identity.visual&&references.length&&!current.current.loadReference)throw Error('visual_storage_unavailable');
           let visualSnapshot:SelectedVisualInput|undefined;
           if(identity.visual&&!existing){
             setStatus('Preparando as referências selecionadas…');
-            const externalConsent=hasExternalReferences(state.references);
-            visualSnapshot=await prepareSelectedVisualCandidates({references:state.references,projectId:identity.projectId,externalConsent,loadReference:current.current.loadReference??(async()=>null)});
+            const externalConsent=hasExternalReferences(references);
+            visualSnapshot=await prepareSelectedVisualCandidates({references,projectId:identity.projectId,externalConsent,loadReference:current.current.loadReference??(async()=>null)});
             if(!valid())return;
             if(externalConsent)await ensureReferenceAuthorityConsent(identity.userId,valid);
             if(!valid())return;
@@ -298,7 +299,11 @@ export function useParallelExploration(props:Props){
       });
     }catch(error){
       if(active){
-        if(error instanceof ParallelObservationError){
+        if(error instanceof Error&&error.message==='generated_choice_required'){
+          setStatus('Use “Mais como esta” para escolher o que manter da proposta e o que variar.');
+        }else if(error instanceof Error&&error.message==='generated_plan_unavailable'){
+          setStatus('Não foi possível recuperar a descrição da proposta. Remova-a e escolha outra para continuar.');
+        }else if(error instanceof ParallelObservationError){
           // The observation deadline must never abort an in-flight command.
           setStatus(error.reason==='timeout'?(dispatcher?'A consulta automática foi pausada após 2 minutos. Consulte a mesma tentativa para acompanhar o resultado.':'A verificação foi pausada após 2 minutos. Nenhum novo lote foi enviado.')
             :error.reason==='busy'?'O lote não foi admitido. Verifique o encerramento da tentativa antes de pedir novas propostas.'

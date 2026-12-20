@@ -130,9 +130,9 @@ test('um único lote abre seleção fora de inert, pausa no timer sem segunda ro
  // A mesma fixture cobre a bancada legada e a seleção durante o lote no compositor.
  // An opaque blue pixel distinguishes proposal 2 from the red upload and its siblings.
  const secondImage=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAACXBIWXMAAAPoAAAD6AG1e1JrAAAADElEQVQImWOQ9bsBAAHPAUQK73JsAAAAAElFTkSuQmCC','base64');
- for(const entry of ['references','timeout','composer','visual','refine']){
-  const visualEntry=entry==='visual'||entry==='refine',composerEntry=entry==='composer'||visualEntry;
-  const context=await browser.newContext({viewport:{width:1440,height:1000}});
+ for(const entry of ['references','timeout','composer','visual','refine','distance']){
+  const visualEntry=entry==='visual'||entry==='refine'||entry==='distance',composerEntry=entry==='composer'||visualEntry;
+  const context=await browser.newContext({viewport:entry==='distance'?{width:390,height:844}:{width:1440,height:1000}});
   const page=await context.newPage();page.setDefaultTimeout(10000);
   await page.clock.install({time:new Date('2026-11-21T20:45:00Z')});
   const calls=[],batches=new Map(),errors=[];
@@ -140,7 +140,7 @@ test('um único lote abre seleção fora de inert, pausa no timer sem segunda ro
   const batchCompletion=Promise.withResolvers();
   t.after(()=>{revocation.resolve();batchCompletion.resolve();});
   let confirmedSlots=0,createdProject=false;
-  const receipts=new Map();
+  const receipts=new Map(),selectedSignals=[];
   let revision=0,selection={version:1,references:[],projectReferenceIds:[],posts:[]};
   page.on('pageerror',error=>errors.push(error.message));
   await page.route('**/api/**',async route=>{
@@ -180,7 +180,17 @@ test('um único lote abre seleção fora de inert, pausa no timer sem segunda ro
     const before=new URL(request.url()).searchParams.get('beforeOrdinal');
     return route.fulfill({json:{images:before?images.filter(item=>item.ordinal<Number(before)):images}});
    }
-   if(path.endsWith('/signals'))return body?.action==='selected'?route.fulfill({status:201,json:{signal:{...body,createdAt:'2026-11-21T20:45:27Z'}}}):route.fulfill({json:{signals:[]}});
+   if(path.endsWith('/explorations/signals')){
+    if(body.action==='selected'){
+     const source=[...batches.values()].find(batch=>batch.imageIds.includes(body.imageId));
+     const item=source?.plan.items[source.imageIds.indexOf(body.imageId)];
+     const signal={...body,createdAt:'2026-11-21T20:45:27Z',plan:item?{composition:item.composition,contrast:item.contrast}:null};
+     selectedSignals.push(signal);
+     return route.fulfill({status:201,json:{signal}});
+    }
+    return route.fulfill({json:{signals:selectedSignals.filter(item=>item.pieceId===body.pieceId)}});
+   }
+   if(path.endsWith('/signals'))return route.fulfill({json:{signals:[]}});
    if(path==='/api/studio/chat')return route.fulfill({status:202,json:{status:'completed',text:'Pedido recebido pelo chat de teste.'}});
    if(path==='/api/studio/explorations/status')return route.fulfill({json:{status:'active'}});
    if(path.endsWith('/intent/epoch'))return route.fulfill({json:{epoch:0}});
@@ -191,14 +201,15 @@ test('um único lote abre seleção fora de inert, pausa no timer sem segunda ro
    }
    if(path.endsWith('/plan')){
     const envelope=visualEntry?{version:2,referenceIds:body.visualInput.entries.map(entry=>entry.id)}:{version:1};
+    const scenes=['Dedos marcam o barro','Oleira diante do torno','Borda da tigela'];
     const gestures=['Pressionar a borda','Traçar um sulco','Alisar a superfície'];
-    const plan=validateExplorationPlan({...envelope,items:[1,2,3].map(position=>({position,creativePrompt:`caminho ${position}`,composition:`composição ${position}`,contrast:`contraste ${position}`,differenceFromOthers:gestures[position-1]}))},body.context,body.visualInput);
+    const plan=validateExplorationPlan({...envelope,items:[1,2,3].map(position=>({position,creativePrompt:`caminho ${position}`,composition:scenes[position-1],contrast:`contraste ${position}`,differenceFromOthers:gestures[position-1]}))},body.context,body.visualInput);
     return route.fulfill({json:{status:'completed',retryAutomatically:false,requestId:body.requestId,batchId:body.batchId,plan,planBinding:'synthetic-proof'}});
    }
    if(path.endsWith('/execute')){
     batches.set(body.batchId,body);
     if(entry==='timeout'){await batchCompletion.promise;return route.abort().catch(()=>{});}
-    if(entry==='refine'&&batches.size===2)confirmedSlots=0;
+    if(visualEntry&&batches.size===2)confirmedSlots=0;
     return route.fulfill({json:{status:'running',batchId:body.batchId,retryAutomatically:false}});
    }
    if(path==='/api/studio/exploration-batches/status'){
@@ -215,11 +226,11 @@ test('um único lote abre seleção fora de inert, pausa no timer sem segunda ro
 
   await page.goto(origin+'/'+basename(fixture)+(visualEntry?'?visual':''));
   if(visualEntry){
-   const refine=entry==='refine';
-   await t.test(refine?'mantém o assunto da segunda proposta e pede gestos diferentes com correção das mãos sem digitar':
+   const refine=entry==='refine'||entry==='distance';
+   await t.test(entry==='distance'?'combina duas propostas e varia só a distância sem reenviar as imagens':refine?'mantém o assunto da segunda proposta e pede gestos diferentes com correção das mãos sem digitar':
     'começa só com uma imagem, envia o gesto e a distância e usa a segunda proposta confirmada',async()=>{
     confirmedSlots=3;
-    await visualPost(page,calls,png,secondImage,refine);
+    await visualPost(page,calls,png,secondImage,refine,entry==='distance');
     assert.deepEqual(errors,[]);
    });
    await context.close();
@@ -434,7 +445,7 @@ test('um único lote abre seleção fora de inert, pausa no timer sem segunda ro
  }
 });
 
-async function visualPost(page,calls,upload,secondImage,refine){
+async function visualPost(page,calls,upload,secondImage,refine,onlyGenerated){
  await page.getByRole('button',{name:'Começar com imagens',exact:true}).click();
  const composer=page.getByRole('dialog',{name:'Referências deste post',exact:true});
  const [picker]=await Promise.all([
@@ -486,6 +497,7 @@ async function visualPost(page,calls,upload,secondImage,refine){
  assert.equal(await chosenSource.inputValue(),'composition');
  assert.equal(sentTo('/signals').filter(call=>call.body.action==='selected'&&call.body.imageId===batch.imageIds[1]).length,1);
  assert.equal(sentTo('/execute').length,1,'refinar a direção não inicia outro lote');
+ if(onlyGenerated)return distancePost(page,composer,chosenSource,sentTo,batch,origin,secondImage);
  if(refine)return refinePost(page,composer,chosenSource,sentTo,batch,origin,secondImage);
  await second.getByRole('button',{name:'Usar esta',exact:true}).click();
  await composer.waitFor({state:'hidden'});
@@ -546,6 +558,53 @@ async function refinePost(page,composer,chosenSource,sentTo,batch,origin,secondI
  await undo.click();
  assert.equal(await gesture.getAttribute('aria-pressed'),'true');
  await composer.getByText(/Produto ou pessoa da referência 2\. Três gestos na mesma cena\. Corrigir as mãos\. Sem texto/).waitFor();
+ const {next,plan}=await requestRefinement(page,composer,sentTo,batch,secondImage);
+ const source=plan.context.visualChoice.sources[1];
+ assert.deepEqual(plan.visualInput.entries,[origin]);
+ assert.deepEqual(plan.referenceImages,batch.referenceImages);
+ assert.deepEqual(plan.context.visualChoice,{version:3,intent:'process',textMode:'none',vary:'gesture',repair:'hands',
+  sources:[{id:origin.id,aspect:'colors'},{id:source.id,aspect:'subject',description:'Oleira diante do torno · contraste 2'}]});
+ assert.deepEqual(next.plan.referenceIds,[origin.id]);
+ assert.equal(new Set(next.plan.items.map(item=>item.creativePrompt)).size,1);
+ assert.equal(new Set(next.plan.items.map(item=>item.prompt)).size,3);
+ for(const item of next.plan.items){
+  assert.match(item.prompt,/Mãos com anatomia natural/);
+  assert.ok(item.prompt.includes('Varie apenas o gesto: '+item.differenceFromOthers));
+ }
+ assert.equal(sentTo('/chat').length,0);
+ assert.equal(sentTo('/execute').length,2);
+}
+
+async function distancePost(page,composer,chosenSource,sentTo,batch,origin,secondImage){
+ await chosenSource.selectOption('subject');
+ const first=page.locator('figure').filter({has:page.getByRole('checkbox',{name:'Escolher imagem 1',exact:true})});
+ await first.getByRole('button',{name:'Mais como esta',exact:true}).press('Enter');
+ const third=composer.getByRole('combobox',{name:'Manter da referência 3',exact:true});
+ await third.selectOption('gesture');
+ const remove=composer.getByRole('button',{name:'Remover da seleção: gesto.png',exact:true});
+ if(!await remove.isVisible())await composer.getByText('Revisar seleção e alcance',{exact:true}).click();
+ await remove.click();
+ await third.waitFor({state:'detached'});
+ assert.equal(await chosenSource.inputValue(),'gesture');
+ assert.equal(await composer.getByRole('combobox',{name:'Manter da referência 1',exact:true}).inputValue(),'subject');
+ assert.equal(await composer.getByRole('button',{name:'Distância',exact:true}).getAttribute('aria-pressed'),'true');
+ const {next,plan}=await requestRefinement(page,composer,sentTo,batch,secondImage);
+ assert.deepEqual(plan.visualInput.entries,[]);
+ assert.deepEqual(plan.referenceImages,[]);
+ assert.deepEqual(next.plan.referenceIds,[]);
+ const choice=plan.context.visualChoice;
+ assert.equal(choice.vary,'distance');
+ assert.deepEqual(choice.sources.map(({aspect,description})=>({aspect,description})),[
+   {aspect:'subject',description:'Oleira diante do torno · contraste 2'},
+   {aspect:'gesture',description:'Dedos marcam o barro · contraste 1'},
+ ]);
+ assert.equal(JSON.stringify(plan).includes(origin.original.sha256),false);
+ for(const [index,level] of ['fechado','médio','aberto'].entries()){
+   assert.ok(next.plan.items[index].prompt.includes('Distância: plano '+level+'.'));
+ }
+}
+
+async function requestRefinement(page,composer,sentTo,batch,secondImage){
  const request=composer.getByRole('button',{name:'Pedir 3 propostas',exact:true});
  assert.equal(await request.isDisabled(),true);
  assert.equal(await composer.locator('.reference-exploration-status [role="timer"]').isVisible(),true,'selecionar uma origem mantém a espera visível');
@@ -559,23 +618,16 @@ async function refinePost(page,composer,chosenSource,sentTo,batch,origin,secondI
  ]);
  const next=response.request().postDataJSON();
  const plan=sentTo('/plan').filter(call=>call.body.op==='submit')[1].body;
- const source=plan.visualInput.entries[1];
  assert.notEqual(next.batchId,batch.batchId);
- assert.equal(source.inputOrigin,'generated');
- assert.equal(source.source.imageId,batch.imageIds[1]);
- assert.equal(source.original.sha256,createHash('sha256').update(secondImage).digest('hex'));
  assert.deepEqual([plan.context.idea,plan.context.offer,plan.context.direction],['','','']);
- assert.deepEqual(plan.context.visualChoice,{version:3,intent:'process',textMode:'none',vary:'gesture',repair:'hands',
-  sources:[{id:origin.id,aspect:'colors'},{id:source.id,aspect:'subject'}]});
  assert.deepEqual(next.context,plan.context);
  assert.deepEqual(next.referenceImages,plan.referenceImages);
- assert.deepEqual(next.plan.referenceIds,[origin.id,source.id]);
- assert.equal(new Set(next.plan.items.map(item=>item.creativePrompt)).size,1);
- assert.equal(new Set(next.plan.items.map(item=>item.prompt)).size,3);
- for(const item of next.plan.items){
-  assert.match(item.prompt,/Mãos com anatomia natural/);
-  assert.ok(item.prompt.includes('Varie apenas o gesto: '+item.differenceFromOthers));
- }
+ assert.deepEqual(next.visualInput,plan.visualInput);
+ const payload=JSON.stringify([plan,next]);
+ for(const id of batch.imageIds)assert.equal(payload.includes(id),false);
+ assert.equal(payload.includes(secondImage.toString('base64')),false);
+ assert.equal(payload.includes(createHash('sha256').update(secondImage).digest('hex')),false);
  assert.equal(sentTo('/chat').length,0);
  assert.equal(sentTo('/execute').length,2);
+ return {next,plan};
 }

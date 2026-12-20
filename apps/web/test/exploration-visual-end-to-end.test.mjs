@@ -26,7 +26,6 @@ function visual(){
  const entries=pngs.map((bytes,index)=>{
   const desc={sha256:createHash('sha256').update(bytes).digest('hex'),mime:'image/png',byteLength:bytes.length};
   const source=index===0?{inputOrigin:'local-upload',source:null}
-   :index===2?{inputOrigin:'generated',source:{projectId:scope.projectId,imageId:id(40)}}
    :{inputOrigin:'external',source:{originUrl:`https://www.pinterest.com/pin/synthetic-${index}/`,board:'behance/advertising'}};
   return {id:id(10+index),ordinal:index+1,role:'reference',...source,original:desc,transport:{...desc,width:1,height:1},transformation:'none'};
  });
@@ -35,7 +34,7 @@ function visual(){
 const items=[1,2,3].map(position=>({position,creativePrompt:`Caminho ${position}`,composition:`Composição ${position}`,contrast:`Contraste ${position}`,differenceFromOthers:`Diferença ${position}`}));
 const request=(value,headers={})=>new Request(`${origin}/test`,{method:'POST',headers:{origin,'content-type':'application/json',...headers},body:JSON.stringify(value)});
 
-test('seleção triada pelo agente mantém os bytes de uploads, externas e geradas nas três propostas paralelas', {timeout:15000}, async()=>{
+test('seleção triada pelo agente mantém os bytes de uploads e externas nas três propostas paralelas', {timeout:15000}, async()=>{
  await dispatchExploration(legacyContext,[1,2,3]);
 });
 
@@ -103,13 +102,31 @@ test('a exploração livre envia cada cena com o texto aprovado e protege o text
  }
 });
 
-test('o planejador não emite prova se omitir uma referência externa ou gerada com papel explícito', {timeout:15000}, async()=>{
+test('o planejador não emite prova se omitir uma referência externa com papel explícito', {timeout:15000}, async()=>{
  const context=visualContext();
  for(const ordinals of [[1,3],[1,4]])await dispatchExploration(context,ordinals,{expectRejectedPlan:true});
 });
 
-async function dispatchExploration(context,ordinals,{expectRejectedPlan=false}={}){
- const v=visual(),selected=ordinals.map(n=>v.referenceImages[n-1]),rawPlan={version:2,items,referenceIds:selected.map(image=>image.id)};
+test('B e E01 orientam três gerações do Flare por texto, sem anexos nem identificadores das imagens', {timeout:15000}, async()=>{
+ const context=visualContext(['subject','gesture']);
+ const [b,e01]=context.visualChoice.sources;
+ b.description='Prato de terracota com borda larga e ramo inciso.';
+ e01.description='A mão segura a esteca inclinada e a ponta levanta uma rebarba no sulco.';
+ const scene=b.description+' '+e01.description;
+ const prompts=await dispatchExploration(context,[],{scene});
+ for(const [index,level] of ['fechado','médio','aberto'].entries()){
+  const prompt=prompts[index];
+  assert.ok(prompt.includes(scene));
+  assert.ok(prompt.includes('plano '+level));
+  assert.doesNotMatch(prompt,/referência\s*\d|imagem anexada|data:image|https?:\/\//iu);
+  assert.ok(!prompt.includes(b.id)&&!prompt.includes(e01.id));
+ }
+});
+
+async function dispatchExploration(context,ordinals,{expectRejectedPlan=false,scene}={}){
+ const v=scene?{visualInput:{version:2,policy:'optimized-v1',externalConsent:false,entries:[]},referenceImages:[]}:visual();
+ const selected=ordinals.map(n=>v.referenceImages[n-1]);
+ const rawPlan={version:2,items:scene?items.map(item=>({...item,creativePrompt:scene})):items,referenceIds:selected.map(image=>image.id)};
  const bindings=createExplorationPlannerBindings({secret:Buffer.alloc(32,19),source:'byok',apiKey:key});
  let state='none',epoch=0,expectedDigest='',record=null,reservations=0,plannerCreates=0,plannerReads=0;
  const agentCalls=[],imageCalls=[],stored=[];
@@ -146,10 +163,20 @@ async function dispatchExploration(context,ordinals,{expectRejectedPlan=false}={
   reserve:async value=>{assert.equal(state,'active');assert.equal(sha(cap.intentSecret),expectedDigest);record={userId:actor.userId,projectId:scope.projectId,conversationId:scope.conversationId,batchId:scope.batchId,requestId,attemptId:id(6),inputDigest:value.inputDigest,state:'starting',binding:null};return {status:'reserved',record};},
   get:async()=>record,bind:async value=>{record={...record,binding:value.binding,state:'running'};},finish:async value=>{record={...record,state:value.state};},
  }});
- const planRoute=createExplorationPlannerRoute({...auth,prepareVisualAuthority,allowSubmit:true,plannerFor});
+ const references=scene?context.visualChoice.sources.map(({id})=>({id,inputOrigin:'generated'})):v.visualInput.entries;
+ const selectionStore={
+  read:async()=>({revision:3,state:{references,projectReferenceIds:references.map(source=>source.id),posts:[]}}),
+  readSnapshot:async()=>({...scope,purpose:'parallel',requestId,manifestDigest,selectionRevision:3}),
+ };
+ const planRoute=createExplorationPlannerRoute({...auth,prepareVisualAuthority,selectionStore,allowSubmit:true,plannerFor});
  const planned=await planRoute(request({op:'submit',...scope,requestId,context,...v,apiKey:key},visualHeaders));assert.equal(planned.status,202);
  assert.equal(plannerCreates,1);const blocks=agentCalls[0].input[0].content.filter(item=>item.type==='input_image');assert.deepEqual(blocks.map(item=>item.image_url),v.referenceImages.map(image=>`data:${image.mime};base64,${image.data}`));
- assert.deepEqual(JSON.parse(agentCalls[0].input[0].content[0].text).context.visualChoice,context.visualChoice);
+ const externalChoice=structuredClone(context.visualChoice);
+ if(scene)for(const source of externalChoice.sources){
+  assert.ok(!JSON.stringify(agentCalls[0]).includes(source.id));
+  delete source.id;
+ }
+ assert.deepEqual(JSON.parse(agentCalls[0].input[0].content[0].text).context.visualChoice,externalChoice);
  const poll=await planRoute(request({op:'poll',projectId:scope.projectId,conversationId:scope.conversationId,batchId:scope.batchId,requestId,context,visualInput:v.visualInput,apiKey:key}));
  const result=await poll.json();assert.equal(plannerReads,3);
  if(expectRejectedPlan){
@@ -160,10 +187,18 @@ async function dispatchExploration(context,ordinals,{expectRejectedPlan=false}={
  }
  assert.equal(result.status,'completed');assert.equal(result.plan.version,2);assert.deepEqual(result.plan.referenceIds,rawPlan.referenceIds);
  const imageHandler=createImageHandler({profile:'reference',authenticate:async()=>actor,fetch:async(url,options)=>{
-  assert.equal(String(url),'https://api.openai.com/v1/images/edits');assert.equal(options.method,'POST');assert.ok(options.body instanceof FormData);
-  const files=options.body.getAll('image[]');
-  const profile=Object.fromEntries(['model','size','quality','complexity','n'].map(name=>[name,options.body.get(name)]));
-  imageCalls.push({profile,prompt:options.body.get('prompt'),files:await Promise.all(files.map(async file=>({type:file.type,bytes:Buffer.from(await file.arrayBuffer())})))});
+  assert.equal(options.method,'POST');
+  if(scene){
+   assert.equal(String(url),'https://api.openai.com/v1/images/generations');
+   const {prompt,output_format,...profile}=JSON.parse(options.body);
+   assert.equal(output_format,'png');
+   imageCalls.push({profile,prompt,files:[]});
+  }else{
+   assert.equal(String(url),'https://api.openai.com/v1/images/edits');assert.ok(options.body instanceof FormData);
+   const files=options.body.getAll('image[]');
+   const profile=Object.fromEntries(['model','size','quality','complexity','n'].map(name=>[name,options.body.get(name)]));
+   imageCalls.push({profile,prompt:options.body.get('prompt'),files:await Promise.all(files.map(async file=>({type:file.type,bytes:Buffer.from(await file.arrayBuffer())})))});
+  }
   if(imageCalls.length===3)allImagesStarted.resolve();
   await releaseImages.promise;
   return Response.json({data:[{b64_json:pngs[0].toString('base64')}]});
@@ -184,6 +219,7 @@ async function dispatchExploration(context,ordinals,{expectRejectedPlan=false}={
   assert.equal((await batchRoute.post(request(modified,headers))).status,403);
   const sources=choice.sources.map(source=>source.aspect==='gesture'?{...source,aspect:'light'}:source);
   const changes=[{sources},{vary:'angle'},{intent:'invite'}];
+  if(scene)changes.push({sources:choice.sources.map(source=>({...source,description:'Outro prato.'}))});
   if(choice.textMode==='approved')changes.push({approvedText:'Outro texto'});
   for(const change of changes){
    const changed={...batch,context:{...context,visualChoice:{...choice,...change}}};
@@ -195,7 +231,9 @@ async function dispatchExploration(context,ordinals,{expectRejectedPlan=false}={
  }
  const corruptProof=`${result.planBinding.slice(0,-1)}${result.planBinding.endsWith('A')?'B':'A'}`;
  const modifiedPlan={...result.plan,referenceIds:v.referenceImages.map(image=>image.id)};
- const bad=[{...batch,planBinding:corruptProof},{...batch,plan:modifiedPlan,referenceImages:v.referenceImages},{...batch,referenceImages:[selected[1],selected[0],selected[2]]},{...batch,referenceImages:[{...selected[0],data:pngs[1].toString('base64')},...selected.slice(1)]}];
+ const bad=[{...batch,planBinding:corruptProof}];
+ if(scene)bad.push({...batch,referenceImages:[visual().referenceImages[0]]});
+ else bad.push({...batch,plan:modifiedPlan,referenceImages:v.referenceImages},{...batch,referenceImages:[selected[1],selected[0],selected[2]]},{...batch,referenceImages:[{...selected[0],data:pngs[1].toString('base64')},...selected.slice(1)]});
  for(const input of bad){const response=await batchRoute.post(request(input,headers));assert.ok([400,403].includes(response.status));}
  assert.equal((await batchRoute.post(request(batch,{...visualHeaders,'x-compor-openai-key':`${key}other`}))).status,403);assert.equal(reservations,0);assert.equal(imageCalls.length,0);
  selectionActive=false;
@@ -211,9 +249,9 @@ async function dispatchExploration(context,ordinals,{expectRejectedPlan=false}={
  assert.deepEqual(imageCalls.map(call=>call.prompt).sort(),result.plan.items.map(item=>item.prompt).sort());
  for(const call of imageCalls){
   const size=context.postFormat==='story'?'720x1280':'768x960';
-  assert.deepEqual(call.profile,{model:'gpt-image-2.6-flare',size,quality:'low',complexity:'low',n:'1'});
+  assert.deepEqual(call.profile,{model:'gpt-image-2.6-flare',size,quality:'low',complexity:'low',n:scene?1:'1'});
   assert.ok(v.referenceImages.every(image=>!call.prompt.includes(image.id)));
-  assert.deepEqual(call.files.map(file=>file.type),['image/png','image/png','image/png']);
+  assert.deepEqual(call.files.map(file=>file.type),ordinals.map(()=>'image/png'));
   assert.deepEqual(call.files.map(file=>file.bytes),ordinals.map(n=>pngs[n-1]));
  }
  assert.equal(stored.length,3);assert.ok(stored.every(item=>item.bytes.equals(pngs[0])));assert.equal(plannerCreates,1);

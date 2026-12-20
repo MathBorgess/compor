@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { mkdtemp, mkdir, copyFile, appendFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -10,7 +10,7 @@ import { FIXTURE_USERS, FIXTURE_OPENAI_KEY } from './stack.mjs';
 
 test('manifest refuses a changed migration instead of reporting the pinned schema', async t => {
   const expected = await verifyMigrations();
-  assert.equal(expected.migrations.length, 59);
+  assert.equal(expected.migrations.length, 60);
   const root = await mkdtemp(join(tmpdir(), 'compor-infra-migration-negative-'));
   t.after(() => rm(root, { recursive: true, force: true }));
   await mkdir(join(root, 'supabase/migrations'), { recursive: true });
@@ -54,6 +54,64 @@ test('all unchanged migrations run on the declared fixture and preserve roles, R
   assert.equal((await db.query('select public.compor_default_openai_key() as key')).rows[0].key, FIXTURE_OPENAI_KEY);
   await assert.rejects(db.query('select * from vault.decrypted_secrets'), error => error.code === '42501');
   await assert.rejects(db.query('select * from public.projects'), error => error.code === '42501');
+});
+
+test('exploration projects only originals while authorizing the entire selection at its exact revision', { timeout: 30_000 }, async t => {
+  const db = await createSyntheticDatabase(t);
+  const owner = FIXTURE_USERS.alice, session = randomUUID(), project = randomUUID(), batch = randomUUID();
+  const value = async (sql, args) => (await db.query(sql, args)).rows[0].value;
+  // The offline Auth fixture has no sessions. Provide one live synthetic session.
+  await db.exec('create table auth.sessions(id uuid primary key,user_id uuid,not_after timestamptz)');
+  await db.query('insert into auth.users(id) values ($1)', [owner]);
+  await db.query('insert into auth.sessions(id,user_id) values ($1,$2)', [session, owner]);
+  await db.query("insert into public.projects(id,owner_id,title) values ($1,$2,'Selection')", [project, owner]);
+  const image = randomUUID();
+  await db.query("insert into public.exploration_images(id,owner_id,project_id,prompt_digest,state) values ($1,$2,$3,$4,'completed')",
+    [image, owner, project, 'a'.repeat(64)]);
+  await db.exec('set role authenticated');
+  await db.query("select set_config('request.jwt.claims',$1,false)", [JSON.stringify({
+    role: 'authenticated', sub: owner, session_id: session, exp: Math.floor(Date.now() / 1000) + 3600,
+  })]);
+  await assert.rejects(db.query('select public.reference_snapshot_matches_selection(null,null,null,null,null,null)'), error => error.code === '42501');
+  const upload = () => ({ id: randomUUID(), inputOrigin: 'local-upload', source: null });
+  const a = upload(), b = upload();
+  const generated = { id: randomUUID(), inputOrigin: 'generated', source: { projectId: project, imageId: image } };
+  const references = [a, generated, b];
+  const write = (revision, ids) => value('select public.write_reference_selection($1,$2,$3,$4) as value',
+    [project, randomUUID(), revision, JSON.stringify({ version: 1, references, projectReferenceIds: ids, posts: [] })]);
+  const snapshot = (purpose, entries, revision = 1) => value(
+    'select public.create_reference_snapshot($1,null,$2,$3,$4,$5,$6,null,null) as value',
+    [project, randomUUID(), purpose === 'artwork' ? null : batch, purpose, revision, JSON.stringify({ version: 2, entries })]);
+  const check = current => value('select public.check_reference_authority($1,null,$2,$3,$4,$5,null) as value',
+    [project, current.requestId, current.batchId, current.purpose, current.manifestDigest]);
+  assert.equal((await write(0, references.map(ref => ref.id))).status, 'applied');
+  for (const invalid of [[b, a], [a], [], references]) {
+    assert.equal((await snapshot('parallel', invalid)).status, 'conflict');
+  }
+  const { snapshot: mixed } = await snapshot('parallel', [a, b]);
+  assert.equal(await check(mixed), true);
+  const { snapshot: artwork } = await snapshot('artwork', references);
+  assert.equal(await check(artwork), true);
+
+  // Seed the shape of a pre-upgrade exploration receipt with generated pixels.
+  // Its identity remains recoverable but it no longer grants dispatch.
+  await db.exec('reset role');
+  await db.query("update public.reference_authority_snapshots set purpose='parallel',batch_id=$1 where request_id=$2", [batch, artwork.requestId]);
+  await db.exec('set role authenticated');
+  const legacy = await value('select public.get_reference_snapshot($1,$2) as value', [project, artwork.requestId]);
+  assert.equal(legacy.manifestDigest, artwork.manifestDigest);
+  assert.equal(await check(legacy), false);
+
+  assert.equal((await write(1, [a.id, b.id])).status, 'applied');
+  assert.equal(await check(mixed), false, 'same transport after a selection change');
+  assert.equal((await write(2, [generated.id])).status, 'applied');
+  const { snapshot: text } = await snapshot('replacement', [], 3);
+  assert.equal(await check(text), true);
+  await db.exec('reset role');
+  await db.query('delete from public.exploration_images where id=$1', [image]);
+  await db.exec('set role authenticated');
+  assert.equal(await check(text), false, 'generated source must remain valid even without attachments');
+  assert.equal((await snapshot('parallel', [], 3)).status, 'conflict');
 });
 
 test('image reconciliation keeps the original reservation and fences only unclaimed actions', { timeout: 30_000 }, async t => {

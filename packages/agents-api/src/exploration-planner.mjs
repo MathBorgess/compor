@@ -36,6 +36,8 @@ export function createExplorationPlanner({store,bindings,provider,authorize,auth
   const scope={userId:actor.userId,projectId:input.projectId,conversationId:input.conversationId,batchId:input.batchId,requestId:input.requestId};
   let visualInput,referenceImages;
   if(input.visualInput!==undefined){visualInput=parseVisualInputManifest(input.visualInput);if(dispatch)({visualInput,referenceImages}=parseVisualInput(visualInput,input.referenceImages));}
+  // Recovery remains readable. A legacy snapshot may never authorize a new upload.
+  if(dispatch&&visualInput?.entries.some(entry=>entry.inputOrigin==='generated'))return null;
   if(visualInput!==undefined&&!visualInputMatchesProject(visualInput,scope.projectId))return null;
   if(input.referenceImages!==undefined&&(!dispatch||visualInput===undefined))return null;
   const permitted=await authorize({actor,projectId:scope.projectId,conversationId:scope.conversationId});if(permitted!==true)return null;

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {createStudioState,createPost,parseStudioState} from '../lib/studio-state.ts';
 import {selectScopedReference,unselectScopedReference,updatePostContext,conversationContext} from '../lib/studio-post-context.ts';
 import {visualChoiceOf,setVisualChoice,undoVisualChoice,canUndoVisualChoice} from '../lib/visual-choice.ts';
+import {parallelExplorationContext,parallelVisualReferences} from '../lib/parallel-exploration-context.ts';
 import {startPostPreparation,updatePostPreparation,completePostPreparation,updateWorkflow} from '../lib/studio-workflow.ts';
 
 const id=n=>`00000000-0000-4000-8000-${String(n).padStart(12,'0')}`;
@@ -133,4 +134,47 @@ test('sem a última fonte de convergência, a direção volta a explorar sem rec
   const multiline='Uma linha\noutra linha';
   const message=updatePostContext(state,post,{message:multiline});
   assert.throws(()=>setVisualChoice(message,post,{...visualChoiceOf(message,post),textMode:'approved',approvedText:multiline}));
+});
+
+function readPlans(state,signals){
+  return parallelExplorationContext(conversationContext(state,post),scope.projectId,post,'',async(path,init)=>{
+    const {pieceId}=JSON.parse(init.body);
+    return Response.json({signals:path.endsWith('/explorations/signals')?signals.filter(signal=>signal.pieceId===pieceId):[]});
+  });
+}
+const selected={id:id(201),projectId:scope.projectId,pieceId:post,imageId:generated.source.imageId,
+  action:'selected',createdAt:'2026-11-21T20:45:27Z',comment:'',supersedes:null,
+  plan:{composition:'Oleira diante do torno',contrast:'Barro úmido contra a bancada seca'}};
+
+test('o V3 combina B e E01 pelo texto dos planos e varia a distância sem anexar nem alterar os originais',async()=>{
+  const second={...generated,id:id(12),source:{...generated.source,imageId:id(51),ordinal:6}};
+  let state=selectScopedReference(unselectScopedReference(initial(),upload.id,post),generated,post);
+  state=selectScopedReference(state,second);
+  const direction={...choice,intent:'process',vary:'distance',sources:[
+    {id:generated.id,aspect:'subject'},{id:second.id,aspect:'gesture'}]};
+  state=setVisualChoice(state,post,direction);
+  const inherited={...selected,id:id(202),pieceId:undefined,imageId:second.source.imageId,
+    plan:{composition:'Dedo alisa a borda\n da tigela',contrast:'Luz lateral'}};
+  const feedback={...selected,id:id(203),action:'comment',comment:'Luz natural'};
+  const context=await readPlans(state,[inherited,selected,feedback]);
+  assert.deepEqual(context.visualChoice,{...direction,sources:[
+    {...direction.sources[0],description:'Oleira diante do torno · Barro úmido contra a bancada seca'},
+    {...direction.sources[1],description:'Dedo alisa a borda da tigela · Luz lateral'}]});
+  assert.deepEqual(context.feedback,[{action:'comment',comment:'Luz natural',composition:'',contrast:''}]);
+  assert.deepEqual(visualChoiceOf(state,post),direction);
+  assert.deepEqual(parallelVisualReferences(conversationContext(state,post).references),[]);
+  assert.deepEqual(parallelVisualReferences([generated,upload,second]),[upload]);
+});
+
+test('o V3 bloqueia uma proposta sem escolha, sem evidência válida ou fora da conversa',async()=>{
+  let state=selectScopedReference(initial(),generated,post);
+  await assert.rejects(readPlans(state,[selected]),/generated_choice_required/);
+  state=setVisualChoice(state,post,{...choice,sources:[...choice.sources,{id:generated.id,aspect:'gesture'}]});
+  const missing=[[],[{...selected,plan:null}],[{...selected,pieceId:other}],[{...selected,pieceId:undefined}],
+    [{...selected,projectId:id(77)}],[{...selected,imageId:id(78)}],
+    [selected,{...selected,id:id(210),supersedes:selected.id,action:'rejected'}]];
+  for(const signals of missing)await assert.rejects(readPlans(state,signals),/generated_plan_unavailable/);
+  for(const composition of ['https://example.org/arte',id(2),'data:image/png;base64,AAAA','x'.repeat(85),'Proposta B','Imagem 12','Sugestão E01']){
+    await assert.rejects(readPlans(state,[{...selected,plan:{...selected.plan,composition}}]),/generated_plan_unavailable/);
+  }
 });

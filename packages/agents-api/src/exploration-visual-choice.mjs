@@ -25,6 +25,14 @@ const variations = {
 };
 const known = (map, key) => typeof key === 'string' && Object.hasOwn(map, key);
 
+// Only new prompt-based variants get the tighter framing directions. Legacy
+// journals must still reconstruct their original, signed prompts byte for byte.
+const framing = [
+  'Aproxime a câmera até o detalhe principal preencher o quadro. Corte o entorno.',
+  'Mostre o assunto por inteiro, com pouco espaço ao redor.',
+  'Afaste a câmera. Mostre o ambiente ao redor do assunto, que ocupa menos da metade da largura.',
+];
+
 export function validChoice(choice, exact, text) {
   const approved = choice?.textMode === 'approved';
   if (!exact(choice, ['version','intent','textMode','vary','sources',...(approved ? ['approvedText'] : []),...(choice?.repair === 'hands' ? ['repair'] : [])]) ||
@@ -37,7 +45,13 @@ export function validChoice(choice, exact, text) {
   if (!Array.isArray(sources) || !sources.length || sources.length > MAX_VISUAL_IMAGES) return false;
   const ids = new Set();
   for (const source of sources) {
-    if (!exact(source, ['id','aspect']) || !isUuidText(source.id) || ids.has(source.id.toLowerCase()) || !known(aspects, source.aspect)) return false;
+    if (!exact(source, ['id','aspect'], ['description']) || !isUuidText(source.id) || ids.has(source.id.toLowerCase()) || !known(aspects, source.aspect)) return false;
+    // Descriptions are plan evidence, never a locator or an encoded file.
+    if ('description' in source) {
+      const d = source.description;
+      if (!text(d, 1200) || d !== d.trim() || !d.isWellFormed() ||
+          /[\r\n\u2028\u2029]|(?:https?|data|blob|file):|base64,|[a-z0-9+/_-]{80}|[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}/i.test(d)) return false;
+    }
     if (choice.vary === source.aspect) return false;
     ids.add(source.id.toLowerCase());
   }
@@ -58,6 +72,7 @@ export function visualLevels(choice) {
 
 export function compileVisualItems(items, choice, referenceIds, facts) {
   const levels = visualLevels(choice);
+  const reframe = choice.vary === 'distance' && choice.sources.some(s => s.description);
   const gesture = choice.vary === 'gesture';
   // Triage can omit inspirations. Flare sees only the retained attachments.
   const references = choice.sources.filter(source => referenceIds.includes(source.id))
@@ -78,7 +93,8 @@ export function compileVisualItems(items, choice, referenceIds, facts) {
     // before application-owned constraints. Other axes use fixed levels.
     const creativePrompt = levels || gesture ? items[0].creativePrompt : item.creativePrompt;
     const level = levels?.[item.position - 1];
-    const variation = level ? ['Mantenha a mesma cena e varie apenas a dimensão indicada a seguir.', level] : [];
+    const variation = level ? ['Mantenha a mesma cena e varie apenas a dimensão indicada a seguir.',
+      ...(reframe ? [framing[item.position - 1]] : []), level] : [];
     const prompt = [creativePrompt, ...(gesture ? [`Varie apenas o gesto: ${item.differenceFromOthers}`] : []), ...constraints, ...variation].join('\n');
     return {...item, creativePrompt, prompt, ...(level ? {differenceFromOthers:level} : {})};
   });

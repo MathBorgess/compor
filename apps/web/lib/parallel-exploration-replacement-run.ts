@@ -30,7 +30,7 @@ async function matchesSelection(manifest:VisualInputManifest,references:StoredRe
       if(!('kind' in source)||source.kind!=='local-upload')return false;
     }else if(entry.inputOrigin==='external'){
       if(!('originUrl' in source)||source.originUrl!==entry.source.originUrl||source.board!==entry.source.board)return false;
-    }else if(!('kind' in source)||source.kind!=='generated'||source.projectId.toLowerCase()!==entry.source.projectId||source.imageId.toLowerCase()!==entry.source.imageId)return false;
+    }else return false;
     const digest=await sha256Hex(await file.arrayBuffer());
     if(digest!==entry.original.sha256)return false;
   }

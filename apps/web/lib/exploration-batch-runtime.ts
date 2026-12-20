@@ -23,6 +23,8 @@ export function explorationBatchRuntime(prepared:PreparedOpenAiRequest) {
  const imagePipeline=studioImagePipeline(process.env,'reference');
  return createExplorationBatchRoute({
   generationAvailable:imagePipeline!==null,
+  requiresPixelReview:imagePipeline?.qualityHoldEnabled,
+  selectionStore:referenceAuthority,
   appOrigin:config.app,
   visualEnabled:selectedVisualsAvailable(Boolean(config)),
   visualRequired:process.env.COMPOR_SELECTED_LOCAL_VISUALS_ENABLED==='true',
@@ -42,7 +44,7 @@ export function explorationBatchRuntime(prepared:PreparedOpenAiRequest) {
   store:createExplorationBatchStore(config),
   intentState:createExplorationIntentStore(config).state,
   generate:async(actor,key,prompt,images,review,size)=>{
-   if(!imagePipeline)throw Error('image generation unavailable');
+   if(!imagePipeline||(review.destination&&review.destination.model!=='gpt-image-2.6-flare'))throw Error('image generation unavailable');
    const handler=imagePipeline.createHandler(async()=>actor);
    const response=await handler(new Request(`${config.app}/internal-image`,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({apiKey:key,prompt,...(size?{size}:{}),authorizeGeneration:true,images:images.map(({mime,data})=>({mime,data}))}),signal:review?.signal}),{authorizeReview:review?.authorizeReview});
    return decodeExplorationImage(response);

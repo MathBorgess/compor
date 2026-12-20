@@ -9,7 +9,8 @@ export type ExplorationVisualChoice={
   approvedText?:string;
   vary:'explore'|'distance'|'light'|'angle'|'gesture';
   repair?:'hands';
-  sources:Array<{id:string;aspect:'subject'|'gesture'|'colors'|'composition'|'light'|'inspiration'}>;
+  /** A description binds a text-only choice, never an attachment. */
+  sources:Array<{id:string;description?:string;aspect:'subject'|'gesture'|'colors'|'composition'|'light'|'inspiration'}>;
 };
 export type ExplorationPlannerContext={visualChoice?:ExplorationVisualChoice;idea:string;offer:string;audience:string;goal:string;direction:string;offerFacts:PlannerFact[];accepted:string[];rejected:string[];feedback:Array<{action:'selected'|'rejected'|'comment';comment:string;composition:string;contrast:string}>;postFormat?:PostFormat;brandVoice?:{tone:string;examples:string;avoid:string}};
 export type ExplorationPlannerInput={actor:Actor;projectId:string;conversationId:string;batchId:string;requestId:string;context:ExplorationPlannerContext;visualInput?:VisualInputManifest;referenceImages?:readonly VisualReferenceImage[]};

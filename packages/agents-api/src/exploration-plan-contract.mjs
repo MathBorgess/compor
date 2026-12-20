@@ -22,8 +22,11 @@ export function validateExplorationContext(context){
 export function validateExplorationInput(context,visualInput){
  if(!validateExplorationContext(context)||visualInput!==undefined&&!validateVisualInputManifest(visualInput))return false;
  const choice=context.visualChoice;
- return !choice||visualInput?.version===2&&choice.sources.length===visualInput.entries.length&&
-  choice.sources.every((source,index)=>source.id===visualInput.entries[index].id);
+ if(!choice)return true;
+ if(visualInput?.version!==2)return false;
+ // The signed choice includes local provenance. Only originals have transport slots.
+ const files=choice.sources.filter(source=>!source.description);
+ return files.length===visualInput.entries.length&&files.every((source,index)=>source.id===visualInput.entries[index].id);
 }
 const normalize=s=>s.normalize('NFKC').trim().replace(/\s+/g,' ').toLocaleLowerCase('pt-BR');
 export function validateExplorationPlan(value,context,visualInput){
@@ -32,7 +35,7 @@ export function validateExplorationPlan(value,context,visualInput){
  if(!exact(value,['version','items',...(triaged?['referenceIds']:[])])||value.version!==(triaged?2:1)||!Array.isArray(value.items)||value.items.length!==3)return null;
  if(triaged&&!validateVisualReferenceSelection(visualInput,value.referenceIds))return null;
  const choice=context.visualChoice;
- if(choice?.sources.some(source=>source.aspect!=='inspiration'&&!value.referenceIds.includes(source.id)))return null;
+ if(choice?.sources.some(source=>!source.description&&source.aspect!=='inspiration'&&!value.referenceIds.includes(source.id)))return null;
  const ordered=[];
  for(const item of value.items){
   if(!exact(item,['position','creativePrompt','composition','contrast','differenceFromOthers'])||
@@ -50,6 +53,8 @@ export function validateExplorationPlan(value,context,visualInput){
  // model did not invent or contradict a fact elsewhere in free text.
  const items=choice?compileVisualItems(ordered,choice,value.referenceIds,facts):ordered.map(item=>({...item,prompt:`${item.creativePrompt}\n\nFatos declarados obrigatórios (preserve literalmente; não invente fatos):\n${facts.length?facts.map(f=>`${f.label}: ${f.value}`).join('\n'):'Nenhum fato confirmado.'}`}));
  const plan={version:triaged?2:1,items,...(triaged?{referenceIds:[...value.referenceIds]}:{})};
+ if(choice?.sources.some(s=>s.description)&&!value.referenceIds.length&&
+    items.some(i=>/\b(?:refer[eê]ncia|image[mn]|foto|anexo|reference|image)\s*(?:n[º°.]?\s*)?#?\s*\d+|(?:imagem|foto)\s+anexada/iu.test(i.prompt)))return null;
  return plan.items.every(item=>item.prompt.length<=8000)?plan:null;
 }
 

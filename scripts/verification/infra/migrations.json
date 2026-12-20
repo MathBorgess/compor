@@ -238,6 +238,10 @@
     {
       "name": "20261220094748_image_evaluation_vault.sql",
       "sha256": "7a3162b9285ba4a0f6119233ed6dfae474433e510a826e221e98868f5bc4319d"
+    },
+    {
+      "name": "20261220205233_exploration_prompt_only.sql",
+      "sha256": "a8cf6a16388979298c601e0ac2794202c96f53e5ae7f7412c45a2fbf8fc158b6"
     }
   ]
 }
