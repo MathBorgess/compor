@@ -2,6 +2,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js';
 import { z } from 'zod';
 import { registerDeliberationTools } from '@compor/agile-deliberation';
+import { campaignRequestSchema } from './campaign-direction.js';
 
 const unauthorized = () => new Response('Autenticação necessária.', { status: 401, headers: { 'WWW-Authenticate': 'Bearer', 'Cache-Control': 'no-store' } });
 const unavailable = () => new Response('Serviço indisponível.', { status: 503, headers: { 'Cache-Control': 'no-store' } });
@@ -120,13 +121,47 @@ const pieceVersionSchema = z.strictObject({
   project_id: uuid, piece_id: uuid, version: z.number().int().positive(),
   content: pieceContentSchema, created_at: z.string(),
 });
-// Studio-only content is stored in the same rows and stays outside the MCP contract.
+const carouselDigest = z.string().regex(/^[a-f0-9]{64}$/);
+const carouselText = max => creativeText(max).refine(value => value.trim().length > 0);
+const diagramShape = z.enum(['flow', 'balance', 'steps', 'focus']);
+const diagramLabels = carouselText(30);
+const carouselDiagram = z.union([
+  diagramShape,
+  z.strictObject({ type: diagramShape, labels: z.array(diagramLabels).min(1).max(3) }),
+  z.strictObject({ type: z.enum(['contrast', 'type_scale', 'orientation']), labels: z.array(diagramLabels).length(2), sample: carouselText(18) }),
+  z.strictObject({ type: z.literal('hierarchy'), labels: z.array(diagramLabels).length(2), items: z.array(carouselText(10)).length(3) }),
+  z.strictObject({ type: z.literal('category_split'), labels: z.array(diagramLabels).length(2), items: z.array(carouselText(18)).length(2) }),
+  z.strictObject({ type: z.enum(['readability_matrix', 'spacing', 'shape_scale', 'shape_grouping']) }),
+]);
+const carouselColor = z.string().regex(/^#[0-9a-f]{6}$/i).optional();
+const carouselSlide = z.strictObject({
+  frameId: uuid, layout: z.enum(['hero_bleed', 'split_horizontal', 'split_vertical', 'framed_plate', 'stat_monument',
+    'svg_diagram', 'comparison_dual', 'bento_grid', 'artifact_proof', 'typo_breather', 'native_serial', 'cta_closing']),
+  alt: carouselText(350), polarity: z.enum(['base', 'inverted']).optional(), diagram: carouselDiagram.optional(),
+  kicker: carouselText(80).optional(), listItems: z.array(carouselText(90)).min(1).max(7).optional(),
+  source: carouselText(110).optional(), accentPhrase: carouselText(70).optional(), figure: carouselText(18).optional(),
+  bridge: z.enum(['hairline_thread', 'color_band_echo']).optional(), artSha256: carouselDigest.optional(),
+});
+const pieceReadMetadata = z.strictObject({
+  format: z.enum(['single', 'carousel', 'collection', 'story']).optional(),
+  visualInvariants: z.string().max(1000).optional(),
+  frames: z.array(z.strictObject({
+    id: uuid, position: z.number().int().min(1).max(10), role: z.string().max(80),
+    headline: z.string().max(500), body: z.string().max(1000), visualCue: z.string().max(500), assetId: uuid.nullable(),
+  })).min(2).max(10).optional(),
+  carouselPlan: z.strictObject({
+    mode: z.enum(['editorial_art', 'native_serial']),
+    tokens: z.strictObject({ light: carouselColor, dark: carouselColor, accent: carouselColor })
+      .refine(({ light, dark, accent }) => Boolean(light || dark || accent)).optional(),
+    slides: z.array(carouselSlide).min(3).max(10),
+  }).optional(),
+  carouselRender: z.strictObject({
+    planSha256: carouselDigest,
+    frames: z.array(z.strictObject({ frameId: uuid, sha256: carouselDigest, alt: carouselText(350) })).min(3).max(10),
+  }).optional(),
+});
 const readablePieceVersionSchema = pieceVersionSchema.extend({
-  content: pieceContentSchema.extend({
-    format: z.unknown().optional(),
-    visualInvariants: z.unknown().optional(),
-    frames: z.unknown().optional(),
-  }).transform(({ format, visualInvariants, frames, ...content }) => content),
+  content: pieceContentSchema.extend(pieceReadMetadata.shape),
 });
 
 /** Calls a transactional RPC and reads with both owner filtering and RLS. */
@@ -164,7 +199,12 @@ export function createSupabasePieceStore({ url, anonKey, fetchImpl = fetch }) {
             version.piece_id < previousId || (version.piece_id === previousId && (!previousVersion || version.version >= previousVersion))) {
           throw new Error('Resposta inválida do serviço de peças.');
         }
-        if (version.piece_id !== previousId) pieces.push({ pieceId: version.piece_id, latestVersion: version.version, headline: version.content.headline, createdAt: version.created_at });
+        if (version.piece_id !== previousId) {
+          const { headline, format, visualInvariants, frames, carouselPlan, carouselRender } = version.content;
+          const metadata = { format, visualInvariants, frames, carouselPlan, carouselRender };
+          pieces.push({ pieceId: version.piece_id, latestVersion: version.version, headline, createdAt: version.created_at,
+            ...Object.fromEntries(Object.entries(metadata).filter(([, value]) => value !== undefined)) });
+        }
         previousId = version.piece_id;
         previousVersion = version.version;
       }
@@ -207,7 +247,7 @@ export function createSupabasePieceStore({ url, anonKey, fetchImpl = fetch }) {
 }
 
 /** Stateless HTTP boundary. `authenticate` is a trusted server-side adapter, never tool input. */
-export function createRemoteMcpHandler({ authenticate, projectStore, pieceStore, exploration, explorationRead, explorationResume, onboarding } = {}) {
+export function createRemoteMcpHandler({ authenticate, projectStore, pieceStore, campaignStore, exploration, explorationRead, explorationResume, onboarding } = {}) {
   return async function handle(request) {
     const header = request.headers.get('authorization') ?? '';
     const match = /^Bearer ([^\s]{1,8192})$/i.exec(header);
@@ -223,6 +263,19 @@ export function createRemoteMcpHandler({ authenticate, projectStore, pieceStore,
     const server = new McpServer({ name: 'compor-remote', version: '0.1.0' });
     registerDeliberationTools(server);
     if (onboarding) registerOnboardingTools(server,onboarding,{actor,token:match[1]});
+    if (campaignStore) server.registerTool('campaign_direction', {
+      description: 'Consulta a direção Ateliê Maré, revisa seu contrato preservando fatos ou consulta o recibo de um comando.',
+      inputSchema: z.strictObject({ command: campaignRequestSchema }),
+      annotations: { destructiveHint: false, openWorldHint: false, idempotentHint: true },
+    }, async ({ command }) => {
+      try {
+        const result = await campaignStore.execute({ actor, token: match[1] }, command);
+        return { content: [{ type: 'text', text: JSON.stringify(result) }], structuredContent: result };
+      } catch {
+        const result = { status: 'unknown', retryAutomatically: false };
+        return { content: [{ type: 'text', text: JSON.stringify(result) }], structuredContent: result };
+      }
+    });
     if (typeof exploration === 'function') {
       server.registerTool('generate_exploration_image', {
         description: 'Gera uma referência visual para projeto autorizado. A chave conectada é enviada no transporte pelo cliente, fora dos argumentos. Com a revisão ativa, o Compor envia o PNG gerado e o prompt à OpenAI com sua chave de revisão. A revisão pode reter a imagem antes da entrega (quality_held). Resultado incerto exige consulta. Após rejected, corrija a chave. not_started só confirma que esta chamada deixou de iniciar a reserva. Aguarde um pedido explícito antes de retomar qualquer um desses estados.',
