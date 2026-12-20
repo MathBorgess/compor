@@ -15,8 +15,8 @@ type Props = {
 };
 const intents = {show:'Mostrar o produto',process:'Mostrar o processo',invite:'Convidar'};
 const aspects = {subject:'Produto ou pessoa',gesture:'Gesto',colors:'Cores',composition:'Composição',light:'Luz',inspiration:'Só inspiração'};
-const axes = {explore:'Explorar ideias',distance:'Distância',angle:'Ângulo',light:'Luz'};
-const levels = {explore:'Três cenas diferentes',distance:'Do detalhe ao plano aberto',angle:'De frente, três quartos e perfil',light:'Luz frontal, lateral e contraluz'};
+const axes = {explore:'Explorar ideias',distance:'Distância',angle:'Ângulo',light:'Luz',gesture:'Gesto'};
+const levels = {explore:'Três cenas diferentes',distance:'Do detalhe ao plano aberto',angle:'De frente, três quartos e perfil',light:'Luz frontal, lateral e contraluz',gesture:'Três gestos na mesma cena'};
 const keys = <T extends object,>(options:T)=>Object.keys(options) as (keyof T)[];
 
 export default function VisualChoicePanel({images,message,choice,disabled,canUndo,onChange,onUndo}:Props) {
@@ -27,8 +27,10 @@ export default function VisualChoicePanel({images,message,choice,disabled,canUnd
   function selectAspect(index:number,aspect:Source['aspect']){
     if(!choice)return;
     const next=sources.map((entry,i)=>index===i?{...entry,aspect}:entry);
-    const conflict=next.every(s=>s.aspect==='inspiration')||choice.vary==='light'&&aspect==='light';
-    onChange({...choice,sources:next,vary:conflict?'explore':choice.vary});
+    const updated={...choice,sources:next};
+    if(aspect==='inspiration')delete updated.repair;
+    if(choice.vary===aspect||next.every(s=>s.aspect==='inspiration'))updated.vary='explore';
+    onChange(updated);
   }
   return <fieldset className={styles.panel} disabled={disabled}>
     <legend>O que a imagem deve fazer?</legend>
@@ -52,18 +54,30 @@ export default function VisualChoicePanel({images,message,choice,disabled,canUnd
       {copy&&copy.length<=500&&!/[\r\n\u2028\u2029]/.test(copy)&&<label className={styles.copy}>
         <input type="checkbox" checked={choice.textMode==='approved'} onChange={event=>{
           if(event.target.checked)onChange({...choice,textMode:'approved',approvedText:copy});
-          else onChange({version:3,intent:choice.intent,vary:choice.vary,sources,textMode:'none'});
+          else {
+            const next={...choice,textMode:'none' as const};
+            delete next.approvedText;
+            onChange(next);
+          }
         }}/>Usar na arte a frase “{copy}”
       </label>}
       {kept.length>0&&<>
         <strong>O que variar entre as três propostas?</strong>
         <div className={styles.row}>
           {keys(axes).map(vary=><button key={vary} type="button" aria-pressed={choice.vary===vary}
-            disabled={vary==='light'&&sources.some(s=>s.aspect==='light')}
+            disabled={sources.some(s=>s.aspect===vary)}
             onClick={()=>onChange({...choice,vary})}>{axes[vary]}</button>)}
         </div>
+        <label className={styles.copy}>
+          <input type="checkbox" checked={choice.repair==='hands'} onChange={event=>{
+            const next={...choice};
+            if(event.target.checked)next.repair='hands';
+            else delete next.repair;
+            onChange(next);
+          }}/>Corrigir as mãos
+        </label>
       </>}
-      <p aria-live="polite">{intents[choice.intent]}. {kept.length?kept.join(' · ')+'.':'As imagens servem de inspiração.'} {levels[choice.vary]}. {choice.textMode==='none'?'Sem texto de campanha.':'Somente a frase escolhida.'}</p>
+      <p aria-live="polite">{intents[choice.intent]}. {kept.length?kept.join(' · ')+'.':'As imagens servem de inspiração.'} {levels[choice.vary]}. {choice.repair&&'Corrigir as mãos. '}{choice.textMode==='none'?'Sem texto de campanha.':'Somente a frase escolhida.'}</p>
     </>}
     {(canUndo||choice)&&<div className={styles.row}>
       {canUndo&&<button type="button" onClick={onUndo}>Desfazer escolha</button>}

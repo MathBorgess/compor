@@ -130,8 +130,8 @@ test('um único lote abre seleção fora de inert, pausa no timer sem segunda ro
  // A mesma fixture cobre a bancada legada e a seleção durante o lote no compositor.
  // An opaque blue pixel distinguishes proposal 2 from the red upload and its siblings.
  const secondImage=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAACXBIWXMAAAPoAAAD6AG1e1JrAAAADElEQVQImWOQ9bsBAAHPAUQK73JsAAAAAElFTkSuQmCC','base64');
- for(const entry of ['references','timeout','composer','visual']){
-  const visualEntry=entry==='visual',composerEntry=entry==='composer'||visualEntry;
+ for(const entry of ['references','timeout','composer','visual','refine']){
+  const visualEntry=entry==='visual'||entry==='refine',composerEntry=entry==='composer'||visualEntry;
   const context=await browser.newContext({viewport:{width:1440,height:1000}});
   const page=await context.newPage();page.setDefaultTimeout(10000);
   await page.clock.install({time:new Date('2026-11-21T20:45:00Z')});
@@ -191,12 +191,14 @@ test('um único lote abre seleção fora de inert, pausa no timer sem segunda ro
    }
    if(path.endsWith('/plan')){
     const envelope=visualEntry?{version:2,referenceIds:body.visualInput.entries.map(entry=>entry.id)}:{version:1};
-    const plan=validateExplorationPlan({...envelope,items:[1,2,3].map(position=>({position,creativePrompt:`caminho ${position}`,composition:`composição ${position}`,contrast:`contraste ${position}`,differenceFromOthers:`diferença ${position}`}))},body.context,body.visualInput);
+    const gestures=['Pressionar a borda','Traçar um sulco','Alisar a superfície'];
+    const plan=validateExplorationPlan({...envelope,items:[1,2,3].map(position=>({position,creativePrompt:`caminho ${position}`,composition:`composição ${position}`,contrast:`contraste ${position}`,differenceFromOthers:gestures[position-1]}))},body.context,body.visualInput);
     return route.fulfill({json:{status:'completed',retryAutomatically:false,requestId:body.requestId,batchId:body.batchId,plan,planBinding:'synthetic-proof'}});
    }
    if(path.endsWith('/execute')){
     batches.set(body.batchId,body);
     if(entry==='timeout'){await batchCompletion.promise;return route.abort().catch(()=>{});}
+    if(entry==='refine'&&batches.size===2)confirmedSlots=0;
     return route.fulfill({json:{status:'running',batchId:body.batchId,retryAutomatically:false}});
    }
    if(path==='/api/studio/exploration-batches/status'){
@@ -213,9 +215,11 @@ test('um único lote abre seleção fora de inert, pausa no timer sem segunda ro
 
   await page.goto(origin+'/'+basename(fixture)+(visualEntry?'?visual':''));
   if(visualEntry){
-   await t.test('começa só com uma imagem, envia o gesto e a distância e usa a segunda proposta confirmada',async()=>{
+   const refine=entry==='refine';
+   await t.test(refine?'mantém o assunto da segunda proposta e pede gestos diferentes com correção das mãos sem digitar':
+    'começa só com uma imagem, envia o gesto e a distância e usa a segunda proposta confirmada',async()=>{
     confirmedSlots=3;
-    await visualPost(page,calls,png,secondImage);
+    await visualPost(page,calls,png,secondImage,refine);
     assert.deepEqual(errors,[]);
    });
    await context.close();
@@ -430,7 +434,7 @@ test('um único lote abre seleção fora de inert, pausa no timer sem segunda ro
  }
 });
 
-async function visualPost(page,calls,upload,secondImage){
+async function visualPost(page,calls,upload,secondImage,refine){
  await page.getByRole('button',{name:'Começar com imagens',exact:true}).click();
  const composer=page.getByRole('dialog',{name:'Referências deste post',exact:true});
  const [picker]=await Promise.all([
@@ -468,6 +472,7 @@ async function visualPost(page,calls,upload,secondImage){
  assert.deepEqual(batch.referenceImages,plan.referenceImages);
  assert.deepEqual(batch.plan.referenceIds,[origin.id]);
  assert.equal(new Set(batch.plan.items.map(item=>item.prompt)).size,3);
+ if(refine)await page.clock.pauseAt(new Date(await page.evaluate(()=>Date.now()+1000)));
  const second=page.locator('figure').filter({has:page.getByRole('checkbox',{name:'Escolher imagem 2',exact:true})});
  await second.getByRole('button',{name:'Mais como esta',exact:true}).click();
  const chosenSource=composer.getByRole('combobox',{name:'Manter da referência 2',exact:true});
@@ -481,6 +486,7 @@ async function visualPost(page,calls,upload,secondImage){
  assert.equal(await chosenSource.inputValue(),'composition');
  assert.equal(sentTo('/signals').filter(call=>call.body.action==='selected'&&call.body.imageId===batch.imageIds[1]).length,1);
  assert.equal(sentTo('/execute').length,1,'refinar a direção não inicia outro lote');
+ if(refine)return refinePost(page,composer,chosenSource,sentTo,batch,origin,secondImage);
  await second.getByRole('button',{name:'Usar esta',exact:true}).click();
  await composer.waitFor({state:'hidden'});
  const artwork=page.getByRole('img',{name:'Arte integral da versão selecionada',exact:true});
@@ -514,4 +520,62 @@ async function visualPost(page,calls,upload,secondImage){
  assert.equal(sentTo('/plan').filter(call=>call.body.op==='submit').length,1);
  assert.equal(sentTo('/execute').length,1);
  assert.equal(sentTo('/chat').length,0);
+}
+
+async function refinePost(page,composer,chosenSource,sentTo,batch,origin,secondImage){
+ const gesture=composer.getByRole('button',{name:'Gesto',exact:true});
+ const hands=composer.getByRole('checkbox',{name:'Corrigir as mãos',exact:true});
+ const undo=composer.getByRole('button',{name:'Desfazer escolha',exact:true});
+ const firstSource=composer.getByRole('combobox',{name:'Manter da referência 1',exact:true});
+ await chosenSource.selectOption('subject');
+ assert.equal(await gesture.isDisabled(),true,'a primeira imagem ainda fixa o gesto');
+ await firstSource.selectOption('colors');
+ await gesture.click();
+ await hands.check();
+ await hands.uncheck();
+ await undo.click();
+ assert.equal(await hands.isChecked(),true);
+ await chosenSource.selectOption('inspiration');
+ assert.equal(await hands.isChecked(),false,'a correção não segue só com a paleta ao soltar a segunda fonte');
+ await undo.click();
+ assert.equal(await chosenSource.inputValue(),'subject');
+ assert.equal(await hands.isChecked(),true);
+ await chosenSource.selectOption('gesture');
+ assert.equal(await gesture.isDisabled(),true);
+ assert.equal(await gesture.getAttribute('aria-pressed'),'false');
+ await undo.click();
+ assert.equal(await gesture.getAttribute('aria-pressed'),'true');
+ await composer.getByText(/Produto ou pessoa da referência 2\. Três gestos na mesma cena\. Corrigir as mãos\. Sem texto/).waitFor();
+ const request=composer.getByRole('button',{name:'Pedir 3 propostas',exact:true});
+ assert.equal(await request.isDisabled(),true);
+ assert.equal(await composer.locator('.reference-exploration-status [role="timer"]').isVisible(),true,'selecionar uma origem mantém a espera visível');
+ await page.clock.fastForward(60000);
+ await composer.getByText('Lote concluído. Peça mais propostas para gerar outro.',{exact:true}).waitFor();
+ assert.equal(sentTo('/plan').filter(call=>call.body.op==='submit').length,1);
+ assert.equal(sentTo('/execute').length,1);
+ const [response]=await Promise.all([
+  page.waitForResponse(response=>response.url().endsWith('/execute')&&response.ok()),
+  request.click(),
+ ]);
+ const next=response.request().postDataJSON();
+ const plan=sentTo('/plan').filter(call=>call.body.op==='submit')[1].body;
+ const source=plan.visualInput.entries[1];
+ assert.notEqual(next.batchId,batch.batchId);
+ assert.equal(source.inputOrigin,'generated');
+ assert.equal(source.source.imageId,batch.imageIds[1]);
+ assert.equal(source.original.sha256,createHash('sha256').update(secondImage).digest('hex'));
+ assert.deepEqual([plan.context.idea,plan.context.offer,plan.context.direction],['','','']);
+ assert.deepEqual(plan.context.visualChoice,{version:3,intent:'process',textMode:'none',vary:'gesture',repair:'hands',
+  sources:[{id:origin.id,aspect:'colors'},{id:source.id,aspect:'subject'}]});
+ assert.deepEqual(next.context,plan.context);
+ assert.deepEqual(next.referenceImages,plan.referenceImages);
+ assert.deepEqual(next.plan.referenceIds,[origin.id,source.id]);
+ assert.equal(new Set(next.plan.items.map(item=>item.creativePrompt)).size,1);
+ assert.equal(new Set(next.plan.items.map(item=>item.prompt)).size,3);
+ for(const item of next.plan.items){
+  assert.match(item.prompt,/Mãos com anatomia natural/);
+  assert.ok(item.prompt.includes('Varie apenas o gesto: '+item.differenceFromOthers));
+ }
+ assert.equal(sentTo('/chat').length,0);
+ assert.equal(sentTo('/execute').length,2);
 }

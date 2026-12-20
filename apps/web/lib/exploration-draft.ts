@@ -1,5 +1,5 @@
-import {explorationImageOutcomes} from './exploration-image-outcome.ts';
-import * as z from './schema.ts';
+import {fetchExplorationPng,readExplorationReceipts} from './studio-reference-client.ts';
+import type * as z from './schema.ts';
 import {explorationCandidateSchema,type StudioState} from './studio-domain.ts';
 import {getCurrentDraft,changeStudioState,StudioStateError} from './studio-state.ts';
 import {freezeCreationContext} from './studio-post-context.ts';
@@ -7,14 +7,11 @@ import type {createStudioStorage} from './studio-storage.ts';
 
 type Candidate=z.infer<typeof explorationCandidateSchema>;
 type Repository=Pick<ReturnType<typeof createStudioStorage>,'getDraftAsset'|'putDraftAsset'>;
-const listing=z.object({images:z.array(z.object({id:z.uuid(),project_id:z.uuid(),state:z.enum(explorationImageOutcomes),ordinal:z.number().check(z.int()).check(z.positive())})).check(z.maxLength(100)),nextBeforeOrdinal:z.optional(z.nullable(z.number().check(z.int()).check(z.positive())))});
 
 export async function confirmedExploration(projectId:string,imageId:string,fetcher:typeof fetch=fetch,expectedOrdinal?:number):Promise<Candidate> {
   let cursor=expectedOrdinal===undefined?undefined:expectedOrdinal+1;
   for(;;){
-    const response=await fetcher(`/api/studio/explorations?${new URLSearchParams({projectId,...(cursor===undefined?{}:{beforeOrdinal:String(cursor)})})}`,{cache:'no-store'});
-    if(!response.ok)throw Error('exploration_unavailable');
-    const page=listing.parse(await response.json());
+    const page=await readExplorationReceipts(fetcher,projectId,cursor);
     if(page.images.some(item=>item.project_id!==projectId||cursor!==undefined&&item.ordinal>=cursor))throw Error('exploration_unconfirmed');
     const row=page.images.find(item=>item.id===imageId);
     if(row){if(row.state!=='completed'||expectedOrdinal!==undefined&&row.ordinal!==expectedOrdinal)throw Error('exploration_unconfirmed');return {imageId:row.id,ordinal:row.ordinal};}
@@ -96,10 +93,7 @@ export async function prepareExplorationDraft({conversationId,getState,change,fl
   const scope={userId:initial.userId,projectId:initial.projectId},address={pieceId:draft.pieceId,baseVersion:0,kind:'base' as const};
   if(await storage.getDraftAsset(scope,address))return 'preserved';
   await confirmedExploration(scope.projectId,candidate.imageId,fetcher,candidate.ordinal);
-  const image=await fetcher(`/api/studio/explorations/image?${new URLSearchParams({projectId:scope.projectId,imageId:candidate.imageId})}`,{cache:'no-store'});
-  if(!image.ok)throw Error('exploration_image_unavailable');
-  const file=await image.blob();
-  if(file.type!=='image/png'||!file.size||file.size>8*1024*1024)throw Error('exploration_image_invalid');
+  const file=await fetchExplorationPng(scope.projectId,candidate.imageId,fetcher);
   const current=getState();
   if(current.userId!==scope.userId||current.projectId!==scope.projectId||current.selection?.pieceId!==draft.pieceId||!eligible(current,conversationId))return 'preserved';
   if(!sameCandidate(candidateFor(current,conversationId),candidate))throw Error('exploration_changed');

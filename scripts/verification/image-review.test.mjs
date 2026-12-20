@@ -65,6 +65,13 @@ test('CLI cria mapa privado separado e página sem metadados, origens ou depend�
   assert.equal(await readFile(review,'utf8'),html);
 });
 
+test('o roteiro de gesto separa a ação da marca deixada no objeto',async t=>{
+  const options=await fixture(t);
+  await createImageReview({...options,vary:'gesture'});
+  const html=await readFile(join(options.out,'review.html'),'utf8');
+  assert.match(html,/Mesmo cobrindo o resultado da ação/);
+});
+
 test('recusa URL, symlink, PNG inválido, tamanho excessivo e códigos livres sem criar saída',async t=>{
   const o=await fixture(t);
   const link=o.candidate+'.link.png';

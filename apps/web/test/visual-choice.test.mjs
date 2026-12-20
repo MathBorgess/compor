@@ -64,6 +64,35 @@ test('aprovar exige a mensagem atual e a alteração revoga o texto em todo o hi
   assert.equal(JSON.stringify(state.workflow.visualChoices).includes(approved.approvedText),false);
 });
 
+test('variar o gesto e corrigir as mãos exige uma origem fixada e permite desfazer por post',()=>{
+  const proposal={...choice,intent:'process',vary:'gesture',repair:'hands'};
+  const state=setVisualChoice(initial(),post,proposal);
+  assert.deepEqual(visualChoiceOf(reload(state),post),proposal);
+  assert.equal(visualChoiceOf(state,other),undefined);
+  const changed=setVisualChoice(state,post,{...choice,intent:'process',vary:'gesture'});
+  assert.equal(Object.hasOwn(visualChoiceOf(changed,post),'repair'),false);
+  assert.deepEqual(visualChoiceOf(undoVisualChoice(reload(changed),post),post),proposal);
+  for(const invalid of [
+    {...proposal,sources:[{id:upload.id,aspect:'gesture'}]},
+    {...proposal,sources:[{id:upload.id,aspect:'inspiration'}]},
+    {...proposal,sources:[{id:upload.id,aspect:'inspiration'}],vary:'explore'},
+    {...proposal,repair:undefined},{...proposal,repair:null},{...proposal,repair:'free text'},
+  ])assert.throws(()=>setVisualChoice(state,post,invalid));
+});
+
+test('remover uma fonte fixada revoga a correção em todo o histórico mesmo ao recolocar a proposta',()=>{
+  let state=selectScopedReference(initial(),generated,post);
+  const refined={...choice,intent:'process',vary:'gesture',repair:'hands',
+    sources:[{id:upload.id,aspect:'colors'},{id:generated.id,aspect:'subject'}]};
+  state=setVisualChoice(state,post,refined);
+  state=setVisualChoice(state,post,{...refined,vary:'angle'});
+  state=selectScopedReference(reload(unselectScopedReference(state,generated.id,post)),generated,post);
+  assert.equal(visualChoiceOf(state,post).sources[1].aspect,'inspiration');
+  assert.equal(visualChoiceOf(state,post).repair,undefined);
+  assert.equal(visualChoiceOf(undoVisualChoice(state,post),post).repair,undefined);
+  assert.equal(JSON.stringify(state.workflow.visualChoices).includes('hands'),false);
+});
+
 test('escolhas exigem fontes da própria conversa, forma estrita e texto compatível',()=>{
   const state=selectScopedReference(initial(),generated,post);
   const full={...choice,sources:[...choice.sources,{id:generated.id,aspect:'light'}]};

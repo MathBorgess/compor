@@ -23,7 +23,7 @@ import {isReplaceableExplorationOutcome} from '../lib/exploration-image-outcome.
 import type {VisualAuthorityScope} from '../lib/reference-visual-authority.ts';
 import {parseVisualInputManifest,type VisualInputManifest} from '@compor/agents-api/visual-input-contract';
 
-type Props={userId:string;projectId:string;conversationId:string;state:StudioState|null;getState:()=>StudioState|null;source:'byok'|'default';credentialEpoch:number;hasApiKey:boolean;getApiKey:()=>string;isAuthenticated:()=>boolean;available:boolean;selectedVisualsAvailable?:boolean;selectedVisualsRequired?:boolean;checkReferenceAuthority?:()=>Promise<boolean>;createVisualAuthoritySnapshot?:(scope:VisualAuthorityScope,manifest:VisualInputManifest)=>Promise<void>;visualAuthorityHeaders?:(scope:VisualAuthorityScope,manifest:VisualInputManifest)=>Promise<Record<string,string>>;loadReference?:(id:string)=>Promise<StoredReference|null|undefined>;visible:boolean;idea:string;onCompleted:(imageId:string,ordinal:number,conversationId:string,creationContext?:StudioState['drafts'][number]['creationContext'])=>Promise<void>};
+type Props={userId:string;projectId:string;conversationId:string;state:StudioState|null;getState:()=>StudioState|null;source:'byok'|'default';credentialEpoch:number;hasApiKey:boolean;getApiKey:()=>string;isAuthenticated:()=>boolean;available:boolean;selectionPending?:boolean;selectedVisualsAvailable?:boolean;selectedVisualsRequired?:boolean;checkReferenceAuthority?:()=>Promise<boolean>;createVisualAuthoritySnapshot?:(scope:VisualAuthorityScope,manifest:VisualInputManifest)=>Promise<void>;visualAuthorityHeaders?:(scope:VisualAuthorityScope,manifest:VisualInputManifest)=>Promise<Record<string,string>>;loadReference?:(id:string)=>Promise<StoredReference|null|undefined>;visible:boolean;idea:string;onCompleted:(imageId:string,ordinal:number,conversationId:string,creationContext?:StudioState['drafts'][number]['creationContext'])=>Promise<void>};
 export type ParallelPauseOutcome='idle'|'revoked'|'unconfirmed';
 type ParallelPauseState=ParallelPauseOutcome|'pausing';
 type RunningExploration={stop:()=>Promise<ParallelPauseOutcome>;stopping:()=>boolean;valid:()=>boolean};
@@ -150,10 +150,14 @@ export function useParallelExploration(props:Props){
     const store=createParallelJournalStore();
     let stopping:Promise<ParallelPauseOutcome>|null=null,freezing:Promise<unknown>|null=null;
     const seen=new Set<string>();
+    let waitingAfterBatch=false;
     const scopeValid=()=>{
       const p=current.current,s=p.getState();
       if(!s)return false;
-      return document.visibilityState==='visible'&&document.hasFocus()&&p.available&&p.visible&&!(p.selectedVisualsRequired&&!p.selectedVisualsAvailable)&&(p.selectedVisualsAvailable===true)===identity.visual&&p.userId===identity.userId&&p.projectId===identity.projectId&&p.conversationId===identity.conversationId&&p.source===identity.source&&p.credentialEpoch===identity.credentialEpoch&&p.hasApiKey&&p.getApiKey()===identity.key&&p.isAuthenticated()&&!s.adjustments.some(item=>!['completed','failed'].includes(item.status))&&audienceResolution(s).status!=='conflict'&&(pendingSelectionQuestion(s,identity.conversationId)===initialQuestion||pendingSelectionQuestion(s,identity.conversationId)===null)&&(snapshotFingerprint===null||fingerprint(s,p.idea,p.conversationId)===snapshotFingerprint);
+      // Confirming a new reference may overlap the visible post-batch timer.
+      // Only the wait continues. Planning and dispatch still require availability.
+      if(!p.available&&!(waitingAfterBatch&&p.selectionPending))return false;
+      return document.visibilityState==='visible'&&document.hasFocus()&&p.visible&&!(p.selectedVisualsRequired&&!p.selectedVisualsAvailable)&&(p.selectedVisualsAvailable===true)===identity.visual&&p.userId===identity.userId&&p.projectId===identity.projectId&&p.conversationId===identity.conversationId&&p.source===identity.source&&p.credentialEpoch===identity.credentialEpoch&&p.hasApiKey&&p.getApiKey()===identity.key&&p.isAuthenticated()&&!s.adjustments.some(item=>!['completed','failed'].includes(item.status))&&audienceResolution(s).status!=='conflict'&&(pendingSelectionQuestion(s,identity.conversationId)===initialQuestion||pendingSelectionQuestion(s,identity.conversationId)===null)&&(snapshotFingerprint===null||fingerprint(s,p.idea,p.conversationId)===snapshotFingerprint);
     };
     const valid=()=>active&&scopeValid();
     const pendingCommand=()=>dispatcher?.pendingCommand;
@@ -201,6 +205,7 @@ export function useParallelExploration(props:Props){
       if(saved&&saved.progress.wait.mode==='running')await store.update(scope,saved.revision,{kind:'pause',now:stoppedAt??Date.now()});
     }
     async function finishWait(preparation:ParallelPreparation){
+      waitingAfterBatch=true;
       const scope={userId:preparation.userId,projectId:preparation.projectId,batchId:preparation.batchId};
       let journal=await store.load(scope);if(!journal)throw Error('journal_missing');
       if(!valid()){await freezeWait(scope);throw Error('paused');}

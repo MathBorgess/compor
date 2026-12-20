@@ -2,7 +2,7 @@ import {explorationImageOutcomes,explorationQualityReasons} from './exploration-
 import * as z from './schema.ts';
 import {byokJsonHeaders} from './openai-byok-transport.ts';
 import {validateCompletedExplorationPlan,validateExplorationContext} from '@compor/agents-api/exploration-plan-contract';
-import {parseVisualInputManifest} from '@compor/agents-api/visual-input-contract';
+import {parseVisualInputManifest,type VisualReferenceImage} from '@compor/agents-api/visual-input-contract';
 import {createParallelJournalStore,type ParallelPreparation,type ParallelJournal} from './parallel-exploration-journal.ts';
 
 const id=z.uuid();
@@ -16,24 +16,39 @@ export type BatchSnapshot=z.infer<typeof statusResponse>;
 export class ParallelBatchAbsent extends Error {}
 export type PlanningResult={preparation:ParallelPreparation;binding:string|null;status:z.infer<typeof planResponse>['status']};
 
+// Submission and recovery must check the very same visual plan. Only a
+// submission carries an intent and pixels. Polls cannot replay those fields.
+export async function requestExplorationPlan(
+  fetchApi:typeof fetch, value:ParallelPreparation, key:string, signal?:AbortSignal,
+  submit?:{headers?:Record<string,string>;images?:VisualReferenceImage[]},
+){
+  const visual=value.visualInput===undefined?undefined:parseVisualInputManifest(value.visualInput);
+  const response=await fetchApi('/api/studio/exploration-batches/plan',{
+    method:'POST',signal,
+    headers:{'content-type':'application/json',...submit?.headers,...(value.credentialSource==='byok'?byokJsonHeaders(key):{})},
+    body:JSON.stringify({
+      op:submit?'submit':'poll',projectId:value.projectId,conversationId:value.conversationId,
+      batchId:value.batchId,requestId:value.planRequestId,context:value.context,visualInput:visual,
+      referenceImages:submit?.images,intentId:submit?value.intentId:undefined,
+    }),
+  });
+  const result=planResponse.parse(await response.json());
+  signal?.throwIfAborted();
+  if(result.requestId!==undefined&&result.requestId!==value.planRequestId)throw Error('plan_mismatch');
+  if(result.status==='completed'&&(!response.ok||result.batchId!==value.batchId||
+    result.requestId!==value.planRequestId||!result.planBinding||!validateExplorationContext(value.context)||
+    !validateCompletedExplorationPlan(result.plan,value.context,visual)))throw Error('plan_mismatch');
+  return {result,ok:response.ok};
+}
+
 /** Recovery only. A binding is returned in memory, never persisted. */
 export function createParallelExplorationClient({store,fetchApi=fetch,canInspect}:{store:Store;fetchApi?:typeof fetch;canInspect:()=>boolean}) {
   let planning=false;
   const headers={'content-type':'application/json'};
-  function credentialHeader(preparation:ParallelPreparation,apiKey:string):Record<string,string>{
-    if(preparation.credentialSource==='byok'){
-      if(!/^sk-[^\s]{20,300}$/.test(apiKey))throw Error('credential_unavailable');
-      return byokJsonHeaders(apiKey);
-    }
-    return {};
-  }
   async function planRequest(preparation:ParallelPreparation,apiKey:string,signal?:AbortSignal):Promise<PlanningResult>{
-    const response=await fetchApi('/api/studio/exploration-batches/plan',{method:'POST',signal,headers:{...headers,...credentialHeader(preparation,apiKey)},body:JSON.stringify({op:'poll',projectId:preparation.projectId,conversationId:preparation.conversationId,batchId:preparation.batchId,requestId:preparation.planRequestId,context:preparation.context,...(preparation.visualInput===undefined?{}:{visualInput:preparation.visualInput})})});
-    const result=planResponse.parse(await response.json());
-    signal?.throwIfAborted();
-    if(result.requestId!==undefined&&result.requestId!==preparation.planRequestId)throw Error('plan_mismatch');
-    if(result.status==='completed'){
-      if(!response.ok||result.requestId!==preparation.planRequestId||result.batchId!==preparation.batchId||!result.planBinding||!validateExplorationContext(preparation.context)||!validateCompletedExplorationPlan(result.plan,preparation.context,preparation.visualInput===undefined?undefined:parseVisualInputManifest(preparation.visualInput)))throw Error('plan_mismatch');
+    if(preparation.credentialSource==='byok'&&!/^sk-[^\s]{20,300}$/.test(apiKey))throw Error('credential_unavailable');
+    const {result,ok}=await requestExplorationPlan(fetchApi,preparation,apiKey,signal);
+    if(result.status==='completed'&&result.planBinding){
       if(preparation.stage==='planning')preparation=await store.updatePreparation(preparation.userId,preparation.revision,{kind:'planned',plan:result.plan});
       else if(!['planned','executing'].includes(preparation.stage)||JSON.stringify(preparation.plan)!==JSON.stringify(result.plan))throw Error('plan_mismatch');
       if(preparation.stage==='executing'){
@@ -43,7 +58,7 @@ export function createParallelExplorationClient({store,fetchApi=fetch,canInspect
       return {preparation,binding:result.planBinding,status:result.status};
     }
     if(result.status==='failed'&&preparation.stage==='planning'){
-      if(!response.ok)throw Error('plan_unconfirmed');
+      if(!ok)throw Error('plan_unconfirmed');
       preparation=await store.updatePreparation(preparation.userId,preparation.revision,{kind:'failed'});
     }
     return {preparation,binding:null,status:result.status};

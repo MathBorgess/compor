@@ -225,10 +225,14 @@ test('v3 exige papéis fechados, uma fonte por ID, âncora na convergência e te
   {sources:[{...sources[0],aspect:'base'}]},{sources:[{...sources[0],id:'1'}]},
   {sources:[{...sources[0],description:'extra'}]},
   {vary:'light',sources:[{...sources[0],aspect:'light'}]},
+  {vary:'gesture'},{vary:'gesture',sources:allOptional},
+  {vary:'explore',sources:allOptional,repair:'hands'},
+  ...[null,undefined,'','feet',['hands']].map(repair=>({repair})),
   {approvedText:'Texto solto'},{textMode:'approved'},
   ...['','   ',' frase ','a\nb','a'.repeat(501),key].map(approvedText=>({textMode:'approved',approvedText})),
  ])assert.equal(validateExplorationContext(choiceInput(change).context),false);
  assert.equal(validateExplorationContext(choiceInput({vary:'explore',sources:allOptional}).context),true);
+ assert.equal(validateExplorationContext(choiceInput({vary:'explore',repair:'hands'}).context),true);
  assert.equal(validateExplorationContext(choiceInput({textMode:'approved',approvedText:'á'.repeat(500)}).context),true);
 });
 
@@ -242,6 +246,8 @@ test('v3 sem manifesto v2 idêntico não reserva, não consulta a sessão nem fa
   input=>input.context.visualChoice.sources.reverse(),
   input=>input.context.visualChoice.sources.pop(),
   input=>{input.context.visualChoice.sources[1].id=id(99);},
+  input=>{input.context.visualChoice.vary='gesture';},
+  input=>{input.context.visualChoice.repair='texto livre';},
  ]) {
   const input=choiceInput();
   mutate(input);
@@ -301,6 +307,96 @@ test('v3 reindexa anexos, fixa a cena em ordem de posição e aplica só o níve
   const tampered=structuredClone(result);
   tampered.items[1].prompt=result.items[2].prompt;
   assert.equal(validateCompletedExplorationPlan(tampered,context,visualInput),false);
+ }
+});
+
+function gestureInput() {
+ const sources=choiceInput().context.visualChoice.sources.map((s,index)=>({...s,aspect:['colors','inspiration','subject'][index]}));
+ return choiceInput({vary:'gesture',repair:'hands',sources});
+}
+
+test('v3 conserva a cena, compila os três gestos do planejador e vincula a correção de mãos',async()=>{
+ const input=gestureInput();
+ const gestures=['Alise o bordo.','Abra o sulco.','Apare a borda.'];
+ const items=plan.items.map((item,i)=>({...item,differenceFromOthers:gestures[i]})).reverse();
+ const raw={version:2,referenceIds:[id(11),id(13)],items};
+ const f=fixture(),planner=f.build();
+ f.setObserved({status:'completed',turnId:'turn_gesture',plan:raw});
+ assert.equal((await planner.submit(input)).status,'running');
+ const pollInput={...scope,context:input.context,visualInput:input.visualInput};
+ const result=await planner.poll(pollInput);
+ assert.equal(result.status,'completed');
+ for(const [i,item] of result.plan.items.entries()){
+  assert.equal(item.creativePrompt,'Direção 1');
+  assert.equal(item.differenceFromOthers,gestures[i]);
+  assert.ok(item.prompt.includes(`Varie apenas o gesto: ${gestures[i]}`));
+  assert.equal(gestures.filter(g=>item.prompt.includes(g)).length,1);
+  assert.match(item.prompt,/Referência 2: preservar o assunto principal/);
+  assert.match(item.prompt,/Mãos com anatomia natural/);
+  assert.match(item.prompt,/Arte sem texto/);
+ }
+ const verify=(input,plan)=>verifyExplorationPlan({bindings:f.bindings,input,plan,token:result.planBinding});
+ assert.ok(verify(pollInput,result.plan));
+ const swapped=structuredClone(result.plan);
+ swapped.items[1].differenceFromOthers=gestures[0];
+ assert.equal(validateCompletedExplorationPlan(swapped,input.context,input.visualInput),false);
+ const repeated=structuredClone(raw);
+ repeated.items[0].differenceFromOthers='  ABRA    o sulco. ';
+ assert.equal(validateExplorationPlan(repeated,input.context,input.visualInput),null);
+ for(const position of [0,1,2.5,4,'3',null]){
+  const malformed=structuredClone(raw);
+  malformed.items[0].position=position;
+  assert.equal(validateExplorationPlan(malformed,input.context,input.visualInput),null);
+ }
+ const missing={...raw,referenceIds:[id(11)]};
+ assert.equal(validateExplorationPlan(missing,input.context,input.visualInput),null);
+ const changed=structuredClone(pollInput);
+ delete changed.context.visualChoice.repair;
+ const uncorrected=validateExplorationPlan(raw,changed.context,changed.visualInput);
+ assert.doesNotMatch(uncorrected.items[0].prompt,/Mãos/);
+ assert.equal(validateCompletedExplorationPlan(result.plan,changed.context,changed.visualInput),false);
+ assert.equal(verify(changed,uncorrected),false);
+ assert.equal((await planner.poll(changed)).status,'unknown');
+ assert.deepEqual(f.counts,{creates:1,reads:1,finishes:1});
+});
+
+test('v3 planeja os gestos a partir dos pixels sem pedir texto nem fixar o eixo variável',async()=>{
+ const calls=[];
+ const provider=createManagedExplorationPlanProvider({apiKey:key,fetch:async(_url,options)=>{
+  calls.push(JSON.parse(options.body));return Response.json({id:'sess_gesture'});
+ }});
+ const input=gestureInput();
+ await provider.create(input);
+ assert.equal(calls.length,1);
+ const {agent,input:[{content}]}=calls[0];
+ assert.deepEqual(JSON.parse(content[0].text).context,input.context);
+ assert.match(content[5].text,/generated.*preservar o assunto principal/);
+ assert.equal(content[6].type,'input_image');
+ assert.ok(agent.instructions.includes(visualTriageInstructions));
+ assert.match(agent.instructions,/três gestos distintos/);
+ // Regression from a real selection: a line, a circle and dots on the
+ // same piece were three different results of almost the same hand pose.
+ assert.match(agent.instructions,/silhueta da mão/);
+ assert.match(agent.instructions,/Esconda mentalmente o resultado/);
+ assert.match(agent.instructions,/preserve as marcas existentes/);
+ assert.match(agent.instructions,/fora da cena-base/);
+ assert.doesNotMatch(agent.instructions,/ferramentas constantes|1024 ?[×x] ?1280/);
+ assert.match(agent.instructions,/differenceFromOthers.*contato/);
+ assert.match(agent.instructions,/mãos/);
+ assert.doesNotMatch(agent.instructions,/Mantenha assunto, gesto|Explore três ideias|aplica o nível/);
+ assert.deepEqual(agent.tools,[]);
+});
+
+test('v3 permite pedir anatomia natural sem substituir uma variação de distância ou um gesto fixo',()=>{
+ const {context,visualInput}=choiceInput({repair:'hands'});
+ const raw={...plan,version:2,referenceIds:[id(11),id(13)]};
+ const result=validateExplorationPlan(raw,context,visualInput);
+ assert.ok(validateCompletedExplorationPlan(result,context,visualInput));
+ for(const item of result.items){
+  assert.match(item.prompt,/preservar o gesto/);
+  assert.match(item.prompt,/Mãos com anatomia natural/);
+  assert.match(item.prompt,/Distância: plano/);
+  assert.doesNotMatch(item.prompt,/Varie apenas o gesto/);
  }
 });
 

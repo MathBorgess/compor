@@ -7,7 +7,8 @@ export type ExplorationVisualChoice={
   intent:'show'|'process'|'invite';
   textMode:'none'|'approved';
   approvedText?:string;
-  vary:'explore'|'distance'|'light'|'angle';
+  vary:'explore'|'distance'|'light'|'angle'|'gesture';
+  repair?:'hands';
   sources:Array<{id:string;aspect:'subject'|'gesture'|'colors'|'composition'|'light'|'inspiration'}>;
 };
 export type ExplorationPlannerContext={visualChoice?:ExplorationVisualChoice;idea:string;offer:string;audience:string;goal:string;direction:string;offerFacts:PlannerFact[];accepted:string[];rejected:string[];feedback:Array<{action:'selected'|'rejected'|'comment';comment:string;composition:string;contrast:string}>;postFormat?:PostFormat;brandVoice?:{tone:string;examples:string;avoid:string}};

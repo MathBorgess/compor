@@ -20,6 +20,7 @@ const variations = {
   distance:'Variar só a distância da câmera e preservar a cena.',
   light:'Variar só a iluminação e preservar a cena.',
   angle:'Variar só o ângulo da câmera e preservar a cena.',
+  gesture:'Variar o gesto na mesma cena. Mesmo cobrindo o resultado da ação, dá para distinguir a postura e o contato com o objeto?',
 };
 const invalid = () => { throw Error('Entrada inválida para comparação local.'); };
 

@@ -62,6 +62,8 @@ export function reconcileVisualChoices(state:StudioState) {
     const next:typeof history=[];
     for(const entry of history){
       if(entry){
+        // A correction belongs to the selected anchors, including in undo history.
+        if(entry.sources.some(source=>source.aspect!=='inspiration'&&!ids.includes(source.id.toLowerCase())))delete entry.repair;
         const aspects=new Map(entry.sources.map(source=>[source.id.toLowerCase(),source.aspect]));
         entry.sources=ids.map(id=>({id,aspect:aspects.get(id)??'inspiration'}));
         if(entry.sources.every(source=>source.aspect==='inspiration'))entry.vary='explore';

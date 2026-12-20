@@ -79,13 +79,15 @@ export const visualChoiceSchema=z.strictObject({
   intent:z.enum(['show','process','invite']),
   textMode:z.enum(['none','approved']),
   approvedText:z.optional(postText.check(z.minLength(1)).check(z.maxLength(500)).check(z.refine(value=>!/[\r\n\u2028\u2029]/.test(value)))),
-  vary:z.enum(['explore','distance','light','angle']),
+  vary:z.enum(['explore','distance','light','angle','gesture']),
+  repair:z.optional(z.literal('hands')),
   sources:z.array(z.strictObject({
     id:z.uuidSchema,
     aspect:z.enum(['subject','gesture','colors','composition','light','inspiration']),
   })).check(z.minLength(1)).check(z.maxLength(20)).check(z.refine(items=>new Set(items.map(item=>item.id.toLowerCase())).size===items.length)),
-}).check(z.refine(choice=>choice.vary==='explore'||choice.sources.some(source=>source.aspect!=='inspiration')))
-  .check(z.refine(choice=>choice.vary!=='light'||choice.sources.every(source=>source.aspect!=='light')))
+}).check(z.refine(choice=>choice.vary==='explore'&&!choice.repair||choice.sources.some(source=>source.aspect!=='inspiration')))
+  .check(z.refine(choice=>choice.sources.every(source=>source.aspect!==choice.vary)))
+  .check(z.refine(choice=>!Object.hasOwn(choice,'repair')||choice.repair==='hands'))
   .check(z.refine(choice=>choice.textMode==='approved'
   ? !!choice.approvedText && choice.approvedText===choice.approvedText.trim()
   : !Object.hasOwn(choice,'approvedText')));

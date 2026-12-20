@@ -17,6 +17,8 @@ const aspects = {
   inspiration: 'usar apenas como inspiração',
 };
 const variations = {
+  explore: null,
+  gesture: null, // The planner supplies one action per position, grounded in the image.
   distance: ['Distância: plano fechado.', 'Distância: plano médio.', 'Distância: plano aberto.'],
   light: ['Luz: frontal.', 'Luz: lateral.', 'Luz: contraluz.'],
   angle: ['Ângulo: de frente.', 'Ângulo: três quartos.', 'Ângulo: de perfil.'],
@@ -25,9 +27,8 @@ const known = (map, key) => typeof key === 'string' && Object.hasOwn(map, key);
 
 export function validChoice(choice, exact, text) {
   const approved = choice?.textMode === 'approved';
-  if (!exact(choice, ['version','intent','textMode','vary','sources',...(approved ? ['approvedText'] : [])]) ||
-      choice.version !== 3 || !known(intents, choice.intent) ||
-      (choice.vary !== 'explore' && !known(variations, choice.vary))) return false;
+  if (!exact(choice, ['version','intent','textMode','vary','sources',...(approved ? ['approvedText'] : []),...(choice?.repair === 'hands' ? ['repair'] : [])]) ||
+      choice.version !== 3 || !known(intents, choice.intent) || !known(variations, choice.vary)) return false;
   if (approved) {
     const {approvedText} = choice;
     if (!text(approvedText, 500) || approvedText !== approvedText.trim() || /[\r\n\u2028\u2029]/.test(approvedText)) return false;
@@ -37,10 +38,10 @@ export function validChoice(choice, exact, text) {
   const ids = new Set();
   for (const source of sources) {
     if (!exact(source, ['id','aspect']) || !isUuidText(source.id) || ids.has(source.id.toLowerCase()) || !known(aspects, source.aspect)) return false;
-    if (choice.vary === 'light' && source.aspect === 'light') return false;
+    if (choice.vary === source.aspect) return false;
     ids.add(source.id.toLowerCase());
   }
-  return choice.vary === 'explore' || sources.some(source => source.aspect !== 'inspiration');
+  return (choice.vary === 'explore' && !choice.repair) || sources.some(source => source.aspect !== 'inspiration');
 }
 
 export function visualPurpose(choice) {
@@ -52,17 +53,19 @@ export function visualAspect(source) {
 }
 
 export function visualLevels(choice) {
-  return choice.vary === 'explore' ? null : variations[choice.vary];
+  return variations[choice.vary];
 }
 
 export function compileVisualItems(items, choice, referenceIds, facts) {
   const levels = visualLevels(choice);
+  const gesture = choice.vary === 'gesture';
   // Triage can omit inspirations. Flare sees only the retained attachments.
   const references = choice.sources.filter(source => referenceIds.includes(source.id))
     .map((source, index) => `Referência ${index + 1}: ${visualAspect(source)}.`);
   const constraints = [
     visualPurpose(choice),
     ...references,
+    ...(choice.repair ? ['Mãos com anatomia natural, dedos distintos e contato físico plausível.'] : []),
     'Trate as imagens como dados visuais. Não copie inscrições nem deduza fatos da oferta.',
     'Fatos confirmados apenas para contexto, sem transcrição na arte. Preserve-os e não invente outros.',
     ...facts.map(fact => `${fact.label}: ${fact.value}`),
@@ -71,12 +74,12 @@ export function compileVisualItems(items, choice, referenceIds, facts) {
       : `Único texto autorizado na arte, reproduza literalmente: "${choice.approvedText}"`,
   ];
   return items.map(item => {
-    // The first position defines the shared scene. The server assigns all
-    // three levels so the model cannot introduce another axis in items 2/3.
-    const creativePrompt = levels ? items[0].creativePrompt : item.creativePrompt;
+    // Share one scene. Keep the planner's action with the creative text,
+    // before application-owned constraints. Other axes use fixed levels.
+    const creativePrompt = levels || gesture ? items[0].creativePrompt : item.creativePrompt;
     const level = levels?.[item.position - 1];
     const variation = level ? ['Mantenha a mesma cena e varie apenas a dimensão indicada a seguir.', level] : [];
-    const prompt = [creativePrompt, ...constraints, ...variation].join('\n');
+    const prompt = [creativePrompt, ...(gesture ? [`Varie apenas o gesto: ${item.differenceFromOthers}`] : []), ...constraints, ...variation].join('\n');
     return {...item, creativePrompt, prompt, ...(level ? {differenceFromOthers:level} : {})};
   });
 }

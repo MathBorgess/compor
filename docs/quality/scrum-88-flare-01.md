@@ -1,6 +1,8 @@
 # SCRUM-88 — Primeiro ensaio real com Flare
 
-Em 20/12/2026, três chamadas sequenciais a `gpt-image-2.6-flare`, no perfil `reference`, produziram três PNGs de 768 × 960 px em **21,228 s** de tempo total. O custo estimado da geração foi de **US$ 0,102801**. O parecer humano continua pendente.
+Em 20/12/2026, três chamadas sequenciais a `gpt-image-2.6-flare`, no perfil `reference`, produziram três PNGs de 768 × 960 px em **21,228 s** de tempo total. O custo estimado da geração foi de **US$ 0,102801**.
+
+**Parecer recebido em 20/12/2026.** A primeira escolha, aos 6,731 s da abertura do painel, e a escolha registrada foram B. A pessoa pediu refinamento, mantendo o prato, corrigindo as mãos e variando o gesto. O registro de preferência não autoriza geração nem aprova a peça. A [segunda rodada com o planejador V3](scrum-88-flare-02.md) usou essa B.
 
 ## Condições do ensaio
 

@@ -1,9 +1,8 @@
-import {byokJsonHeaders} from './openai-byok-transport.ts';
 import * as z from './schema.ts';
 import {validateCompletedExplorationPlan,validateExplorationContext} from '@compor/agents-api/exploration-plan-contract';
 import {createParallelJournalStore,parseParallelPreparation,type ParallelPreparation,type ParallelJournal} from './parallel-exploration-journal.ts';
 import {createParallelIntentClient} from './parallel-exploration-intent-client.ts';
-import {createParallelExplorationClient,ParallelBatchAbsent,planResponse,type BatchSnapshot} from './parallel-exploration-client.ts';
+import {createParallelExplorationClient,ParallelBatchAbsent,requestExplorationPlan,type BatchSnapshot} from './parallel-exploration-client.ts';
 import {observeParallelBatch,observeWithinDeadline,ParallelObservationError} from './parallel-exploration-observer.ts';
 import {parseVisualInputManifest,type VisualInputManifest} from '@compor/agents-api/visual-input-contract';
 import {assertReferenceVisualCapability,type VisualAuthorityScope} from './reference-visual-authority.ts';
@@ -58,11 +57,11 @@ export function createParallelDispatcher(options:Options){
     const visualAuthority=op==='submit'?await authority(value):undefined;ensure();
     if(visualAuthority&&visual)assertReferenceVisualCapability(value.userId,visual,visualAuthority.headers);
     signal.throwIfAborted();
-    const result=await fetchApi('/api/studio/exploration-batches/plan',{method:'POST',headers:{...headers,...visualAuthority?.headers,...(value.credentialSource==='byok'?byokJsonHeaders(key):{})},signal:op==='submit'?commandAbort.signal:AbortSignal.any([signal,commandAbort.signal]),body:JSON.stringify({op,projectId:value.projectId,conversationId:value.conversationId,batchId:value.batchId,requestId:value.planRequestId,context:value.context,...(visual?{visualInput:visual}:{}),...(images?{referenceImages:images}:{}),...(op==='submit'?{intentId:value.intentId}:{})})});
-    const payload=planResponse.parse(await result.json());
-    if(payload.requestId!==undefined&&payload.requestId!==value.planRequestId)throw Error('plan_mismatch');
-    if(payload.status==='completed'&&(!result.ok||payload.batchId!==value.batchId||payload.requestId!==value.planRequestId||!payload.planBinding||!validateExplorationContext(value.context)||!validateCompletedExplorationPlan(payload.plan,value.context,visual)))throw Error('plan_mismatch');
-    return payload;
+    const submit=op==='submit';
+    const {result}=await requestExplorationPlan(fetchApi,value,key,
+      submit?commandAbort.signal:AbortSignal.any([signal,commandAbort.signal]),
+      submit?{headers:visualAuthority?.headers,images}:undefined);
+    return result;
   }
   function confirmIntent(value:ParallelPreparation,key:string,snapshot?:SelectedVisualInput){
     return observeWithinDeadline(async(_signal,remaining)=>{
