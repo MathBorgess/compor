@@ -220,7 +220,8 @@ export function createSupabasePieceStore({ url, anonKey, fetchImpl = fetch }) {
       });
       if (result?.status === 'not_found') return { status: 'not_found' };
       if (result?.status === 'conflict' && Number.isSafeInteger(result.currentVersion) && result.currentVersion >= 0) {
-        return { status: 'conflict', currentVersion: result.currentVersion };
+        return { status: 'conflict', currentVersion: result.currentVersion,
+          ...(result.reason === 'carousel_fields_required' ? { reason: result.reason } : {}) };
       }
       const version = pieceVersionSchema.parse(result?.version);
       if (result.status !== 'saved' || version.project_id !== projectId || version.piece_id !== pieceId || version.version !== expectedVersion + 1) {

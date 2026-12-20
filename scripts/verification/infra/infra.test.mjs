@@ -10,7 +10,7 @@ import { FIXTURE_USERS, FIXTURE_OPENAI_KEY } from './stack.mjs';
 
 test('manifest refuses a changed migration instead of reporting the pinned schema', async t => {
   const expected = await verifyMigrations();
-  assert.equal(expected.migrations.length, 58);
+  assert.equal(expected.migrations.length, 61);
   const root = await mkdtemp(join(tmpdir(), 'compor-infra-migration-negative-'));
   t.after(() => rm(root, { recursive: true, force: true }));
   await mkdir(join(root, 'supabase/migrations'), { recursive: true });
@@ -22,6 +22,30 @@ test('manifest refuses a changed migration instead of reporting the pinned schem
 test('network precondition rejects an interface able to leave loopback', () => {
   assert.equal(onlyLoopback({ lo: [{ internal: true }] }), true);
   assert.equal(onlyLoopback({ lo: [{ internal: true }], eth0: [{ internal: false }] }), false);
+});
+
+test('legacy piece saves reject omissions from a governed carousel without appending a version', async t => {
+  const db = await createSyntheticDatabase(t);
+  const owner = FIXTURE_USERS.alice;
+  await db.query('insert into auth.users(id) values ($1)', [owner]);
+  const project = (await db.query("insert into public.projects(owner_id,title) values ($1,'Carousel') returning id", [owner])).rows[0].id;
+  const piece = '33333333-3333-4333-8333-333333333333';
+  const legacy = {headline:'Old client',price:'',date:'',caption:'',captionOrigin:'user'};
+  const governed = {...legacy,format:'carousel',visualInvariants:'Keep the rim',frames:[],carouselPlan:{},carouselRender:{}};
+  await db.query('insert into public.piece_versions(project_id,piece_id,version,content) values ($1,$2,1,$3),($1,$2,2,$4)',
+    [project,piece,legacy,governed]);
+  await db.exec('set role authenticated');
+  await db.query("select set_config('request.jwt.claims',$1,false)", [JSON.stringify({role:'authenticated',sub:owner})]);
+  const save = async (content, base = 2) => (await db.query('select public.save_piece_version_v2($1,$2,2,$3,$4) as value',
+    [project,piece,base,content])).rows[0].value;
+  const conflict = {status:'conflict',currentVersion:2,reason:'carousel_fields_required'};
+  assert.deepEqual(await save(legacy),conflict);
+  assert.deepEqual(await save(legacy,1),conflict);
+  assert.deepEqual((await db.query('select content from public.piece_versions where piece_id=$1 order by version',[piece])).rows,
+    [{content:legacy},{content:governed}]);
+  const converted=await save({...legacy,format:'single'});
+  assert.equal(converted.status,'saved');
+  assert.equal(converted.version.content.format,'single');
 });
 
 test('all unchanged migrations run on the declared fixture and preserve roles, RLS and the fixed Vault RPC', { timeout: 30_000 }, async t => {

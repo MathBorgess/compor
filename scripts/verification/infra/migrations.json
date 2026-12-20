@@ -234,6 +234,18 @@
     {
       "name": "20261219000058_stored_studio_turn_admission.sql",
       "sha256": "61af340b350bb045558a0c2fe6c7dca4f79f33686a700000479d4cbc6d78d19b"
+    },
+    {
+      "name": "20261220100000_campaign_direction.sql",
+      "sha256": "8765b2e8eb4468712b6c922be50b8348d3cca393bb8e4388315cf25963c11953"
+    },
+    {
+      "name": "20261220100100_atelie_mare_workspace.sql",
+      "sha256": "4ed844647d504058f986e7387c0e63d91707faa12af0bbdb531f2856f8175302"
+    },
+    {
+      "name": "20261220100200_preserve_carousel_versions.sql",
+      "sha256": "847869115811517b7915965e4f6498e6fdfeab6fc2e750a734a8a0d0a206437e"
     }
   ]
 }

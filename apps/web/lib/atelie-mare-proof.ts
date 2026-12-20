@@ -80,12 +80,22 @@ async function rasterLine({text,x,y,size,bold=false,color='#30231e',spacing=0}:L
   return {input:data,left:x,top:y-Math.min(capHeight,info.height)};
 }
 
-export async function ateliePng(choice:RouteChoice,title:CampaignTitle,proof:Proof){
+async function renderPng(choice:RouteChoice,title:CampaignTitle,proof:Proof){
   const design=layout(choice,title,proof);
   const background=Buffer.from(`${root(design.w,design.h)}${design.frame}${await image(design.image)}</svg>`);
   const glyphs=[];
   for(const line of [design.brand,...design.headings,...design.footer])glyphs.push(await rasterLine(line));
   return sharp(background).composite(glyphs).png().toBuffer();
+}
+
+const pngProofs=new Map<string,Promise<Buffer>>();
+export function ateliePng(choice:RouteChoice,title:CampaignTitle,proof:Proof){
+  const key=choice+':'+title+':'+proof;
+  const cached=pngProofs.get(key);
+  if(cached)return cached;
+  const rendered=renderPng(choice,title,proof).catch(error=>{pngProofs.delete(key);throw error;});
+  pngProofs.set(key,rendered);
+  return rendered;
 }
 
 export async function reopenAtelieSvg(input:string) {

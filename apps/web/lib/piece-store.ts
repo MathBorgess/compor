@@ -40,11 +40,13 @@ export function createProjectPieceStore({ url, anonKey, fetchImpl = fetch }:Stor
     return response.json();
   }
   function mutation(input:unknown, projectId:string, pieceId:string, status:"saved"|"approved"):PieceMutation {
-    const result=z.object({status:z.string(),currentVersion:z.number().optional(),currentRevision:z.number().optional(),version:z.unknown().optional()}).parse(input);
+    const result=z.object({status:z.string(),currentVersion:z.number().optional(),currentRevision:z.number().optional(),version:z.unknown().optional(),reason:z.unknown().optional()}).parse(input);
     if (result?.status === 'not_found') return { status: 'not_found' };
     if (result?.status === 'conflict') {
       const key = status === 'saved' ? 'currentVersion' : 'currentRevision';
       if (!integer(result[key])) throw Error('invalid response');
+      if(status==='saved'&&result.reason==='carousel_fields_required')
+        return {status:'conflict',currentVersion:result[key],reason:result.reason};
       return { status: 'conflict', [key]: result[key] };
     }
     if (result?.status !== status) throw Error('invalid response');

@@ -106,7 +106,11 @@ test('designer percorre Ateliê Maré, edita e reabre a prova no Chromium', {ski
   const context=await browser.newContext({viewport:{width:1280,height:1000},acceptDownloads:true});
   const page=await context.newPage();
   const open=()=>page.goto(origin+'/api/studio/campaign-direction-state?projectId='+projectId);
-  const click=name=>page.getByRole('button',{name,exact:true}).click();
+  const click=async name=>{
+    await page.getByRole('button',{name,exact:true}).click();
+    if(name!=='Baixar SVG com título editado')
+      await page.locator('#mare-feedback[data-pending]').waitFor({state:'detached'});
+  };
   const visible=async text=>page.getByText(text,{exact:true}).waitFor();
   const shot=async(section,name)=>{
     if(!evidence)return;
@@ -130,8 +134,19 @@ test('designer percorre Ateliê Maré, edita e reabre a prova no Chromium', {ski
   await click('Selecionar DM Sans');await click('Conferi a OFL · liberar para uso');
   await click('B · Ofício frontal');
   await visible('Matéria em Foco');
+  const selectedRoute=page.locator('#route-choices [aria-pressed=true]');
+  assert.equal(await selectedRoute.getAttribute('value'),'B');
+  assert.equal(await selectedRoute.getByText('Selecionada').count(),1);
+  assert.equal(await page.locator('#route-choices article[data-selected]').count(),1);
+  assert.equal(await page.getByRole('link',{name:'Avançar para provas (05)'}).getAttribute('href'),'#provas');
   await click('C · Rejeitar premissa');
   await visible('Sem rota ativa · C rejeita a premissa e suspende as provas.');
+  assert.equal(await selectedRoute.getAttribute('value'),'C');
+  assert.equal((await page.request.get(origin+'/api/studio/campaign-direction-state?projectId='+projectId+'&asset=poster1-svg')).status(),404);
+  await page.getByText('Histórico · últimas 30 revisões',{exact:true}).click();
+  await click('Retomar Matéria em Foco');
+  await visible('Matéria em Foco');
+  assert.equal(revisions.at(-1).contract.review,'approved');
   await click('A · Acolhimento frontal');
   await page.getByText('Histórico · últimas 30 revisões',{exact:true}).click();
   await shot('rotas','04-rotas');
@@ -163,4 +178,20 @@ test('designer percorre Ateliê Maré, edita e reabre a prova no Chromium', {ski
   assert.deepEqual(await reopenAtelieSvg(await readFile(await download.path(),'utf8')),{choice:'A',title,proof:'poster1'});
   const markdown=await (await page.request.get(new URL(await page.getByRole('link',{name:'Baixar contrato Markdown'}).getAttribute('href'),origin).href)).text();
   assert.match(markdown,/R\$ 180/);assert.doesNotMatch(markdown,/Gosto de textura/);
+  const approvedVersion=revisions.at(-1).version;
+  await click('Reabrir como rascunho');
+  const draftVersion=revisions.at(-1).version;
+  assert.equal(draftVersion,approvedVersion+1);
+  const draftAssets=origin+'/api/studio/campaign-direction-state?projectId='+projectId+'&asset=';
+  for(const asset of ['poster1-svg','poster1-png','markdown'])
+    assert.equal((await page.request.get(draftAssets+asset)).status(),200,asset);
+  assert.match(await (await page.request.get(draftAssets+'markdown')).text(),new RegExp('aprovado · v'+approvedVersion));
+  await visible('Exportações da versão aprovada v'+approvedVersion+'.');
+  assert.equal(await page.getByRole('button',{name:'Aplicar só o título'}).count(),0);
+  await page.getByLabel('SVG exportado pelo Ateliê').setInputFiles({name:'atelie.svg',mimeType:'image/svg+xml',buffer:original});
+  await click('Reabrir e conferir');await visible('Arte reaberta: Mesa Aberta · Oficina para iniciantes');
+  await page.getByLabel('Novo título portátil').selectOption(title);
+  const [draftDownload]=await Promise.all([page.waitForEvent('download'),click('Baixar SVG com título editado')]);
+  assert.deepEqual(await reopenAtelieSvg(await readFile(await draftDownload.path(),'utf8')),{choice:'A',title,proof:'poster1'});
+  assert.equal(revisions.at(-1).version,draftVersion);
 });

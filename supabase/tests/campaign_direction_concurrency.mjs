@@ -44,7 +44,7 @@ try {
   await sql(`create table auth.sessions(id uuid primary key,user_id uuid,not_after timestamptz);
     create function auth.jwt() returns jsonb language sql stable as $$select current_setting('request.jwt.claims',true)::jsonb$$;`);
   for(const file of ['20261117000034_exploration_revocable_intents.sql','20261117000035_exploration_revocation_epoch.sql',
-    '20261117000036_exploration_parallel_review.sql','20261117000037_reference_authority.sql','20261220000059_campaign_direction.sql'])
+    '20261117000036_exploration_parallel_review.sql','20261117000037_reference_authority.sql','20261220100000_campaign_direction.sql'])
     await sql(await readFile(new URL(`../migrations/${file}`,import.meta.url),'utf8'));
   await sql(`insert into auth.users values ('${owner}'),('${other}');
     insert into auth.sessions(id,user_id) values ('${session}','${owner}'),('${otherSession}','${other}');
@@ -85,7 +85,7 @@ try {
   assert.equal((await sql('select count(*) from public.campaign_direction_revisions;')).trim(),'2');
   console.log('PASS: CAS concorrente, recibo original, comando divergente, fatos, isolamento e revogação da sessão.');
 
-  await sql(await readFile(new URL('../migrations/20261220000060_atelie_mare_workspace.sql',import.meta.url),'utf8'));
+  await sql(await readFile(new URL('../migrations/20261220100100_atelie_mare_workspace.sql',import.meta.url),'utf8'));
   await sql(`insert into auth.sessions(id,user_id) values ('${session}','${owner}');`);
   assert.deepEqual(await execute(receipt),applied);
   const action=(n,version,action)=>({...command(n,version),action});

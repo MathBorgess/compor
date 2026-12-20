@@ -41,11 +41,15 @@ test('Ateliê Maré · Chromium, Supabase local completo e MCP autenticado',{ski
   const pem=join(scratch,'local.crt'),privateKey=join(scratch,'local.key');
   execFileSync('openssl',['req','-x509','-newkey','rsa:2048','-nodes','-days','1','-keyout',privateKey,'-out',pem,
     '-subj','/CN=127.0.0.1','-addext','subjectAltName=IP:127.0.0.1'],{stdio:'ignore'});
-  let loseResponse=false,dispatched=false;
-  const gateway=createServer({key:await readFile(privateKey),cert:await readFile(pem)},(request,response)=>{
+  let loseCommand,dispatched=false;
+  const gateway=createServer({key:await readFile(privateKey),cert:await readFile(pem)},async(request,response)=>{
+    const rpc=request.url==='/rest/v1/rpc/execute_campaign_direction';
+    const chunks=[];
+    if(rpc)for await(const chunk of request)chunks.push(chunk);
+    const body=rpc?Buffer.concat(chunks):null;
+    const loseResponse=loseCommand&&body?.includes(loseCommand);
     const upstream=httpRequest({hostname:'127.0.0.1',port:apiPort,path:request.url,method:request.method,headers:request.headers},result=>{
-      if(loseResponse&&request.url==='/rest/v1/rpc/execute_campaign_direction'){
-        loseResponse=false;
+      if(loseResponse){
         result.resume();
         result.on('end',()=>{dispatched=result.statusCode===200;});
         return;
@@ -54,7 +58,7 @@ test('Ateliê Maré · Chromium, Supabase local completo e MCP autenticado',{ski
       result.pipe(response);
     });
     upstream.on('error',()=>{if(!response.headersSent)response.writeHead(502).end();});
-    request.pipe(upstream);
+    if(body)upstream.end(body);else request.pipe(upstream);
   });
   gateway.listen(0,'127.0.0.1');await once(gateway,'listening');
   t.after(()=>new Promise(resolve=>{gateway.close(resolve);gateway.closeAllConnections();}));
@@ -65,7 +69,7 @@ test('Ateliê Maré · Chromium, Supabase local completo e MCP autenticado',{ski
     cwd:new URL('../',import.meta.url),stdio:['ignore','pipe','pipe'],
     env:{PATH:process.env.PATH,HOME:process.env.HOME,NEXT_TELEMETRY_DISABLED:'1',NODE_EXTRA_CA_CERTS:pem,
       COMPOR_LOCAL_AUTH_ENABLED:'true',APP_ORIGIN:origin,SUPABASE_URL:`https://127.0.0.1:${gateway.address().port}`,
-      SUPABASE_PUBLISHABLE_KEY:key,COMPOR_TEST_NEXT_DIST_DIR:'.next/mare-local-e2e'},
+      SUPABASE_PUBLISHABLE_KEY:key,COMPOR_TEST_NEXT_DIST_DIR:'.next-mare-local-e2e'},
   });
   let startup='';
   for(const pipe of [app.stdout,app.stderr])pipe.on('data',chunk=>{startup=(startup+chunk).slice(-2000);});
@@ -76,6 +80,22 @@ test('Ateliê Maré · Chromium, Supabase local completo e MCP autenticado',{ski
   const desktop={width:1440,height:980},mobile={width:390,height:844};
   const context=await browser.newContext({viewport:desktop,acceptDownloads:true});
   const page=await context.newPage(),tab=await context.newPage();
+  await page.addInitScript(()=>{
+    let start;
+    document.addEventListener('click',event=>{
+      if(event.target.closest('button, a[data-mare-export]')){
+        start=performance.now();
+        window.mareFeedbackMs=null;
+      }
+    },true);
+    const observe=()=>new MutationObserver(()=>{
+      if(start!==undefined&&document.querySelector('#mare-feedback span')?.textContent.includes('Aguarde a confirmação.')){
+        window.mareFeedbackMs=performance.now()-start;
+        start=undefined;
+      }
+    }).observe(document.body,{childList:true,subtree:true});
+    document.addEventListener('DOMContentLoaded',observe,{once:true});
+  });
   const signIn=async ctx=>{
     const result=await ctx.request.post(origin+'/auth/sign-in',{headers:{origin},form:{},maxRedirects:0});
     assert.equal(result.status(),303);
@@ -103,15 +123,45 @@ test('Ateliê Maré · Chromium, Supabase local completo e MCP autenticado',{ski
   const projectId=randomUUID(),pieceId=randomUUID();
   psql(`insert into public.projects(id,owner_id,title) values ('${projectId}','${owner.id}','Ateliê Maré — E2E'),(gen_random_uuid(),'${other.id}','Outro projeto — E2E')`);
   const workspace=`${origin}${appPath}?projectId=${projectId}`;
-  const click=(page,name)=>page.getByRole('button',{name,exact:true}).click();
+  const click=async(page,name)=>{
+    await page.getByRole('button',{name,exact:true}).click();
+    if(name!=='Baixar SVG com título editado')
+      await page.locator('#mare-feedback[data-pending]').waitFor({state:'detached'});
+  };
   const notice=(page,text)=>page.getByText(text,{exact:true}).waitFor();
   const command=(expectedVersion,action,commandId=randomUUID())=>({op:'review_contract',commandId,expectedVersion,facts,review:'approved',action});
   const screens=process.env.COMPOR_MARE_SCREENSHOTS;
   const timings={};
+  const breakdown={};
+  const responses=[];
+  page.on('response',response=>{
+    if(new URL(response.url()).pathname===appPath)responses.push(response);
+  });
   const measure=async(name,step)=>{
+    await page.evaluate(()=>{window.mareFeedbackMs=null;});
     const start=performance.now();
+    const requestEpoch=performance.timeOrigin+start;
+    const first=responses.length;
     const value=await step();
     timings[name]=Math.round(performance.now()-start);
+    const observed=responses.slice(first).filter(response=>response.request().timing().startTime>=requestEpoch);
+    const requests=observed.map(response=>response.request().timing())
+      .filter(({requestStart,responseStart})=>requestStart>=0&&responseStart>=requestStart);
+    const serverTiming=await Promise.all(observed.map(response=>response.headerValue('server-timing')));
+    const totalFor=pattern=>{
+      const durations=serverTiming.flatMap(header=>pattern.exec(header??'')?.slice(1)??[]);
+      return durations.length?Math.round(durations.reduce((total,duration)=>total+Number(duration),0)):null;
+    };
+    const handlerTotal=totalFor(/workspace;dur=([\d.]+)/);
+    breakdown[name]={
+      elapsed:timings[name],
+      maxRequestToHeaders:requests.length?Math.round(Math.max(...requests.map(
+        ({requestStart,responseStart})=>responseStart-requestStart))):null,
+      handlerTotal,
+      outsideHandler:handlerTotal===null?null:Math.max(0,timings[name]-handlerTotal),
+      svgBuild:totalFor(/svg;dur=([\d.]+)/),
+      feedback:await page.evaluate(()=>window.mareFeedbackMs==null?null:Number(window.mareFeedbackMs.toFixed(1))),
+    };
     return value;
   };
   const decoded=locator=>locator.evaluateAll(images=>Promise.all(images.map(image=>image.decode())));
@@ -166,7 +216,8 @@ test('Ateliê Maré · Chromium, Supabase local completo e MCP autenticado',{ski
   });
   await t.test('duas abas e CAS rejeitam versão antiga',async()=>{
     await tab.goto(workspace);
-    await click(page,'B · Ofício frontal');
+    await measure('Registrar escolha',()=>click(page,'B · Ofício frontal'));
+    await screenshot('05-materia-em-foco','#provas');
     await click(tab,'C · Rejeitar premissa');
     await notice(tab,'Outra aba alterou o projeto. Confira a versão atual antes de reaplicar.');
     assert.deepEqual(await scoped(client,command(3,{kind:'choose',choice:'C'})),{status:'conflict',currentVersion:4});
@@ -178,9 +229,10 @@ test('Ateliê Maré · Chromium, Supabase local completo e MCP autenticado',{ski
     assert.equal(committed.version,5);
     assert.deepEqual(await scoped(client,edit),committed);
     assert.equal((await scoped(client,{...edit,action:{kind:'choose',choice:'B'}})).status,'command_conflict');
-    loseResponse=true;
     const sent=command(5,{kind:'title',title});
+    loseCommand=sent.commandId;
     assert.deepEqual(await scoped(client,sent),{status:'unknown',retryAutomatically:false});
+    loseCommand=undefined;
     assert.ok(dispatched,'Supabase confirmou HTTP 200 antes de perder a resposta');
     const receipt=await scoped(client,{op:'receipt',commandId:sent.commandId});
     assert.equal(receipt.version,6);assert.equal(receipt.contract.workspace.title,title);
@@ -203,25 +255,39 @@ test('Ateliê Maré · Chromium, Supabase local completo e MCP autenticado',{ski
     psql(`insert into public.piece_versions(project_id,piece_id,version,content) values ('${projectId}','${pieceId}',1,\$seed\$${JSON.stringify(legacy)}\$seed\$),('${projectId}','${pieceId}',2,\$seed\$${JSON.stringify(governed)}\$seed\$)`);
     const result=await tool(client,'list_piece_versions',{projectId,pieceId});
     assert.deepEqual(result.structuredContent?.versions?.map(row=>row.content),[legacy,governed]);
+    const oldContent={headline:'Argila',price:'R$ 180',date:'',caption:'Ateliê Maré',captionOrigin:'user'};
+    const save=await tool(client,'save_piece_version',{projectId,pieceId,expectedVersion:2,content:oldContent});
+    assert.deepEqual(save.structuredContent,{status:'conflict',currentVersion:2,reason:'carousel_fields_required'});
+    const unchanged=await tool(client,'list_piece_versions',{projectId,pieceId});
+    assert.deepEqual(unchanged.structuredContent,result.structuredContent);
   });
   await t.test('Markdown, PNG e SVG: exportar, reabrir e editar só o título',async()=>{
     await page.reload();
     const started=performance.now();
-    const asset=async name=>(await context.request.get(origin+await page.getByRole('link',{name,exact:true}).first().getAttribute('href')));
-    assert.match(await (await asset('Baixar contrato Markdown')).text(),/R\$ 180/);
-    const png=await (await asset('PNG plano')).body();
+    const exportAsset=(name,label)=>measure(label,async()=>{
+      const [asset]=await Promise.all([
+        page.waitForEvent('download'),page.getByRole('link',{name,exact:true}).first().click(),
+      ]);
+      return readFile(await asset.path());
+    });
+    assert.match((await exportAsset('Baixar contrato Markdown','Exportar Markdown')).toString(),/R\$ 180/);
+    const png=await exportAsset('PNG plano','Exportar PNG');
     assert.equal(png.subarray(0,8).toString('hex'),'89504e470d0a1a0a');
-    const svg=await (await asset('SVG editável')).body();
+    const svg=await exportAsset('SVG editável','Exportar SVG');
     await page.getByLabel('SVG exportado pelo Ateliê').setInputFiles({name:'atelie.svg',mimeType:'image/svg+xml',buffer:svg});
-    await click(page,'Reabrir e conferir');
-    await notice(page,'Arte reaberta: Mesa Aberta · '+title);
-    await decoded(page.locator('#editar img'));
+    await measure('Reabrir SVG',async()=>{
+      await click(page,'Reabrir e conferir');
+      await notice(page,'Arte reaberta: Mesa Aberta · '+title);
+      await decoded(page.locator('#editar img'));
+    });
     const reopening=performance.now()-started;
     await screenshot('07-reabertura-svg','#editar');
     const editStarted=performance.now();
     await page.getByLabel('Novo título portátil').selectOption(facts.offer);
-    const [download]=await Promise.all([page.waitForEvent('download'),click(page,'Baixar SVG com título editado')]);
-    const edited=await readFile(await download.path(),'utf8');
+    const [download]=await measure('Até iniciar o download editado',()=>Promise.all([
+      page.waitForEvent('download'),click(page,'Baixar SVG com título editado'),
+    ]));
+    const edited=await measure('Completar download editado',async()=>readFile(await download.path(),'utf8'));
     const withoutTitle=text=>text.replace(/<text id="titulo"[\s\S]*?<\/text>/,'TITLE');
     assert.match(edited,/data-title="Oficina para iniciantes"/);
     assert.equal(withoutTitle(edited),withoutTitle(svg.toString('utf8')));
@@ -230,6 +296,55 @@ test('Ateliê Maré · Chromium, Supabase local completo e MCP autenticado',{ski
       await writeFile(join(screens,'atelie-mare-original.svg'),svg);
       await writeFile(join(screens,'atelie-mare-titulo-editado.svg'),edited);
     }
+  });
+  await t.test('feedback pendente, recuperação manual e exportação sem reenvio',async()=>{
+    const version=await scoped(client,{op:'read'});
+    const selected=facts.offer;
+    const select=page.getByLabel('Proposta de título');
+    await select.selectOption(selected);
+    await page.getByRole('link',{name:'Rotas',exact:true}).click();
+    await page.goBack();
+    assert.equal(await select.inputValue(),selected);
+    await click(page,'Prévia do agente simulado');
+    let dispatched=0, release;
+    const pause=new Promise(resolve=>{release=resolve;});
+    const fail=async route=>{
+      if(route.request().method()!=='POST')return route.continue();
+      dispatched++;
+      await pause;
+      await route.abort('failed');
+    };
+    const workspaceRequest=url=>url.pathname===appPath;
+    await page.route(workspaceRequest,fail);
+    const apply=page.getByRole('button',{name:'Aplicar só o título'});
+    await apply.click();
+    await notice(page,'Aplicar só o título… Aguarde a confirmação.');
+    await apply.click();
+    release();
+    await page.getByRole('button',{name:'Consultar versão'}).waitFor();
+    assert.equal(await select.inputValue(),selected);
+    assert.equal(await page.locator('main').getAttribute('data-mare-version'),String(version.version));
+    await apply.click();
+    assert.equal(dispatched,1);
+    await page.unroute(workspaceRequest,fail);
+    await click(page,'Consultar versão');
+    assert.equal(await select.inputValue(),selected);
+    assert.deepEqual(await scoped(client,{op:'read'}),version);
+    const [download]=await Promise.all([
+      page.waitForEvent('download'),page.getByRole('link',{name:'SVG editável',exact:true}).first().click(),
+    ]);
+    assert.match((await readFile(await download.path(),'utf8')),/<text id="titulo"/);
+    assert.notEqual(await page.evaluate(()=>window.mareFeedbackMs),null);
+    await click(page,'Prévia do agente simulado');
+    await measure('Atualizar só o título',async()=>{
+      await click(page,'Aplicar só o título');
+      await notice(page,'Versão '+(version.version+1)+' confirmada.');
+    });
+    const updated=await scoped(client,{op:'read'});
+    assert.equal(updated.version,version.version+1);
+    assert.deepEqual(updated.contract,{
+      ...version.contract,workspace:{...version.contract.workspace,title:selected,undoTitle:title},
+    });
   });
   await t.test('troca de conta e revogação do token antigo',async()=>{
     assert.ok((await signOut(context)).ok());
@@ -245,7 +360,7 @@ test('Ateliê Maré · Chromium, Supabase local completo e MCP autenticado',{ski
     assert.notEqual(newAccount.id,owner.id);
     assert.equal((await page.goto(workspace)).status(),404);
   });
-  const baseline={viewport:desktop,timingsMs:timings};
+  const baseline={viewport:desktop,timingsMs:timings,breakdownMs:breakdown};
   t.diagnostic(`Linha de base (uma execução local, ms): ${JSON.stringify(baseline)}`);
   if(screens)await writeFile(join(screens,'baseline.json'),JSON.stringify(baseline,null,2)+'\n');
 });
