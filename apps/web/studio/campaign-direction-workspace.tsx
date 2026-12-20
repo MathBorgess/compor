@@ -262,6 +262,7 @@ export default function CampaignDirectionWorkspace({scope, storage, brief, audie
   }
 
   return <StudioDialog title={title} className={styles.workspace} closeLabel="Fechar direção de campanha" closeDisabled={busy} onClose={close}>
+    <a href={`/api/studio/campaign-direction-state?projectId=${projectId}`} target="_blank" rel="noopener">Abrir caso Ateliê Maré</a>
     {notice && notice !== copied && <p role="status">{notice}</p>}
     {error && <p role="alert">{error}</p>}
     {!record && !error && <p role="status">Carregando histórico…</p>}

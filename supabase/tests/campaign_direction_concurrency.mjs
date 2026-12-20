@@ -84,4 +84,22 @@ try {
   assert.deepEqual(await execute(command(21)),{status:'revoked'});
   assert.equal((await sql('select count(*) from public.campaign_direction_revisions;')).trim(),'2');
   console.log('PASS: CAS concorrente, recibo original, comando divergente, fatos, isolamento e revogação da sessão.');
+
+  await sql(await readFile(new URL('../migrations/20261220000060_atelie_mare_workspace.sql',import.meta.url),'utf8'));
+  await sql(`insert into auth.sessions(id,user_id) values ('${session}','${owner}');`);
+  assert.deepEqual(await execute(receipt),applied);
+  const action=(n,version,action)=>({...command(n,version),action});
+  assert.equal((await execute(command(23,2))).version,3);
+  assert.equal((await execute(action(24,3,{kind:'choose',choice:'A'}))).contract.workspace.choice,'A');
+  assert.equal((await execute(action(25,4,{kind:'choose',choice:'B'}))).contract.workspace.choice,'B');
+  assert.equal((await execute(action(26,5,{kind:'font',status:'cleared'}))).status,'invalid');
+  assert.equal((await execute(action(26,5,{kind:'font',status:'selected'}))).contract.workspace.font,'selected');
+  assert.equal((await execute(action(27,6,{kind:'font',status:'cleared'}))).contract.workspace.font,'cleared');
+  assert.equal((await execute(action(28,7,{kind:'title',title:'Oficina · R$ 190'}))).status,'invalid');
+  assert.equal((await execute(action(28,7,{kind:'title',title:'Comece pela argila'}))).contract.workspace.title,'Comece pela argila');
+  assert.equal((await execute(action(29,8,{kind:'undo'}))).contract.workspace.title,'Oficina para iniciantes');
+  assert.equal((await execute(action(30,9,{kind:'choose',choice:'C'}))).contract.workspace.choice,'C');
+  assert.deepEqual((await execute({op:'history'})).revisions.slice(0,7).map(row=>row.contract.workspace.choice),['C','B','B','B','B','B','A']);
+  assert.deepEqual(await execute({op:'history'},other,otherSession),{status:'not_found'});
+  console.log('PASS: histórico A/B/C, fonte, edição limitada, desfazer e compatibilidade dos recibos antigos.');
 } finally {await sql(`drop database ${database} with (force);`,'postgres');}

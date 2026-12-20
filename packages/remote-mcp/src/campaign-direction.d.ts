@@ -2,18 +2,25 @@ import type { z } from 'zod';
 import type { ProjectContext } from './index.js';
 
 export type CampaignFacts = { brand: 'Ateliê Maré'; offer: 'Oficina para iniciantes'; price: 'R$ 180' };
+export const campaignTitles: readonly ['Oficina para iniciantes', 'Sua primeira peça em argila', 'Um primeiro encontro com a argila', 'Comece pela argila'];
+export type CampaignTitle = typeof campaignTitles[number];
+export type CampaignWorkspace = { choice: 'A' | 'B' | 'C'; font: 'suggested' | 'selected' | 'cleared'; title: CampaignTitle; undoTitle: CampaignTitle | null };
+export type CampaignAction = { kind: 'choose'; choice: CampaignWorkspace['choice'] } |
+  { kind: 'font'; status: 'selected' | 'cleared' } | { kind: 'title'; title: CampaignTitle } | { kind: 'undo' };
 export type CampaignContract = {
   facts: CampaignFacts;
   review: 'approved' | 'draft';
   omissions: ['date', 'time', 'location', 'spots'];
   conflicts: { hierarchyDate: 'omit_date'; counterexampleCrop: 'preserve_rim' };
+  workspace?: CampaignWorkspace;
 };
 export type CampaignRequest = { projectId: string } & (
-  { op: 'read' } | { op: 'receipt'; commandId: string } |
-  { op: 'review_contract'; commandId: string; expectedVersion: number; facts: CampaignFacts; review: CampaignContract['review'] }
+  { op: 'read' } | { op: 'history' } | { op: 'receipt'; commandId: string } |
+  { op: 'review_contract'; commandId: string; expectedVersion: number; facts: CampaignFacts; review: CampaignContract['review']; action?: CampaignAction }
 );
 export type CampaignResult =
   | { status: 'found'; projectId: string; version: number; contract: CampaignContract }
+  | { status: 'history'; projectId: string; revisions: {version: number; contract: CampaignContract}[] }
   | { status: 'applied'; projectId: string; commandId: string; version: number; contract: CampaignContract }
   | { status: 'conflict'; currentVersion: number }
   | { status: 'absent' | 'command_conflict' | 'invalid' | 'not_found' | 'revoked' };
