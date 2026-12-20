@@ -39,6 +39,11 @@ const nextConfig = {
         loaders: [{ loader: './build/studio-schema-loader.cjs', options: { reuseStudioFacade: true } }],
         as: '*.js',
       },
+      'index.js': {
+        condition: { all: ['browser', 'production', { path: /(?:^|\/)node_modules\/next\/dist\/compiled\/path-to-regexp\/index\.js$/ }] },
+        loaders: ['./build/next-browser-patterns-loader.cjs'],
+        as: '*.js',
+      },
       '*.js': {
         condition: { all: ['browser', 'production', { path: /(?:^|\/)node_modules\/next\/dist\/(?:lib|shared\/lib|client|pages)\// }] },
         loaders: ['./build/next-browser-esm-loader.cjs'],
