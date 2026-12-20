@@ -8,6 +8,11 @@
       "types": "./src/index.d.ts",
       "import": "./src/index.mjs",
       "default": "./src/index.mjs"
+    },
+    "./evaluation": {
+      "types": "./src/evaluation.d.ts",
+      "import": "./src/evaluation.mjs",
+      "default": "./src/evaluation.mjs"
     }
   },
   "engines": {
