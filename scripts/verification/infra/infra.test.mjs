@@ -1,16 +1,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { readFile, mkdtemp, mkdir, copyFile, appendFile, rm } from 'node:fs/promises';
+import { mkdtemp, mkdir, copyFile, appendFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { PGlite } from '@electric-sql/pglite';
+import { createSyntheticDatabase } from './synthetic-database.mjs';
 import { defaultRepoRoot, onlyLoopback, verifyMigrations } from './preflight.mjs';
 import { FIXTURE_USERS, FIXTURE_OPENAI_KEY } from './stack.mjs';
 
 test('manifest refuses a changed migration instead of reporting the pinned schema', async t => {
   const expected = await verifyMigrations();
-  assert.equal(expected.migrations.length, 56);
+  assert.equal(expected.migrations.length, 58);
   const root = await mkdtemp(join(tmpdir(), 'compor-infra-migration-negative-'));
   t.after(() => rm(root, { recursive: true, force: true }));
   await mkdir(join(root, 'supabase/migrations'), { recursive: true });
@@ -23,22 +23,6 @@ test('network precondition rejects an interface able to leave loopback', () => {
   assert.equal(onlyLoopback({ lo: [{ internal: true }] }), true);
   assert.equal(onlyLoopback({ lo: [{ internal: true }], eth0: [{ internal: false }] }), false);
 });
-
-async function createSyntheticDatabase(t) {
-  const directory = await mkdtemp(join(tmpdir(), 'compor-infra-sql-'));
-  let db = new PGlite(directory);
-  t.after(async () => { await db.close(); await rm(directory, { recursive: true, force: true }); });
-  await db.exec('create database compor_verify');
-  await db.close();
-  db = new PGlite(directory, { database: 'compor_verify', username: 'postgres' });
-  const baseline = await readFile(new URL('./baseline.sql', import.meta.url), 'utf8');
-  await assert.rejects(db.exec(baseline), /refusing non-empty or unguarded/);
-  const inventory = await verifyMigrations();
-  const sources = [];
-  for (const migration of inventory.migrations) sources.push(await readFile(join(defaultRepoRoot, 'supabase/migrations', migration.name), 'utf8'));
-  await db.exec("begin; set local compor.verification_baseline='synthetic-offline-v1';\n" + baseline + '\n' + sources.join('\n') + '\ncommit;');
-  return db;
-}
 
 test('all unchanged migrations run on the declared fixture and preserve roles, RLS and the fixed Vault RPC', { timeout: 30_000 }, async t => {
   const db = await createSyntheticDatabase(t);

@@ -88,6 +88,7 @@ import StudioChat from "./studio-chat";
 import {renderFirstPostComposer,useFirstPostComposer} from './first-post-composer-workspace';
 import {useFirstPostRequest} from "./use-first-post-request";
 import {useComposerAttempt} from './use-composer-attempt';
+import PostRecoveryNotice from './post-recovery-notice';
 import {useCarouselComposition} from './use-carousel-composition';
 import {useStudioArtLoader} from './use-studio-art-loader';
 import {postRequestTextIsValid} from '../lib/first-post-intent';
@@ -668,10 +669,10 @@ function ProjectStudio({
   const exploration=usingParallel?{...parallel,blocked:parallel.phase==='blocked',parallelBlocked:false,awaitingAnswer:explorationRequested?false:legacyExploration.awaitingAnswer,resuming:false,resumeError:null,progress:null,resume:parallel.start}:legacyExploration;
   const pendingTurn=s?.adjustments.find(item=>!['completed','failed'].includes(item.status));
   const pendingPostAttempt=pendingTurn?.context.pieceId===draft?.pieceId?pendingTurn:undefined;
-  const attempt=useComposerAttempt(project.id,draft?.pieceId,inFirstComposer,pendingPostAttempt?.id,authenticatedFetch);
+  const attempt=useComposerAttempt(project.id,draft?.pieceId,inFirstComposer,pendingPostAttempt?.id,authenticatedFetch,{userId,session,isActive:isStudioActive,projects});
   const checkingProposal=proposalCheck===proposalRequest.current.sequence;
-  const proposalsRunning=explorationRequested&&exploration.running&&!exploration.paused&&!exploration.blocked&&(usingParallel||!exploration.awaitingFeedback&&!legacyExploration.awaitingNextBatch);
-  const proposalsLocked=explorationVisible&&(checkingProposal||parallelGesture!==null||proposalsRunning&&exploration.phase!=='waiting');
+  const proposalsRunning=explorationRequested&&exploration.running&&!exploration.paused&&(usingParallel||!exploration.blocked&&!exploration.awaitingFeedback&&!legacyExploration.awaitingNextBatch);
+  const proposalsLocked=explorationVisible&&(checkingProposal||parallelGesture!==null||proposalsRunning&&!exploration.blocked&&exploration.phase!=='waiting');
   const parallelStart=useRef(parallel.start);parallelStart.current=parallel.start;
   useEffect(()=>{
     const gesture=parallelGesture;
@@ -1690,11 +1691,20 @@ function ProjectStudio({
       if (active.current) setApproving(false);
     }
   }
-  const parallelRecovery=referencesOpen&&(!usingParallel||!explorationRequested||parallel.phase==='blocked'||parallel.paused||parallel.awaitingFeedback)&&<ParallelExplorationRecovery {...(referenceAuthorityEnabled?{createVisualAuthoritySnapshot,visualAuthorityHeaders}:{})} userId={userId} projectId={project.id} conversationId={referenceScope} credentialSource={credentialSource} credentialEpoch={credentialEpoch} replacementAvailable={usingParallel&&!visualUnavailable} allowReplacement={!referenceUploading&&usingParallel&&!visualUnavailable&&(!referenceAuthorityEnabled||authorityStatus==='ready')&&canUseProjectAI&&parallel.ready&&Boolean(s&&!s.adjustments.some(item=>!['completed','failed'].includes(item.status)))} getReplacementReferences={getReplacementReferences} generationFingerprint={s?JSON.stringify({idea,post:referenceScope==='references'?null:postContext(s,referenceScope),brief:s.brief,persona:s.persona,direction:s.direction,offerFacts:s.offerFacts,references:s.references}):undefined} getReplacementContext={async()=>{const value=session.get();if(!value)throw Error('context_unavailable');const state=conversationContext(value,referenceScope);const currentIdea=referenceScope==='references'?idea:postContext(state,referenceScope).message||idea;return parallelExplorationContext(state,project.id,referenceScope,currentIdea);}} getApiKey={getApiKey} isAuthenticated={isAuthenticated} onCompleted={async (...args)=>{await onExplorationCompleted(...args);if(active.current)setRecoveredCompletions(value=>value+1);}} onContinuePlan={!pendingTurn&&!referenceUploading&&canUseProjectAI&&usingParallel&&!parallel.running&&!visualUnavailable&&(!referenceAuthorityEnabled||authorityStatus==='ready')&&parallel.ready&&parallel.epochReady?runProposalRequest:undefined}/>;
+  const parallelRecovery=referencesOpen&&(!usingParallel||!explorationRequested||parallel.phase==='blocked'||parallel.paused||parallel.awaitingFeedback)&&<ParallelExplorationRecovery onArchived={parallel.onArchived} {...(referenceAuthorityEnabled?{createVisualAuthoritySnapshot,visualAuthorityHeaders}:{})} userId={userId} projectId={project.id} conversationId={referenceScope} credentialSource={credentialSource} credentialEpoch={credentialEpoch} replacementAvailable={usingParallel&&!visualUnavailable} allowReplacement={!referenceUploading&&usingParallel&&!visualUnavailable&&(!referenceAuthorityEnabled||authorityStatus==='ready')&&canUseProjectAI&&parallel.ready&&Boolean(s&&!s.adjustments.some(item=>!['completed','failed'].includes(item.status)))} getReplacementReferences={getReplacementReferences} generationFingerprint={s?JSON.stringify({idea,post:referenceScope==='references'?null:postContext(s,referenceScope),brief:s.brief,persona:s.persona,direction:s.direction,offerFacts:s.offerFacts,references:s.references}):undefined} getReplacementContext={async()=>{const value=session.get();if(!value)throw Error('context_unavailable');const state=conversationContext(value,referenceScope);const currentIdea=referenceScope==='references'?idea:postContext(state,referenceScope).message||idea;return parallelExplorationContext(state,project.id,referenceScope,currentIdea);}} getApiKey={getApiKey} isAuthenticated={isAuthenticated} onCompleted={async (...args)=>{await onExplorationCompleted(...args);if(active.current)setRecoveredCompletions(value=>value+1);}} onContinuePlan={!pendingTurn&&!referenceUploading&&canUseProjectAI&&usingParallel&&!parallel.running&&!visualUnavailable&&(!referenceAuthorityEnabled||authorityStatus==='ready')&&parallel.ready&&parallel.epochReady?runProposalRequest:undefined}/>;
   const explorationRecovery=<>{!exploration.parallelBlocked&&(exploration.awaitingFeedback ? <div className="studio-message studio-exploration-recovery" data-role="assistant"><p>Mostrei duas rodadas de propostas. Você já está satisfeito com alguma delas? Conte o que achou ou peça mais opções.</p>{exploration.resumeError && <p role="alert">{exploration.resumeError}</p>}{canUseProjectAI && <button type="button" className="studio-button-secondary" disabled={exploration.resuming} onClick={requestProposals}>{exploration.resuming?'Retomando…':'Gerar mais propostas'}</button>}</div> : exploration.blocked ? <div className="studio-exploration-recovery"><p role="status">{exploration.status}</p>{canUseProjectAI && <button type="button" onClick={requestProposals}>Consultar e retomar</button>}</div> : exploration.awaitingAnswer && <div className="studio-exploration-recovery"><p role="status">{exploration.status}</p>{canUseProjectAI && <button type="button" className="studio-button-secondary" onClick={requestProposals}>Gerar mais propostas</button>}</div>)}</>;
   const renderChat = (conversationId:string|undefined,intro=false,readOnly=false,referenceWorkbench=false) => (
     <StudioChat key={`${userId}:${project.id}:${conversationId??"legacy"}`} conversationId={conversationId} selectedVisualsAvailable={selectedVisualsAvailable} selectedVisualsRequired={selectedVisualsRequired} referenceAuthorityBlocked={referenceAuthorityEnabled&&authorityStatus!=='ready'} {...(referenceAuthorityEnabled?{checkReferenceAuthority,createVisualAuthoritySnapshot,visualAuthorityHeaders}:{})} portalTarget={conversationId===referenceScope&&referencesOpen?referenceChatTarget:inFirstComposer&&conversationId===draft?.pieceId?composerChatTarget:null} intro={intro&&!inFirstComposer&&!(conversationId===referenceScope&&referenceChatTarget)} readOnly={readOnly} referenceWorkbench={referenceWorkbench||Boolean(conversationId===referenceScope&&referencesOpen)} allowReferenceAnalysis={!inFirstComposer&&referencesOpen&&(explorationRequested||Boolean(s?.references.length))&&!proposalsLocked&&conversationId===referenceScope} onReferenceWait={reportReferenceWait} onRevealArt={conversationId&&conversationId!=='references'?()=>setChatMinimized(true):undefined}
       recoveryRef={conversationId===draft?.pieceId?attempt.recoveryRef:undefined}
+      checkImageMarker={attempt.recovery.checkMarker}
+      retiredImage={attempt.recovery.retired}
+      onReadImage={async ({blob,pieceId,version})=>{
+        const selected=session.get()?.selection;
+        if(!isStudioActive()||selected?.pieceId!==pieceId||selected.baseVersion!==version)return false;
+        invalidateBaseLoad();
+        setBase(blob);
+        return true;
+      }}
       onComposerPhase={inFirstComposer&&conversationId===draft?.pieceId?firstPostComposer.setPhase:undefined}
       onReviewPlan={carouselPlan&&conversationId===draft?.pieceId&&!referencesOpen?()=>nextStage('review'):undefined}
       onOpenAttempt={openAttempt}
@@ -1913,7 +1923,7 @@ function ProjectStudio({
       action:{label:'Verificar disponibilidade',run:parallel.recheckEpoch},
     };
     if(usingParallel&&!parallel.epochReady)return {message:'Verificando a disponibilidade da exploração…'};
-    if(usingParallel&&parallel.running&&(parallel.paused||parallel.phase==='blocked'))return {message:'Concluindo a pausa da tentativa anterior…'};
+    if(usingParallel&&parallel.running&&parallel.paused)return {message:'Concluindo a pausa da tentativa anterior…'};
     return undefined;
   })();
   const confirmedProposals=parallel.progress?.children.filter(item=>item.status==='completed').length??0;
@@ -2018,6 +2028,7 @@ function ProjectStudio({
     <div className="studio-workspace-host" hidden={stage!=='studio'||referencesOpen&&!referencesModal}>
       {(preparing || inPostCatalog || preparingPost || composer) && <button type="button" className="studio-button-secondary" onClick={() => setCampaignOpen(true)}>Direção criativa de campanha</button>}
       {onReturnToDraft&&!composer&&stage==='studio'&&<button type="button" className="studio-button-secondary" onClick={()=>{void returnToDraft();}}>Voltar ao rascunho</button>}
+      {!composer&&attempt.recovery.blocker&&<PostRecoveryNotice recovery={attempt.recovery} open={openAttempt}/>}
       {pendingTurn&&!preparing&&!composer&&!viewingPendingConversation&&<p className="studio-hint" role="status">Há um pedido ainda não confirmado. <button type="button" onClick={()=>{if(!pendingTurn.context.conversationId){setSettings('history');}else if(pendingTurn.context.conversationId==='references'){setReferenceScope('references');setSettings('references');}else{setChatMinimized(false);openPost(pendingTurn.context.pieceId);}}}>Abrir a conversa desse pedido</button></p>}
       {preparing&&s.workflow.phase!=='references'&&<><PreparationSteps phase={s.workflow.phase}/>{s.workflow.phase==='context'?<ProjectQuestions state={s} defaultAvailable={defaultAvailable} canSkipToPost={defaultAvailable||canUseAI} aiBadgeLabel={credentialSource==='byok'&&canUseAI?'✦ Sua chave OpenAI conectada':defaultAvailable?'✦ IA do Compor incluída':undefined} onChange={patch=>local.change(value=>updateWorkflow(updateBrief(value,patch),{contextStarted:true}))} onStep={contextStep=>local.change(value=>updateWorkflow(value,{contextStep}))} onContinue={()=>local.change(value=>updateWorkflow(value,{phase:'ai'}))} onSkipToPost={()=>prepareInitialComposer(credentialSource)}/>:aiPanel}</>}
       {!preparing&&inPostCatalog&&<ProjectPosts state={s} versions={versions} posts={postRecords} hasPreview={hasPreview} loadThumbnail={async(pieceId,version,signal)=>await workingImage(pieceId,version)??readPostThumbnail(project.id,pieceId,version,signal)} onOpen={openPost} onNew={()=>newPost()} onDelete={(pieceId,name)=>{setPostDeleteError('');setPostDeleteTarget({pieceId,name});}}/>}

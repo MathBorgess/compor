@@ -3,8 +3,8 @@ import * as z from './schema.ts';
 import {validateCompletedExplorationPlan,validateExplorationContext} from '@compor/agents-api/exploration-plan-contract';
 import {createParallelJournalStore,parseParallelPreparation,type ParallelPreparation,type ParallelJournal} from './parallel-exploration-journal.ts';
 import {createParallelIntentClient} from './parallel-exploration-intent-client.ts';
-import {createParallelExplorationClient,type BatchSnapshot} from './parallel-exploration-client.ts';
-import {observeParallelBatch} from './parallel-exploration-observer.ts';
+import {createParallelExplorationClient,ParallelBatchAbsent,type BatchSnapshot} from './parallel-exploration-client.ts';
+import {observeParallelBatch,observeWithinDeadline,ParallelObservationError} from './parallel-exploration-observer.ts';
 import {parseVisualInputManifest,type VisualInputManifest} from '@compor/agents-api/visual-input-contract';
 import {assertReferenceVisualCapability,type VisualAuthorityScope} from './reference-visual-authority.ts';
 import {selectedVisualInputImages,visualInputImages,type SelectedVisualInput} from './selected-visual-input.ts';
@@ -22,6 +22,14 @@ export function createParallelDispatcher(options:Options){
   let savingIntent:Promise<ParallelPreparation>|null=null;
   let stopping:Promise<'revoked'|'unknown'>|null=null;
   const commandAbort=new AbortController();
+  // Mutations are sequential. Observation may end before the current command
+  // settles, so keep it cancellable independently of the read deadline.
+  let pendingCommand:Promise<void>|undefined;
+  function track<T>(command:Promise<T>){
+    const clear=()=>{pendingCommand=undefined;};
+    pendingCommand=command.then(clear,clear);
+    return command;
+  }
   const stillAllowed=()=>active&&allowed();
   const ensure=()=>{if(!stillAllowed())throw Error('parallel_paused');};
   const abortableSleep=(ms:number)=>new Promise<void>(resolve=>{
@@ -44,17 +52,30 @@ export function createParallelDispatcher(options:Options){
     if(!snapshot||JSON.stringify(snapshot.manifest)!==JSON.stringify(parseVisualInputManifest(value.visualInput)))throw Error('visual_snapshot_unavailable');
     return snapshot;
   }
-  async function readPlan(value:ParallelPreparation,key:string,op:'submit'|'poll'){
+  async function readPlan(value:ParallelPreparation,key:string,op:'submit'|'poll',signal:AbortSignal){
     const visual=value.visualInput===undefined?undefined:parseVisualInputManifest(value.visualInput);
     const snapshot=op==='submit'?await visualSnapshot(value):null;ensure();
     const images=snapshot?await visualInputImages(snapshot):undefined;ensure();
     const visualAuthority=op==='submit'?await authority(value):undefined;ensure();
     if(visualAuthority&&visual)assertReferenceVisualCapability(value.userId,visual,visualAuthority.headers);
-    const result=await fetchApi('/api/studio/exploration-batches/plan',{method:'POST',headers:{...headers,...visualAuthority?.headers,...(value.credentialSource==='byok'?byokJsonHeaders(key):{})},signal:commandAbort.signal,body:JSON.stringify({op,projectId:value.projectId,conversationId:value.conversationId,batchId:value.batchId,requestId:value.planRequestId,context:value.context,...(visual?{visualInput:visual}:{}),...(images?{referenceImages:images}:{}),...(op==='submit'?{intentId:value.intentId}:{})})});
+    signal.throwIfAborted();
+    const result=await fetchApi('/api/studio/exploration-batches/plan',{method:'POST',headers:{...headers,...visualAuthority?.headers,...(value.credentialSource==='byok'?byokJsonHeaders(key):{})},signal:op==='submit'?commandAbort.signal:AbortSignal.any([signal,commandAbort.signal]),body:JSON.stringify({op,projectId:value.projectId,conversationId:value.conversationId,batchId:value.batchId,requestId:value.planRequestId,context:value.context,...(visual?{visualInput:visual}:{}),...(images?{referenceImages:images}:{}),...(op==='submit'?{intentId:value.intentId}:{})})});
     const payload=response.parse(await result.json());
     if(payload.requestId!==undefined&&payload.requestId!==value.planRequestId)throw Error('plan_mismatch');
     if(payload.status==='completed'&&(!result.ok||payload.batchId!==value.batchId||payload.requestId!==value.planRequestId||!payload.planBinding||!validateExplorationContext(value.context)||!validateCompletedExplorationPlan(payload.plan,value.context,visual)))throw Error('plan_mismatch');
     return payload;
+  }
+  function confirmIntent(value:ParallelPreparation,key:string,snapshot?:SelectedVisualInput){
+    return observeWithinDeadline(async(_signal,remaining)=>{
+      if(snapshot&&options.createVisualAuthoritySnapshot){
+        await options.createVisualAuthoritySnapshot(authorityScope(value),snapshot.manifest);ensure();remaining();
+      }
+      const intentAuthority=await authority(value);ensure();remaining();
+      const epoch=await track(intents.create(value,key,intentAuthority,commandAbort.signal));ensure();remaining();
+      current=await store.updatePreparation(value.userId,value.revision,{kind:'intent_confirmed',epoch});ensure();remaining();
+      if(options.beforePlan)await track(options.beforePlan(current,commandAbort.signal));
+      return current;
+    },now);
   }
   async function start(input:unknown,apiKey:string,snapshot?:SelectedVisualInput):Promise<void>{
     if(started)throw Error('parallel_already_started');started=true;ensure();
@@ -63,17 +84,19 @@ export function createParallelDispatcher(options:Options){
     if(Boolean(snapshot)!==(preparation.visualInput!==undefined))throw Error('visual_snapshot_unavailable');
     savingIntent=store.createBeforePlanning(preparation,snapshot);
     current=await savingIntent;savingIntent=null;ensure();
-    if(snapshot&&options.createVisualAuthoritySnapshot){await options.createVisualAuthoritySnapshot(authorityScope(current),snapshot.manifest);ensure();}
-    const intentAuthority=await authority(current);ensure();
-    const intentEpoch=await intents.create(current,apiKey,intentAuthority,commandAbort.signal);ensure();
-    current=await store.updatePreparation(current.userId,current.revision,{kind:'intent_confirmed',epoch:intentEpoch});ensure();
-    if(options.beforePlan){await options.beforePlan(current,commandAbort.signal);ensure();}
+    current=await confirmIntent(current,apiKey,snapshot);ensure();
     current=await store.updatePreparation(current.userId,current.revision,{kind:'plan_submitted'});ensure();
     onPlanning('planning');
-    let plan=await readPlan(current,apiKey,'submit');
-    while(plan.status==='running'&&stillAllowed()){
-      await abortableSleep(3000);ensure();plan=await readPlan(current,apiKey,'poll');
-    }
+    const attempt=current;
+    const plan=await observeWithinDeadline(async(signal,remaining)=>{
+      let result=await track(readPlan(attempt,apiKey,'submit',signal));
+      while(result.status==='running'&&stillAllowed()){
+        await abortableSleep(Math.min(3000,remaining()));
+        ensure();remaining();
+        result=await readPlan(attempt,apiKey,'poll',signal);
+      }
+      return result;
+    },now);
     ensure();
     if(plan.status!=='completed'||!plan.planBinding)throw Error('plan_unconfirmed');
     current=await store.updatePreparation(current.userId,current.revision,{kind:'planned',plan:plan.plan});ensure();
@@ -91,14 +114,35 @@ export function createParallelDispatcher(options:Options){
     onPlanning('executing');
     // The command is sent once. Observation is independent, read-only and may
     // display individual receipts before the command itself returns.
-    const executionAuthority=await authority(attempt);ensure();
+    const executionAuthority=await observeWithinDeadline(()=>authority(attempt),now);ensure();
     if(executionAuthority&&visual)assertReferenceVisualCapability(attempt.userId,visual,executionAuthority.headers);
     const command=fetchApi('/api/studio/exploration-batches/execute',{method:'POST',headers:{...headers,...executionAuthority?.headers,...credentialHeader(attempt,apiKey)},signal:commandAbort.signal,body:JSON.stringify({projectId:attempt.projectId,conversationId:attempt.conversationId,batchId:attempt.batchId,intentId:attempt.intentId,planRequestId:attempt.planRequestId,context:attempt.context,plan:attempt.plan,planBinding:binding,imageIds:attempt.imageIds,...(visual?{visualInput:visual,referenceImages:images}:{})})}).catch(()=>null);
-    const observation=observeParallelBatch({inspect:()=>recovery.inspectBatch(attempt,now,visible),isActive:()=>active&&canInspect(),onObservation:onSnapshot,onUnavailable,sleep:abortableSleep,intervalMs:3000});
-    // Stopping observation must not hold the account lock until an already
-    // dispatched server request returns. Its outcome remains in the journal.
-    void command;
-    await observation;
+    track(command);
+    let refusal:ParallelObservationError|undefined;
+    void command.then(async result=>{
+      if(!result||![403,409].includes(result.status))return;
+      const raw:unknown=await result.json();
+      if(result.status===403&&z.strictObject({error:z.enum(['invalid_origin','invalid_plan','invalid_intent','visual_authorization_unavailable'])}).safeParse(raw).success){
+        refusal=new ParallelObservationError('refused');
+      }else if(result.status===409){
+        const decision=z.strictObject({batchId:z.uuid(),status:z.enum(['busy','blocked','cooldown','awaiting_feedback','revoked','conflict','partial']),retryAutomatically:z.literal(false)}).safeParse(raw);
+        if(decision.success&&decision.data.batchId===attempt.batchId)refusal=new ParallelObservationError('busy');
+      }
+    }).catch(()=>{/* A lost or unrecognized response leaves the receipts authoritative. */});
+    await observeWithinDeadline((signal,remaining)=>observeParallelBatch({
+      inspect:async()=>{
+        // An absent read started before the response can race with reservation.
+        const rejected=refusal;
+        remaining();
+        try{return await recovery.inspectBatch(attempt,now,visible,AbortSignal.any([commandAbort.signal,signal]));}
+        catch(error){
+          if(rejected&&error instanceof ParallelBatchAbsent)throw rejected;
+          throw error;
+        }
+      },
+      isActive:()=>active&&!signal.aborted&&canInspect(),onObservation:onSnapshot,onUnavailable,
+      sleep:ms=>abortableSleep(Math.min(ms,remaining())),intervalMs:3000,
+    }),now);
   }
   /** Explicit continuation of the same validated plan, with a fresh intent; never replans. */
   async function resumePlanned(preparation:ParallelPreparation,newIntentId:string,apiKey:string):Promise<void>{
@@ -106,7 +150,7 @@ export function createParallelDispatcher(options:Options){
     if(preparation.stage!=='planned'||!preparation.intentId||preparation.expectedEpoch===undefined||!preparation.planSubmitted||(preparation.credentialSource==='byok'&&!/^sk-[^\s]{20,300}$/.test(apiKey)))throw Error('parallel_invalid');
     const manifest=preparation.visualInput===undefined?undefined:parseVisualInputManifest(preparation.visualInput);
     if(manifest?.entries.some(entry=>entry.inputOrigin==='external')){
-      const original=await authority(preparation);ensure();
+      const original=await observeWithinDeadline(()=>authority(preparation),now);ensure();
       if(!original)throw Error('reference_authority_unavailable');
       assertReferenceVisualCapability(preparation.userId,manifest,original.headers);
     }
@@ -114,7 +158,7 @@ export function createParallelDispatcher(options:Options){
     await visualSnapshot(current);ensure();
     // The current revoke endpoint does not prove the epoch at which its
     // tombstone was created. Never adopt the account's later epoch here.
-    const recovered=await recovery.inspectPlan(current,apiKey);ensure();
+    const recovered=await observeWithinDeadline(signal=>recovery.inspectPlan(preparation,apiKey,AbortSignal.any([commandAbort.signal,signal])),now);ensure();
     if(recovered.status!=='completed'||!recovered.binding)throw Error('plan_unconfirmed');
     let latest=await store.loadPreparation(current.userId);ensure();
     if(!latest||latest.intentId!==current.intentId||latest.stage!=='planned')throw Error('parallel_conflict');
@@ -128,10 +172,7 @@ export function createParallelDispatcher(options:Options){
     const scope={userId:latest.userId,projectId:latest.projectId,batchId:latest.batchId};
     savingIntent=store.reissuePlannedIntent(scope,latest.revision,newIntentId,latest.revocationEpoch);
     current=await savingIntent;savingIntent=null;ensure();
-    const resumedAuthority=await authority(current);ensure();
-    const createdEpoch=await intents.create(current,apiKey,resumedAuthority,commandAbort.signal);ensure();
-    current=await store.updatePreparation(current.userId,current.revision,{kind:'intent_confirmed',epoch:createdEpoch});ensure();
-    if(options.beforePlan){await options.beforePlan(current,commandAbort.signal);ensure();}
+    current=await confirmIntent(current,apiKey);ensure();
     await executePlanned(current,recovered.binding,apiKey);
   }
   async function revokeCurrentIntent():Promise<'revoked'|'unknown'>{
@@ -155,5 +196,5 @@ export function createParallelDispatcher(options:Options){
     stopping=revokeCurrentIntent();
     return stopping;
   }
-  return {start,resumePlanned,stop};
+  return {start,resumePlanned,stop,get pendingCommand(){return pendingCommand;}};
 }

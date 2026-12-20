@@ -372,7 +372,7 @@ for(const unavailable of [false,true])test(unavailable
  if(unavailable){
   await deniedImageSnapshot;
   // HTTP 503 arrives before the original poll releases the chat's recovery lock.
-  const chatConsult=composer.getByRole('button',{name:'Consultar esta tentativa',exact:true,includeHidden:true});
+  const chatConsult=composer.getByRole('button',{name:'Continuar solicitação',exact:true,includeHidden:true});
   await chatConsult.and(page.locator(':enabled')).waitFor({state:'attached'});
   assert.equal(await chatConsult.isVisible(),false,'a conversa segue recolhida ao consultar pelo compositor');
   const consult=composer.getByRole('button',{name:'Consultar tentativa',exact:true});
@@ -427,5 +427,331 @@ for(const unavailable of [false,true])test(unavailable
  assert.equal(snapshots.get(body.requestId).manifestDigest,visualInputDigest(body.visualInput));
  assert.ok(requests.some(({path,op})=>path.endsWith('/reference-authority/snapshot')&&op==='read'));
  assert.equal(await page.evaluate(token=>(JSON.stringify(localStorage)+JSON.stringify(sessionStorage)).includes(token),capability),false);
+ assert.deepEqual(errors,[]);
+});
+
+const previousPost='00000000-0000-4000-8000-000000000075';
+const previousProject='00000000-0000-4000-8000-000000000076';
+const imageMarker=`compor-image-submission:${user}`;
+async function recoveryStudio(t){
+ const fixture=await studio(t,{defaultAvailable:true,width:1440});
+ fixture.epochAvailable=true;
+ const {page,origin,pinImages}=fixture;
+ await page.goto(origin);
+ pinImages.set('synthetic',Buffer.from(await page.evaluate(()=>{
+  const c=document.createElement('canvas');c.width=36;c.height=64;
+  return c.toDataURL().split(',')[1];
+ }),'base64'));
+ await page.getByLabel('Nome do projeto',{exact:true}).fill('Estúdio de cerâmica');
+ await page.getByRole('button',{name:'Criar projeto e continuar',exact:true}).click();
+ const composer=page.locator('[data-first-post-composer]');
+ await composer.getByRole('textbox',{name:'O que você quer criar?',exact:true}).fill('Divulgar uma oficina de cerâmica em um story.');
+ await page.getByRole('button',{name:'Configurações do projeto',exact:true}).click();
+ const settings=page.getByRole('dialog',{name:'Configurações do projeto',exact:true});
+ await settings.getByRole('button',{name:'IA',exact:true}).click();
+ await settings.getByRole('button',{name:/^Usar a IA do Compor/}).click();
+ await settings.getByRole('button',{name:'Voltar ao post',exact:true}).click();
+ const button=name=>composer.getByRole('button',{name,exact:true});
+ await composer.locator('#composer-post-format').selectOption('story');
+ await button('Adicionar referências ao post').click();
+ const references=page.getByRole('dialog',{name:'Referências deste post',exact:true});
+ const confirm=references.getByRole('button',{name:'Consultar confirmação',exact:true});
+ await confirm.waitFor();
+ fixture.selectionAvailable=true;
+ await confirm.click();
+ await references.getByText('Seleção de referências confirmada.',{exact:true}).waitFor({state:'attached'});
+ await references.getByRole('button',{name:'Voltar ao post',exact:true}).click();
+ await button('Gerar post').and(page.locator(':enabled')).waitFor();
+ await page.waitForURL(url=>url.pathname.startsWith(`/projetos/${project}/posts/`));
+ const pieceId=new URL(page.url()).pathname.split('/').at(-1);
+ const marker=()=>page.evaluate(key=>localStorage.getItem(key),imageMarker);
+ const mark=id=>page.evaluate(({key,id})=>localStorage.setItem(key,id),{key:imageMarker,id});
+ const operations=[];
+ let evidence={requestId:previousPost,projectId:previousProject,status:'unsubmitted'},duringClose;
+ await page.route('**/api/studio/attempts',async route=>{
+  const request=route.request(),body=request.postDataJSON();
+  assert.equal(request.method(),'POST');
+  assert.equal(request.headers()['x-compor-openai-key'],undefined);
+  assert.equal(request.headers()['x-compor-reference-consent'],undefined);
+  assert.deepEqual(Object.keys(body).sort(),['op','projectId','requestId']);
+  operations.push(body);
+  const post=typeof evidence==='function'?await evidence(body):evidence;
+  if(body.op==='inspect')return route.fulfill({json:{post,references:null}});
+  assert.deepEqual(body,{op:'close_unsubmitted',projectId:post.projectId,requestId:post.requestId});
+  if(duringClose)await duringClose();
+  return route.fulfill({json:{status:'closed',requestId:post.requestId}});
+ });
+ return {...fixture,composer,pieceId,marker,mark,operations,button,setEvidence:value=>{evidence=value;},onClose:handler=>{duringClose=handler;}};
+}
+
+test('recuperação de post interrompe antes do chat, preserva troca entre abas e permite um novo pedido',testOptions,async t=>{
+ const {page,button,operations,mark,marker,setEvidence,onClose,submissions,imageRequests,versions,errors}=await recoveryStudio(t);
+ const old={projectId:previousProject,requestId:previousPost};
+ await mark(previousPost);
+ setEvidence({...old,status:'uncertain'});
+ await button('Gerar post').click();
+ await button('Consultar envio anterior').waitFor();
+ assert.equal(submissions.length,0);
+ assert.equal(await button('Encerrar sem gerar').count(),0);
+ setEvidence({...old,status:'unsubmitted'});
+ await page.evaluate(({old,user})=>sessionStorage.setItem(`compor-studio-chat:${user}:${old.projectId}:conversation:references`,JSON.stringify({requestId:old.requestId})),{old,user});
+ await button('Consultar envio anterior').click();
+ await page.getByText(/Projeto de origem · Referências do projeto/).waitFor();
+ await button('Encerrar sem gerar').waitFor();
+ assert.ok(operations.every(call=>call.op==='inspect'));
+ const next='00000000-0000-4000-8000-000000000078';
+ onClose(()=>mark(next));
+ await button('Encerrar sem gerar').click();
+ await page.getByText(/Encerramento a confirmar/).waitFor();
+ assert.equal(await marker(),next,'a confirmação antiga não apaga o ID novo');
+ assert.equal(submissions.length,0);
+ setEvidence({...old,requestId:next,status:'unsubmitted'});
+ onClose(null);
+ await button('Consultar envio anterior').click();
+ await button('Encerrar anterior e gerar post').click();
+ await page.getByText('Pedido de arte recebido na simulação.',{exact:true}).waitFor({state:'attached'});
+ assert.deepEqual(operations.filter(call=>call.op==='close_unsubmitted').map(call=>call.requestId),[previousPost,next]);
+ assert.equal(submissions.length,1);
+ assert.equal(versions.length,1);
+ assert.equal(imageRequests.length,1);
+ assert.equal(await marker(),null);
+ assert.deepEqual(errors,[]);
+});
+
+for(const origin of [previousProject,project])test(`recuperação de post encerra o marcador de outro pedido no gesto original e segue uma vez (${origin===project?'mesmo projeto':'outro projeto'})`,testOptions,async t=>{
+ const {page,button,operations,mark,marker,setEvidence,submissions,imageRequests,errors}=await recoveryStudio(t);
+ setEvidence({projectId:origin,requestId:previousPost,status:'unsubmitted'});
+ await mark(previousPost);
+ await button('Gerar post').click();
+ await page.getByText('Pedido de arte recebido na simulação.',{exact:true}).waitFor({state:'attached'});
+ assert.equal(operations.filter(call=>call.op==='close_unsubmitted').length,1);
+ assert.equal(submissions.length,1);
+ assert.equal(imageRequests.length,1);
+ assert.equal(await marker(),null);
+ assert.deepEqual(errors,[]);
+});
+
+for(const waiting of [false,true])test(`recuperação de post preserva a imagem de outra origem sem impedir novo gesto (${waiting?'entrega pendente':'entrega concluída'})`,testOptions,async t=>{
+ const {page,button,operations,mark,marker,setEvidence,submissions,imageRequests,errors}=await recoveryStudio(t);
+ await mark(previousPost);
+ const oldPiece='00000000-0000-4000-8000-000000000077';
+ setEvidence({projectId:previousProject,requestId:previousPost,status:'stored',pieceId:oldPiece,version:3,assetId:imageAssetId,...(waiting?{deliveryPending:true}:{})});
+ await button('Gerar post').click();
+ await page.getByText('Pedido de arte recebido na simulação.',{exact:true}).waitFor({state:'attached'});
+ assert.equal(await page.evaluate(key=>localStorage.getItem(key),`compor-stored-image:${user}:${previousProject}:${oldPiece}:3`),previousPost);
+ assert.equal(await page.evaluate(key=>localStorage.getItem(key),`compor-image-delivery:${user}:${previousProject}`),waiting?previousPost:null);
+ assert.ok(operations.every(call=>call.op==='inspect'));
+ assert.equal(submissions.length,1);
+ assert.equal(imageRequests.length,1);
+ assert.equal(await marker(),null);
+ assert.deepEqual(errors,[]);
+});
+
+for(const newTab of [false,true])test('recuperação de post exibe a imagem com entrega pendente e preserva a consulta na origem'+(newTab?' sem o registro da aba':''),testOptions,async t=>{
+ const {page,button,pieceId,operations,marker,setEvidence,submissions,requests,errors}=await recoveryStudio(t);
+ const lost=page.waitForRequest(request=>new URL(request.url()).pathname==='/api/agent/image');
+ let waiting=true,images=0;
+ await page.route('**/api/agent/image',route=>{images++;return route.abort();});
+ setEvidence(({requestId})=>({projectId:project,requestId,status:'stored',pieceId,version:1,assetId:imageAssetId,...(waiting?{deliveryPending:true}:{})}));
+ await button('Gerar post').click();
+ await lost;
+ const id=submissions[0].body.requestId;
+ const polls=[];
+ let readsAtCompletion;
+ await page.route('**/api/studio/chat',route=>{
+  const {op,requestId}=route.request().postDataJSON();
+  polls.push({op,requestId});
+  if(polls.length===1)return route.fulfill({status:202,json:{status:'running',requestId}});
+  readsAtCompletion=operations.length;
+  waiting=false;
+  if(newTab)return route.fulfill({json:{status:'completed',retryAutomatically:false}});
+  return route.fulfill({json:{status:'completed',text:'Conversa original confirmada.'}});
+ });
+ const firstPoll=page.waitForResponse(response=>new URL(response.url()).pathname==='/api/studio/chat');
+ await button('Consultar tentativa').click();
+ await firstPoll;
+ await page.getByRole('img',{name:'Arte do post',exact:true}).waitFor();
+ await page.getByText(/Imagem salva. A conversa ainda/).waitFor();
+ await page.waitForFunction(key=>localStorage.getItem(key)!==null,`compor-image-delivery:${user}:${project}`);
+ assert.deepEqual(polls,[{op:'poll',requestId:id}]);
+ assert.equal(await marker(),id);
+ assert.equal(await button('Encerrar sem gerar').count(),0);
+ const key=`compor-image-delivery:${user}:${project}`;
+ // A different project has moved the receipt to the source project.
+ await page.evaluate(({imageMarker,id,key})=>{localStorage.setItem(key,id);localStorage.removeItem(imageMarker);},{imageMarker,id,key});
+ if(newTab)await page.evaluate(()=>{for(const key of Object.keys(sessionStorage))if(key.startsWith('compor-studio-chat:'))sessionStorage.removeItem(key);});
+ await page.reload();
+ await button('Consultar envio anterior').waitFor();
+ await page.getByRole('img',{name:'Arte do post',exact:true}).waitFor();
+ assert.equal(await page.evaluate(key=>localStorage.getItem(key),key),id);
+ assert.equal(polls.length,1,'reabrir o post só consulta o recibo');
+ await button('Consultar envio anterior').click();
+ await page.waitForFunction(key=>localStorage.getItem(key)===null,key);
+ assert.deepEqual(polls,[{op:'poll',requestId:id},{op:newTab?'reconcile_stored':'poll',requestId:id}]);
+ assert.ok(operations.length>readsAtCompletion,'a conclusão é confirmada por uma nova leitura SQL');
+ await button('Consultar envio anterior').waitFor({state:'hidden'});
+ assert.equal(submissions.length,1);
+ assert.equal(images,1);
+ assert.ok(operations.every(call=>call.op==='inspect'));
+ assert.equal(requests.filter(call=>call.path==='/api/piece-version-images'&&call.method==='POST').length,0);
+ assert.deepEqual(errors,[]);
+});
+
+test('entrega pendente de outro post não consulta a conversa fora da origem',testOptions,async t=>{
+ const {page,button,mark,marker,setEvidence,submissions,imageRequests,pollIds,errors}=await recoveryStudio(t);
+ await mark(previousPost);
+ setEvidence({projectId:project,requestId:previousPost,status:'stored',pieceId:'00000000-0000-4000-8000-000000000077',version:1,assetId:imageAssetId,deliveryPending:true});
+ await button('Gerar post').click();
+ await button('Consultar envio anterior').waitFor();
+ const checked=page.waitForResponse(response=>new URL(response.url()).pathname==='/api/studio/attempts');
+ await button('Consultar envio anterior').click();
+ await checked;
+ await button('Abrir post de origem').waitFor();
+ assert.equal(await marker(),previousPost);
+ assert.deepEqual([submissions,pollIds,imageRequests,errors],[[],[],[],[]]);
+});
+
+test('recuperação de post exibe o PNG salvo antes de terminar a conversa, com uma execução',testOptions,async t=>{
+ const {page,button,pieceId,operations,setEvidence,submissions,imageRequests,requests,errors,composer}=await recoveryStudio(t);
+ const start=Promise.withResolvers(),release=Promise.withResolvers();
+ setEvidence(({requestId})=>({projectId:project,requestId,status:'stored',pieceId,version:1,assetId:imageAssetId}));
+ await page.route('**/api/agent/image',async route=>{
+   start.resolve();
+   await release.promise;
+   return route.fallback();
+ });
+ const now=new Date('2026-12-19T20:00:00Z');
+ await page.clock.install({time:now});
+ await page.clock.pauseAt(new Date(+now+1000));
+ try {
+  await button('Gerar post').click();
+  await page.getByText('O agente está processando o pedido…').waitFor({state:'attached'});
+  await page.clock.runFor(500);
+  await start.promise;
+  await page.clock.fastForward(5000);
+  await composer.getByText('Imagem salva. Finalizando conversa…').waitFor();
+  const preview=composer.getByRole('img',{name:'Arte do post'});
+  await preview.waitFor();
+  assert.deepEqual(await preview.evaluate(async image=>{await image.decode();return [image.naturalWidth,image.naturalHeight];}),[36,64]);
+  assert.deepEqual(operations,[{op:'inspect',projectId:project,requestId:submissions[0].body.requestId}]);
+  assert.equal(imageRequests.length,0);
+  assert.equal(requests.filter(call=>call.path==='/api/piece-version-images'&&call.method==='POST').length,0);
+ }finally{release.resolve();}
+ await page.getByText('Pedido de arte recebido na simulação.',{exact:true}).waitFor({state:'attached'});
+ assert.equal(submissions.length,1);
+ assert.equal(imageRequests.length,1);
+ assert.equal(requests.filter(call=>call.path==='/api/images').length,1);
+ assert.deepEqual(errors,[]);
+});
+
+test('recuperação de post preserva a tentativa atual até encerrar sem gerar e aceita novo pedido no mesmo post',testOptions,async t=>{
+ const {page,button,operations,marker,setEvidence,submissions,imageRequests,errors}=await recoveryStudio(t);
+ const lost=page.waitForRequest(request=>new URL(request.url()).pathname==='/api/agent/image');
+ await page.route('**/api/agent/image',route=>route.abort(),{times:1});
+ setEvidence(({requestId})=>({projectId:project,requestId,status:'unsubmitted'}));
+ await button('Gerar post').click();
+ try{await lost;}catch(error){throw Error(error.message+' '+await page.locator('body').innerText(),{cause:error});}
+ await button('Consultar tentativa').click();
+ await button('Encerrar sem gerar').waitFor();
+ assert.ok(operations.every(call=>call.op==='inspect'));
+ assert.equal(await marker(),submissions[0].body.requestId);
+ assert.equal(await button('Encerrar anterior e gerar post').count(),0);
+ await button('Encerrar sem gerar').click();
+ await button('Gerar post').and(page.locator(':enabled')).waitFor();
+ assert.equal(await marker(),null);
+ assert.equal(imageRequests.length,0);
+ await button('Gerar post').click();
+ await page.getByText('Pedido de arte recebido na simulação.',{exact:true}).waitFor({state:'attached'});
+ assert.equal(operations.filter(call=>call.op==='close_unsubmitted').length,1);
+ assert.equal(submissions.length,2);
+ assert.notEqual(submissions[0].body.requestId,submissions[1].body.requestId);
+ assert.equal(imageRequests.length,1);
+ assert.equal(await marker(),null);
+ assert.deepEqual(errors,[]);
+});
+
+test('recuperação de post consulta consentimento sem gerar e continua o pedido existente por gesto explícito',testOptions,async t=>{
+ const {page,button,operations,mark,submissions,imageRequests,versions,errors,pollIds}=await recoveryStudio(t);
+ await page.route('**/api/studio/chat',async route=>{await mark(previousPost);return route.fallback();},{times:1});
+ await button('Gerar post').click();
+ await button('Encerrar sem gerar').waitFor();
+ await button('Encerrar sem gerar').click();
+ for(let n=0;n<3;n++){
+  await button('Consultar tentativa').click();
+  await button('Continuar geração').waitFor();
+ }
+ assert.equal(operations.filter(call=>call.op==='close_unsubmitted').length,1);
+ assert.equal(submissions.length,1);
+ assert.equal(versions.length,0);
+ assert.equal(imageRequests.length,0);
+ await button('Continuar geração').click();
+ await page.getByText('Pedido de arte recebido na simulação.',{exact:true}).waitFor({state:'attached'});
+ assert.equal(submissions.length,1);
+ assert.equal(versions.length,1);
+ assert.equal(imageRequests.length,1);
+ assert.deepEqual(pollIds,Array(6).fill(submissions[0].body.requestId));
+ assert.deepEqual(errors,[]);
+});
+
+for(const held of [false,true])test(`recuperação de post depois da resposta perdida lê a versão salva e libera o ajuste local sem reenviar (${held?'reserva ativa na abertura':'sem reserva ativa'})`,testOptions,async t=>{
+ const {page,button,pieceId,operations,marker,setEvidence,submissions,versions,errors,requests}=await recoveryStudio(t);
+ let images=0;
+ const lost=page.waitForRequest(request=>new URL(request.url()).pathname==='/api/agent/image');
+ await page.route('**/api/agent/image',route=>{images++;return route.abort();});
+ setEvidence(({requestId})=>({projectId:project,requestId,status:'stored',pieceId,version:1,assetId:imageAssetId}));
+ await button('Gerar post').click();
+ try{await lost;}catch(error){throw Error(error.message+' '+await page.locator('body').innerText(),{cause:error});}
+ if(held){
+  await button('Consultar tentativa').waitFor();
+  await page.route('**/api/agent/image/hold',route=>route.fulfill({json:{
+   screen:'running_with_lease',projectId:project,projectTitle:'Estúdio de cerâmica',pieceId,
+   kind:'post',sameProject:true,requestId:submissions[0].body.requestId,
+  }}),{times:1});
+  await page.reload();
+  await page.getByText('Geração em andamento',{exact:true}).waitFor();
+ }
+ await button('Consultar tentativa').click();
+ await page.getByRole('img',{name:'Arte do post',exact:true}).waitFor();
+ await page.waitForFunction(key=>localStorage.getItem(key)===null,imageMarker);
+ assert.equal(await marker(),null);
+ assert.equal(await button('Consultar tentativa').count(),0);
+ assert.equal(submissions.length,1);
+ assert.equal(versions.length,1);
+ assert.equal(images,1);
+ assert.ok(operations.every(call=>call.op==='inspect'));
+ assert.equal(requests.filter(call=>call.path==='/api/images'&&call.method==='GET').length,1);
+ assert.equal(requests.filter(call=>call.path==='/api/piece-version-images'&&call.method==='POST').length,0);
+ assert.deepEqual(errors,[]);
+});
+
+test('recuperação de post ao reabrir a origem confirma o descarte em outro projeto antes de liberar o pedido',testOptions,async t=>{
+ const {page,button,operations,pieceId,marker,setEvidence,submissions,pollIds,errors}=await recoveryStudio(t);
+ let images=0;
+ await page.route('**/api/agent/image',route=>{images++;return route.abort();});
+ await button('Gerar post').click();
+ await button('Consultar tentativa').waitFor();
+ const requestId=submissions[0].body.requestId;
+ assert.equal(await marker(),requestId);
+ const hint=`compor-closed-image:${user}:${project}:${requestId}`;
+ const sessionKey=`compor-studio-chat:${user}:${project}:conversation:${pieceId}`;
+ await page.evaluate(({hint,imageMarker})=>{
+  localStorage.setItem(hint,'1');
+  localStorage.removeItem(imageMarker);
+ },{hint,imageMarker});
+ assert.equal(await page.evaluate(key=>JSON.parse(sessionStorage.getItem(key)).requestId,sessionKey),requestId);
+ const pending=Promise.withResolvers();
+ setEvidence(async()=>{await pending.promise;return {projectId:project,requestId,status:'closed'};});
+ const verifying=page.waitForRequest(request=>new URL(request.url()).pathname==='/api/studio/attempts');
+ await page.reload();
+ await verifying;
+ assert.equal(await page.evaluate(key=>localStorage.getItem(key),hint),'1');
+ pending.resolve();
+ await page.waitForFunction(key=>localStorage.getItem(key)===null,hint);
+ await page.waitForFunction(key=>JSON.parse(sessionStorage.getItem(key)).requestId===null,sessionKey);
+ assert.equal(await marker(),null);
+ assert.ok(operations.every(call=>call.op==='inspect'&&call.requestId===requestId));
+ assert.equal(images,1);
+ assert.equal(submissions.length,1);
+ assert.deepEqual(pollIds,[requestId]);
  assert.deepEqual(errors,[]);
 });

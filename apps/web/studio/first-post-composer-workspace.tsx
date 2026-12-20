@@ -4,6 +4,7 @@ import FrameCountField from './frame-count-field';
 import {ReviewDisclosureBadge} from './image-review-disclosure';
 import {useComposerReferences,composerMaterial} from './use-composer-references';
 import type {useComposerAttempt} from './use-composer-attempt';
+import PostRecoveryNotice from './post-recovery-notice';
 import {useFirstPostGeneration} from './use-first-post-generation';
 import type {CredentialSource} from './use-ai-credentials';
 import type {useStudioNavigation} from './use-studio-navigation';
@@ -34,7 +35,7 @@ export function useFirstPostComposer({
   credentialEpoch:number;
 }) {
   const [chatTarget,setComposerChatTarget]=useState<HTMLDivElement|null>(null);
-  const [phase,setPhase]=useState<'running'|'plan'|null>(null);
+  const [phase,setPhase]=useState<'running'|'plan'|'image'|'stored'|'saved'|null>(null);
   const [adjusting,setAdjusting]=useState<string|null>(null);
   const [dateQuestion,setDateQuestion]=useState<{pieceId:string;message:string}|null>(null);
   const composerReferences=useComposerReferences(draft?.pieceId);
@@ -190,6 +191,7 @@ export function renderFirstPostComposer({
       getState,isActive:isStudioActive,
       isCurrentCredential,
       async checkHold() {
+        if(!await attempt.recovery.checkMarker(true))return false;
         const hold=await attempt.refreshHold();
         if(!hold){
           if(isStudioActive())setComposerPromptNotice({pieceId,message:'Não foi possível verificar as tentativas anteriores. Tente consultar novamente antes de gerar.'});
@@ -208,7 +210,8 @@ export function renderFirstPostComposer({
   }
   const composerBusy=composerGenerating||referenceUploading||creatingPost;
   const openingAttempt=attempt.status==='checking';
-  const following=composerGenerating||composer.phase==='running';
+  const following=composerGenerating||composer.phase==='running'||composer.phase==='image'||composer.phase==='stored';
+  const progress=composer.phase==='stored'?'Imagem salva. Finalizando conversa…':composer.phase==='image'?'Preparando imagem…':'Preparando seu pedido…';
   const attemptRunning=following||attempt.status==='running'||!attempt.status&&attempt.hold?.screen==='running_with_lease';
   const hasPlan=Boolean(draft.content.carouselPlan);
   const reviewPlan=hasPlan&&!draft.content.carouselRender;
@@ -234,6 +237,12 @@ export function renderFirstPostComposer({
       description:'Seu pedido e suas escolhas continuam no mesmo rascunho.',
       inReferences:true,
       action:{label:retryCatalog?'Confirmar salvamento':'Verificar salvamento',disabled:composerBusy,onClick:()=>{void verifyComposerSaving(draft.pieceId,retryCatalog?'save':'check');}},
+    }:attempt.recovery.blocker?{
+      title:'Verificar envio anterior',
+      description:<PostRecoveryNotice recovery={attempt.recovery} open={openAttempt}/>,
+      action:!pendingTurn&&attempt.recovery.blocker.post?.status==='unsubmitted'
+        ? {label:'Encerrar anterior e gerar post',disabled:attempt.recovery.closing||composerBusy||!composerContext.message.trim()||!composerNameValid||!canGenerateFirstPost,
+          onClick:()=>void generateFromComposer()}:undefined,
     }:awaitingPlan?{
       title:reviewPlan?'Plano pronto para revisão':'Carrossel composto',
       description:composer.phase==='plan'?'A proposta de imagem aguarda sua resposta na conversa. Você pode revisar o carrossel sem recusá-la.':'Há uma decisão pendente na conversa.',
@@ -241,7 +250,8 @@ export function renderFirstPostComposer({
       action:reviewAction,
     }:ownAttempt?{
       title:openingAttempt?'Consultando tentativa…':attemptRunning?'Geração em andamento':'Resultado a confirmar',
-      description:attempt.status==='action_required'?'Há uma decisão aguardando você. Veja os detalhes da conversa deste post.':
+      description:composer.phase==='saved'?'Imagem salva. A conclusão da conversa ainda precisa ser confirmada.':attempt.status==='action_required'&&!following?<><p>Há uma decisão aguardando você. Veja os detalhes da conversa deste post.</p>
+        {pendingPostAttempt&&<button type="button" className="studio-button" disabled={!canUseProjectAI} onClick={attempt.resume}>Continuar geração</button>}</>:
         attempt.status==='unavailable'?'A consulta está indisponível por enquanto. A tentativa continua preservada.':undefined,
       action:attempt.requestId&&!following?{label:'Consultar tentativa',onClick:()=>{void consultComposerAttempt();},disabled:openingAttempt}:undefined,
     }:proposalNeedsCheck?{
@@ -295,7 +305,7 @@ export function renderFirstPostComposer({
       {!ownAttempt&&<button type="button" className="studio-button-secondary studio-button-quiet" disabled={composerBusy} onClick={manualComposer}>{composerNotice?.recover?'Abrir conversa':'Abrir no editor'}</button>}
     </>}
     notice={composerNotice?.message??(!canGenerateFirstPost&&notice?notice:undefined)}
-    previewStatus={following||ownAttempt&&attemptRunning?'Preparando seu pedido…':undefined}
+    previewStatus={!attempt.recovery.blocker&&(following||ownAttempt&&attemptRunning)?progress:undefined}
     plan={hasPlan?draft.content.frames:undefined} cover={cover}
     details={<ReviewDisclosureBadge compact />}
   />;

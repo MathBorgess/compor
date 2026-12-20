@@ -226,6 +226,14 @@
     {
       "name": "20261214000056_reference_onboarding_writes.sql",
       "sha256": "a5ceceeb4ec37222568576d876ad1ab8033b0f8fa59b951814b854b3dba8bb95"
+    },
+    {
+      "name": "20261219000057_studio_attempt_recovery.sql",
+      "sha256": "debc0dc968013d660cf91268bc0acda493d56a47f7cb61f5d665849e99be4bed"
+    },
+    {
+      "name": "20261219000058_stored_studio_turn_admission.sql",
+      "sha256": "61af340b350bb045558a0c2fe6c7dca4f79f33686a700000479d4cbc6d78d19b"
     }
   ]
 }

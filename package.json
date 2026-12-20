@@ -10,6 +10,7 @@
     "quality:lint": "eslint apps/web/studio apps/web/handlers apps/web/pages apps/web/lib apps/web/proxy.ts \"packages/*/src/**/*.{js,mjs,ts}\" scripts/quality scripts/verification --max-warnings=0",
     "quality:maintenance": "node scripts/quality/maintainability.mjs",
     "quality:unit": "node scripts/quality/test-packages.mjs",
+    "quality:generation": "cd apps/web && node ../../scripts/quality/test-generation.mjs",
     "quality:browser": "node scripts/quality/test-browser.mjs",
     "quality:build": "npm --prefix apps/web run build",
     "quality:performance": "node scripts/quality/performance.mjs",

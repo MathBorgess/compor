@@ -14,7 +14,7 @@ export type ActiveStudioImageHold = {
 export type StudioImageHold = { screen: 'none' } | ActiveStudioImageHold;
 export type StudioAttemptOrigin = { projectId: string; pieceId: string | null };
 export type PostAttemptInspection = 'running' | 'action_required' | 'completed' | 'failed' | 'quality_held' | 'unknown' | 'unavailable';
-export type StudioPostRecovery = { inspect: (requestId: string) => Promise<PostAttemptInspection> };
+export type StudioPostRecovery = { inspect: (requestId: string, stored?: boolean) => Promise<PostAttemptInspection> };
 
 export async function readStudioImageHold(projectId: string, fetchImpl: typeof fetch = fetch, signal?: AbortSignal): Promise<StudioImageHold | null> {
   if (!uuid(projectId)) return null;

@@ -1,5 +1,6 @@
 "use client";
 
+import {inspectSavedPause,archiveBeforeNewBatch} from '../lib/parallel-exploration-client-recovery.ts';
 import {useCallback,useEffect,useRef,useState} from 'react';
 import {readExplorationGate} from '../lib/exploration-feedback.ts';
 import {audienceResolution} from '../lib/studio-context.ts';
@@ -9,6 +10,7 @@ import {parallelExplorationContext} from '../lib/parallel-exploration-context.ts
 import {createParallelJournalStore,type ParallelPreparation} from '../lib/parallel-exploration-journal.ts';
 import {createParallelIntentClient} from '../lib/parallel-exploration-intent-client.ts';
 import {createParallelDispatcher} from '../lib/parallel-exploration-dispatch.ts';
+import {observeWithinDeadline,ParallelObservationError} from '../lib/parallel-exploration-observer.ts';
 import {resumeParallelReview} from '../lib/parallel-exploration-resume-client.ts';
 import {createParallelExplorationClient,type BatchSnapshot} from '../lib/parallel-exploration-client.ts';
 import {PARALLEL_WAIT_MS,parallelWaitElapsed,type ParallelGates,type ParallelProgress} from '../lib/parallel-exploration-progress.ts';
@@ -41,9 +43,12 @@ async function readSavedPause(userId:string,projectId:string):Promise<ParallelPa
     if(!preparation)return 'idle';
     if(preparation.revocationConfirmed)return 'revoked';
     if(preparation.stage==='failed'||preparation.stage==='completed')return 'idle';
-    if(preparation.stage==='executing'){
-      const journal=await store.load({userId,projectId:preparation.projectId,batchId:preparation.batchId});
-      if(journal?.progress.children.every(item=>item.status==='completed'||isReplaceableExplorationOutcome(item.status)))return 'idle';
+    const scope={userId,projectId:preparation.projectId,batchId:preparation.batchId};
+    const journal=preparation.stage==='executing'?await store.load(scope):null;
+    if(journal?.progress.children.every(item=>item.status==='completed'||isReplaceableExplorationOutcome(item.status)))return 'idle';
+    if(preparation.intentId&&preparation.planSubmitted){
+      const outcome=await inspectSavedPause(projectId,preparation,store,journal);
+      if(outcome)return outcome;
     }
     if(preparation.projectId===projectId&&preparation.revocationRequested&&(await createParallelIntentClient().inspect(preparation)).state==='revoked')return 'revoked';
     return 'unconfirmed';
@@ -74,6 +79,14 @@ export function useParallelExploration(props:Props){
     void run.current?.stop();
     showPause('Exploração pausada.');
   },[showPause]);
+  const onArchived=useCallback(()=>{
+    epoch.current=null;
+    setEpochStatus('checking');
+    setEpochCheck(value=>value+1);
+    setPhase('idle');
+    setProgress(null);
+    setStatus('Tentativa arquivada. Você pode pedir novas propostas.');
+  },[]);
   // A focus event can open this screen before session revalidation has finished.
   const canReadEpoch=props.available&&props.visible&&pageVisible&&props.isAuthenticated();
   useEffect(()=>{
@@ -131,14 +144,17 @@ export function useParallelExploration(props:Props){
     let active=true,stoppedAt:number|null=null,dispatcher:ReturnType<typeof createParallelDispatcher>|null=null,last:{preparation:ParallelPreparation;snapshot:BatchSnapshot;progress:ParallelProgress}|null=null,snapshotFingerprint:string|null=null;
     const stopController=new AbortController();
     const sleep=(ms:number)=>abortableWait(ms,stopController.signal);
+    const read=<T>(query:(signal:AbortSignal)=>Promise<T>)=>observeWithinDeadline(signal=>query(AbortSignal.any([signal,stopController.signal])));
     const store=createParallelJournalStore();
     let stopping:Promise<ParallelPauseOutcome>|null=null,freezing:Promise<unknown>|null=null;
     const seen=new Set<string>();
-    const valid=()=>{
+    const scopeValid=()=>{
       const p=current.current,s=p.getState();
       if(!s)return false;
-      return active&&document.visibilityState==='visible'&&document.hasFocus()&&p.available&&p.visible&&!(p.selectedVisualsRequired&&!p.selectedVisualsAvailable)&&(p.selectedVisualsAvailable===true)===identity.visual&&p.userId===identity.userId&&p.projectId===identity.projectId&&p.conversationId===identity.conversationId&&p.source===identity.source&&p.credentialEpoch===identity.credentialEpoch&&p.hasApiKey&&p.getApiKey()===identity.key&&p.isAuthenticated()&&!s.adjustments.some(item=>!['completed','failed'].includes(item.status))&&audienceResolution(s).status!=='conflict'&&(pendingSelectionQuestion(s,identity.conversationId)===initialQuestion||pendingSelectionQuestion(s,identity.conversationId)===null)&&(snapshotFingerprint===null||fingerprint(s,p.idea)===snapshotFingerprint);
+      return document.visibilityState==='visible'&&document.hasFocus()&&p.available&&p.visible&&!(p.selectedVisualsRequired&&!p.selectedVisualsAvailable)&&(p.selectedVisualsAvailable===true)===identity.visual&&p.userId===identity.userId&&p.projectId===identity.projectId&&p.conversationId===identity.conversationId&&p.source===identity.source&&p.credentialEpoch===identity.credentialEpoch&&p.hasApiKey&&p.getApiKey()===identity.key&&p.isAuthenticated()&&!s.adjustments.some(item=>!['completed','failed'].includes(item.status))&&audienceResolution(s).status!=='conflict'&&(pendingSelectionQuestion(s,identity.conversationId)===initialQuestion||pendingSelectionQuestion(s,identity.conversationId)===null)&&(snapshotFingerprint===null||fingerprint(s,p.idea)===snapshotFingerprint);
     };
+    const valid=()=>active&&scopeValid();
+    const pendingCommand=()=>dispatcher?.pendingCommand;
     const stop=():Promise<ParallelPauseOutcome>=>{
       if(stopping)return stopping;
       active=false;const pausedAt=Date.now();stoppedAt=pausedAt;stopController.abort();
@@ -150,7 +166,8 @@ export function useParallelExploration(props:Props){
       stopping=Promise.all([revoking,freezing]).then(([result])=>result==='unknown'?'unconfirmed':result,()=> 'unconfirmed');
       return stopping;
     };
-    run.current={stop,stopping:()=>stopping!==null,valid};
+    const owner={stop,stopping:()=>stopping!==null,valid:scopeValid};
+    run.current=owner;
     async function publishConfirmed(snapshot:BatchSnapshot,preparation:ParallelPreparation){
       for(const image of [...snapshot.images].sort((a,b)=>a.ordinal-b.ordinal)){
         if(!valid())return;
@@ -162,7 +179,7 @@ export function useParallelExploration(props:Props){
       }
     }
     async function requireGate(allowResume:boolean){
-      const status=await readExplorationGate(identity.projectId,stopController.signal);if(!valid())throw Error('paused');
+      const status=await read(signal=>readExplorationGate(identity.projectId,signal));if(!valid())throw Error('paused');
       if(status==='active'){setAwaitingFeedback(false);return 'active' as const;}
       if(!allowResume){setAwaitingFeedback(true);setStatus('Aguardando sua decisão sobre as propostas.');return 'blocked' as const;}
       return 'resume' as const;
@@ -171,7 +188,7 @@ export function useParallelExploration(props:Props){
       const scope={userId:preparation.userId,projectId:preparation.projectId,batchId:preparation.batchId};
       let journal=await store.loadForRecovery(scope);if(!journal)throw Error('journal_missing');
       const client=createParallelExplorationClient({store,canInspect:valid});
-      const observed=await client.inspectBatch(preparation,Date.now,false);
+      const observed=await read(signal=>client.inspectBatch(preparation,Date.now,false,signal));
       journal=observed.journal;if(observed.snapshot.state!=='completed'||!journal.progress.children.every(item=>item.status==='completed'))throw Error('batch_unconfirmed');
       last={preparation,snapshot:observed.snapshot,progress:journal.progress};setProgress(journal.progress);
       await publishConfirmed(observed.snapshot,preparation);
@@ -207,14 +224,33 @@ export function useParallelExploration(props:Props){
       await navigator.locks.request(`compor-exploration:${identity.userId}`,{ifAvailable:true},async lock=>{
         if(!lock||!valid())throw Error('busy');
         if(localStorage.getItem(`compor-exploration-pending:${identity.userId}`)!==null){setPhase('blocked');setLegacyPending(true);setStatus('Há uma exploração anterior a consultar no fluxo original.');return;}
-        const nextEpoch=capturedEpoch;let allowResume=true;
+        let nextEpoch=capturedEpoch,allowResume=true;
         for(;;){
           if(!valid())return;
-          if(current.current.checkReferenceAuthority&&!await current.current.checkReferenceAuthority()){setStatus('Consulte a seleção de referências antes de gerar.');setPhase('blocked');return;}if(!valid())return;
+          if(current.current.checkReferenceAuthority&&!await read(current.current.checkReferenceAuthority)){setStatus('Consulte a seleção de referências antes de gerar.');setPhase('blocked');return;}if(!valid())return;
           const gateState=await requireGate(allowResume);if(gateState==='blocked')return;
-          const existing=await store.loadPreparation(identity.userId);
+          let existing=await store.loadPreparation(identity.userId);
           if(expectedPlanRequestId!==undefined&&(existing?.planRequestId!==expectedPlanRequestId||existing.stage!=='planned')){setStatus('Este plano mudou. Consulte a tentativa anterior antes de continuar.');setPhase('blocked');return;}
+          if(existing&&expectedPlanRequestId===undefined&&existing.intentId&&existing.planSubmitted&&['planning','planned','executing'].includes(existing.stage)){
+            if(initial)snapshotFingerprint=fingerprint(initial,props.idea);
+            setStatus('Verificando o pedido anterior…');
+            const archived=await archiveBeforeNewBatch({projectId:identity.projectId,saved:existing,store,valid,signal:stopController.signal,sleep,
+              onWait:seconds=>setStatus(`O lote anterior foi concluído. Novas propostas em ${seconds}s.`)});
+            if(!valid())return;
+            if(archived){
+              existing=null;
+              setProgress(null);
+              try{nextEpoch=await createParallelIntentClient().readEpoch(identity.projectId);}
+              catch{if(valid()){epoch.current=null;setEpochStatus('unavailable');}throw Error('intent_unavailable');}
+              if(!valid())return;
+              epoch.current=nextEpoch;
+            }else if(existing.stage==='planned'&&existing.projectId===identity.projectId&&existing.conversationId===identity.conversationId){
+              setStatus('Consulte o plano anterior ou escolha continuar o mesmo plano.');
+              setPhase('blocked');return;
+            }
+          }
           if(existing){
+            snapshotFingerprint=null;
             if(existing.projectId!==identity.projectId||existing.conversationId!==identity.conversationId){setStatus('Abra o projeto e a conversa da tentativa anterior para consultá-la.');setPhase('blocked');return;}
             if(existing.stage==='executing'){
               await watchCompleted(existing);if(!valid())return;
@@ -225,7 +261,7 @@ export function useParallelExploration(props:Props){
           const state=current.current.getState();if(!state||!valid())return;
           snapshotFingerprint=fingerprint(state,current.current.idea);
           if(identity.visual&&(!current.current.createVisualAuthoritySnapshot||!current.current.visualAuthorityHeaders)&&state.references.some(reference=>reference.source&&('originUrl' in reference.source||reference.source.kind==='generated'))){setStatus('Referências externas ou geradas ainda não estão disponíveis neste fluxo. Remova-as para continuar com seus uploads.');setPhase('blocked');return;}
-          const context=await parallelExplorationContext(state,identity.projectId,identity.conversationId,current.current.idea,fetch,stopController.signal);if(!valid())return;
+          const context=await read(signal=>parallelExplorationContext(state,identity.projectId,identity.conversationId,current.current.idea,fetch,signal));if(!valid())return;
           if(existing&&JSON.stringify(existing.context)!==JSON.stringify(context)){setStatus('O contexto mudou desde o planejamento. Consulte a tentativa anterior antes de continuar.');setPhase('blocked');return;}
           if(existing&&identity.visual&&existing.visualInput===undefined){setStatus('O plano anterior não contém as imagens selecionadas. Consulte a tentativa antes de continuar.');setPhase('blocked');return;}
           if(identity.visual&&!current.current.loadReference)throw Error('visual_storage_unavailable');
@@ -253,8 +289,36 @@ export function useParallelExploration(props:Props){
           await finishWait(last.preparation);return;
         }
       });
-    }catch{if(active){void stop();setStatus('Não foi possível confirmar esta tentativa. Ela permanece preservada.');setPhase('blocked');}}
-    finally{active=false;if(stopping)await stopping;store.close();if(run.current?.stop===stop)run.current=null;pendingStart.current=false;setRunning(false);}
+    }catch(error){
+      if(active){
+        if(error instanceof ParallelObservationError){
+          // The observation deadline must never abort an in-flight command.
+          setStatus(error.reason==='timeout'?(dispatcher?'A consulta automática foi pausada após 2 minutos. Consulte a mesma tentativa para acompanhar o resultado.':'A verificação foi pausada após 2 minutos. Nenhum novo lote foi enviado.')
+            :error.reason==='busy'?'O lote não foi admitido. Verifique o encerramento da tentativa antes de pedir novas propostas.'
+            :'O envio das propostas foi recusado. Verifique o encerramento da tentativa antes de continuar.');
+        }else{
+          void stop();setStatus('Não foi possível confirmar esta tentativa. Ela permanece preservada.');
+        }
+        setPhase('blocked');
+      }
+    }
+    finally{
+      active=false;
+      const release=()=>{
+        store.close();
+        if(run.current===owner){run.current=null;pendingStart.current=false;setRunning(false);}
+      };
+      const command=!stopping&&pendingCommand();
+      if(command){
+        // Observation ended. Keep only cancellation and the journal alive until
+        // the command settles or a pause finishes recording its revocation.
+        owner.stop=()=>stopping??stop().finally(release);
+        void command.then(()=>{if(!stopping)release();});
+      }else{
+        if(stopping)await stopping;
+        release();
+      }
+    }
   }
-  return {start,pause,pauseForPost,pauseState,running,status,progress,completed,phase,countdown,paused,awaitingFeedback,legacyPending,epochReady:epochStatus==='ready',epochStatus,recheckEpoch:()=>setEpochCheck(value=>value+1),ready,audienceConflict,clearLegacyPending:()=>setLegacyPending(false)};
+  return {start,pause,pauseForPost,pauseState,running,status,progress,completed,phase,countdown,paused,awaitingFeedback,legacyPending,epochReady:epochStatus==='ready',epochStatus,recheckEpoch:()=>setEpochCheck(value=>value+1),onArchived,ready,audienceConflict,clearLegacyPending:()=>setLegacyPending(false)};
 }

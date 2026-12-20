@@ -62,6 +62,11 @@ jobs:
         if: steps.areas.outputs.static_checks != 'false'
       - run: npm run quality:test
         if: steps.areas.outputs.static_checks != 'false'
+      # The recovery fixture imports the chat handler from the source package.
+      - run: npm ci --ignore-scripts --prefix packages/agents-api
+        if: steps.areas.outputs.static_checks != 'false'
+      - run: npm run quality:generation
+        if: steps.areas.outputs.static_checks != 'false'
       - name: Check and build the public site
         if: steps.areas.outputs.site != 'false'
         run: |

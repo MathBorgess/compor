@@ -14,6 +14,7 @@ export interface StudioPostContext {objective:string;message:string;action:strin
 export interface StudioBrandVoice {tone:string;examples:string;avoid:string}
 export interface StudioContextFrame {id:string;position:number;role:string;headline:string;body:string;visualCue:string;hasImage:boolean}
 export interface StudioPendingInspectionRequest {op:'inspect_pending';projectId:string;requestId:string;apiKey:string;conversationId?:string}
+export interface StudioStoredReconciliationRequest {op:'reconcile_stored';projectId:string;requestId:string;apiKey:string;conversationId:string}
 export type StudioPendingInspectionResponse={status:'failed';retryAutomatically:false;error?:'provider_usage_limit'}|{status:'running'|'action_required'|'completed'|'unknown';retryAutomatically:false};
 export interface StudioContext {postContext?:StudioPostContext;postFormat?:PostFormat;brandVoice?:StudioBrandVoice;frames?:StudioContextFrame[];activeFrameId?:string|null;anchorImageId?:string|null;revision:number;projectTitleProvisional?:boolean;offerFacts?:StudioOfferFact[];audienceResolution?:StudioAudienceResolution;[key:string]:unknown}
 export type DurableAction=(ProjectScope & {name:'compor_renomear_projeto';args:ActionInputByName['compor_renomear_projeto'];result:{status:'completed';title:string}})|(ProjectScope & {name:'compor_salvar_versao';args:ActionInputByName['compor_salvar_versao'];result:{status:'completed';pieceId:string;version:number}});
@@ -21,6 +22,7 @@ type StudioVisualAuthority={pieceId:string|null;manifestDigest:string;consentSec
 type StudioVisualScope=ProjectScope & {requestId:string;conversationId?:string};
 export interface StudioChatOptions {appOrigin:string;resolveActor:ResolveActor;ownsProject:OwnsProject;ownsVersion?:OwnsVersion;verifyDurableResult?:(input:DurableAction)=>Promise<boolean>;selectedVisualsEnabled?:boolean;selectedVisualsRequired?:boolean;authorizeVisualInput?:(input:ProjectScope & {conversationId?:string;context:StudioContext;visualInput:VisualInputManifest})=>Promise<boolean>;prepareVisualAuthority?:(input:StudioVisualScope & {visualInput:VisualInputManifest;consentHeader:string|null})=>Promise<StudioVisualAuthority|null>;checkVisualAuthority?:(input:StudioVisualScope & {visualAuthority:StudioVisualAuthority})=>Promise<boolean>;store:StudioStore;attempts:AttemptStore;usage?:UsageStore;bindings:SessionBindings;studioBindings:StudioBindings;onEvent?:(name:StudioEventName,metadata:StudioEventMetadata)=>void|Promise<void>;fetch?:typeof fetch;readPages?:(message:string)=>Promise<Array<{url:string;status:'available'|'unavailable'|'not_requested';content?:string}>>;now?:()=>number}
 export interface StudioChatOptions {
+ canReconcileStored?:(input:ProjectScope & {requestId:string;conversationId:string})=>Promise<boolean>;
  searchApprovedReferences?:(input:Pick<ProjectScope,'actor'> & {query:ApprovedReferenceSearchQuery})=>Promise<unknown>;
 }
 export function createStudioChatHandlers(options:StudioChatOptions):{chat:RequestHandler;action:RequestHandler};

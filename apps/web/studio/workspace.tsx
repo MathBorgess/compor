@@ -1,6 +1,6 @@
 "use client";
 
-import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import { Suspense, useEffect, useRef, useState } from "react";
 import { parseSessionState } from "../lib/session-state";
 import { useAICredentials } from "./use-ai-credentials";
 import { clearReferenceAuthorityConsent } from '../lib/reference-authority-invalidation.ts';
@@ -8,9 +8,9 @@ import BrandSymbol from "./brand-symbol";
 import StudioLoading from "./studio-loading";
 import { brandImages, entryCopy, entryDraftStorage } from "../lib/entry-content";
 
-const loadStudio = () => import("./studio-app");
-const StudioApp = lazy(loadStudio);
-const ReferenceOnboarding = lazy(() => loadStudio().then(studio => ({ default: studio.ReferenceOnboarding })));
+// The proxy serves the public entry separately. Mount the studio only after the identity check.
+import StudioApp, { ReferenceOnboarding } from "./studio-app";
+
 export default function Workspace({ loginAvailable, localAuth = false, developerMode = false, parallelAvailable = false, selectedVisualsAvailable = false, selectedVisualsRequired = false, referenceAuthorityEnabled = false, carouselRenderAvailable = false, referenceOnboardingEnabled = false }: { loginAvailable: boolean; localAuth?: boolean; developerMode?: boolean; parallelAvailable?:boolean;selectedVisualsAvailable?:boolean;selectedVisualsRequired?:boolean;referenceAuthorityEnabled?:boolean;carouselRenderAvailable?:boolean;referenceOnboardingEnabled?:boolean }) {
   const [objective, setObjective] = useState("");
   const [authState, setAuthState] = useState(loginAvailable ? "checking" : "offline");

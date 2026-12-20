@@ -13,12 +13,14 @@ import {createReferenceAuthorityStore} from './reference-authority-store.ts';
 import {referenceConsentSecret} from './reference-authority-route.ts';
 import {visualInputDigest} from '@compor/agents-api/visual-input';
 import {createApprovedReferenceSearch} from './approved-reference-store.ts';
+import {canReconcileStored} from './studio-attempts-route.ts';
 
 export function configuredStudioChat(env=process.env,credential?:Pick<PreparedOpenAiRequest,'source'|'actor'|'apiKey'>){
  const config=authConfig(),secret=agentSigningKey(env);
  if(env.COMPOR_STUDIO_CHAT_ENABLED!=='true'||!config||!secret)return null;
  const credentials={url:config.service,anonKey:config.key};
  return createStudioChatHandlers({appOrigin:config.app,onEvent:recordStudioEvent,
+  canReconcileStored:input=>canReconcileStored(config,input),
   searchApprovedReferences:env.COMPOR_APPROVED_REFERENCE_LIBRARY_ENABLED==='true'?createApprovedReferenceSearch(config):undefined,
   selectedVisualsEnabled:selectedVisualsAvailable(Boolean(config),env),selectedVisualsRequired:env.COMPOR_SELECTED_LOCAL_VISUALS_ENABLED==='true',authorizeVisualInput:async()=>true,
   prepareVisualAuthority:async input=>{

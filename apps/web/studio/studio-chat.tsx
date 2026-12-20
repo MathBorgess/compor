@@ -1,4 +1,5 @@
 "use client";
+import {readStoredPng,observePostImage} from './post-image-observer';
 import type {InitialPostRequest} from "./use-first-post-request";
 import {firstPostDisplayText} from '../lib/first-post-intent';
 import {conversationContext,postContext,postFormatOf} from '../lib/studio-post-context';
@@ -6,8 +7,9 @@ import {scheduleSelectionReading} from '../lib/selection-reading-timer';
 import { useEffect, useImperativeHandle, useMemo, useRef, useState, type Ref, type RefObject, type ReactNode, type FormEvent } from "react";
 import {sendStudioChatRequest} from '../lib/studio-chat-client';
 import type {TurnEvent} from '@compor/agents-api/interaction-quality-contract';
-import {readStudioImageHold,type ActiveStudioImageHold,type PostAttemptInspection,type StudioAttemptOrigin,type StudioImageHold,type StudioPostRecovery} from '../lib/studio-image-hold';
+import {readStudioImageHold,type ActiveStudioImageHold,type PostAttemptInspection,type StudioAttemptOrigin,type StudioImageHold} from '../lib/studio-image-hold';
 import {studioPath} from '../lib/studio-route';
+import {storedHint,type PostController,type PostEvidence} from './use-post-recovery';
 import {createPortal} from 'react-dom';
 import {conversationMessages} from '../lib/studio-workflow';
 import {useConversationDraft} from './use-conversation-draft';
@@ -199,11 +201,17 @@ export default function StudioChat({
   visualAuthorityHeaders,
   portalTarget,
   recoveryRef,
+  checkImageMarker,
+  retiredImage,
+  onReadImage,
   onOpenAttempt,
 }: { state:StudioState;projectRevision?:number;getState:()=>StudioState;change:(update:(state:StudioState)=>StudioState)=>StudioState|null;flush:()=>Promise<unknown>;tools:RefObject<ReturnType<typeof createStudioTools>|null>;hasApiKey:boolean;getApiKey:()=>string;credentialSource?:CredentialSource;credentialEpoch?:number;canUseAI?:boolean;onUseAI?:()=>void;onUseImage:(image:ImageSelection)=>Promise<boolean>;prepareImageVersion?:(context:SaveDraftInput)=>Promise<ActionResult>;loadReference:(id:string)=>Promise<StoredImage|null|undefined>;loadBase?:(context:ImageContext&{frameId?:string})=>Promise<StoredImage|null|undefined>;loadAnchor?:(context:ImageContext,anchorFrameId:string)=>Promise<StoredImage|null|undefined>;activeFrameId?:string|null;externalPrompt?:{text:string;nonce:number}|null;initialMessage?:string;initialPostRequest?:InitialPostRequest;messageDraft?:string;onMessageDraftChange?:(value:string)=>void;connection?:ReactNode;explorationRecovery?:ReactNode;developerMode?:boolean;conversationId?:string;readOnly?:boolean;allowReferenceAnalysis?:boolean;onReferenceWait?:(conversationId:string,waiting:boolean)=>void;onRevealArt?:()=>void;
   onReviewPlan?:()=>void;
-  onComposerPhase?:(phase:'running'|'plan'|null)=>void;
-  intro?:boolean;referenceWorkbench?:boolean;selectedVisualsAvailable?:boolean;selectedVisualsRequired?:boolean;referenceAuthorityBlocked?:boolean;checkReferenceAuthority?:()=>Promise<boolean>;createVisualAuthoritySnapshot?:(scope:VisualAuthorityScope,manifest:VisualInputManifest)=>Promise<void>;visualAuthorityHeaders?:(scope:VisualAuthorityScope,manifest:VisualInputManifest)=>Promise<Record<string,string>>;portalTarget?:HTMLElement|null;recoveryRef?:Ref<StudioPostRecovery>;onOpenAttempt?:(origin:StudioAttemptOrigin)=>void }) {
+  checkImageMarker?:(newPost?:boolean)=>Promise<boolean>;
+  retiredImage?:{id:string;stored:boolean};
+  onReadImage?:(image:ImageSelection)=>Promise<boolean>;
+  onComposerPhase?:(phase:'running'|'plan'|'image'|'stored'|'saved'|null)=>void;
+  intro?:boolean;referenceWorkbench?:boolean;selectedVisualsAvailable?:boolean;selectedVisualsRequired?:boolean;referenceAuthorityBlocked?:boolean;checkReferenceAuthority?:()=>Promise<boolean>;createVisualAuthoritySnapshot?:(scope:VisualAuthorityScope,manifest:VisualInputManifest)=>Promise<void>;visualAuthorityHeaders?:(scope:VisualAuthorityScope,manifest:VisualInputManifest)=>Promise<Record<string,string>>;portalTarget?:HTMLElement|null;recoveryRef?:Ref<PostController>;onOpenAttempt?:(origin:StudioAttemptOrigin)=>void }) {
   const developerMode=process.env.NODE_ENV==='development'&&requestedDeveloperMode;
   const visualUnavailable=selectedVisualsRequired&&!selectedVisualsAvailable;
   const state=useMemo(()=>conversationContext(sourceState,conversationId),[sourceState,conversationId]);
@@ -224,6 +232,8 @@ export default function StudioChat({
     [inspection,setInspection]=useState<Inspection|null>(null);
   useEffect(()=>{if(restoredDraft!==undefined&&!busy&&!pending)setMessageState(restoredDraft);},[restoredDraft]);
   function setMessage(value:string){setMessageState(value);if(onMessageDraftChange)onMessageDraftChange(value);else if(conversationId)ownedDraft.setValue(value);}
+  const [imageInProgress,setImageInProgress]=useState<string|null>(null);
+  const observedImage=useRef<{requestId:string;assetId:string;pieceId:string;version:number;blob:Blob}|null>(null);
   const [imageReceipt,setImageReceipt]=useState<ImageReceipt|null>(null);
   const [imageNeedsReconciliation,setImageNeedsReconciliation]=useState(false);
   const [imageScreen,setImageScreen]=useState<StudioImageScreen|null>(null);
@@ -393,6 +403,7 @@ export default function StudioChat({
     previousScope.current={marker,source:credentialSource,epoch:credentialEpoch};
     preparationSequence.current++;setImageAction(null);setBusy(false);setChatWait(null);setImageNeedsReconciliation(false);setImageNeedsDecision(false);
     setStreamingText('');setStreamingPhase(null);
+    observedImage.current=null;setImageInProgress(null);
     activeMarker.current=scopeMarker;receiptRef.current=null;setImageReceipt(null);setPending(null);setPendingSource(null);setOrphanNotice('');
     setLastCompleted(null);setInspection(null);setInspecting(false);setImageScreen(null);setImageRetry(null);inspectionLock.current=false;
     actionCount.current.clear();
@@ -402,7 +413,7 @@ export default function StudioChat({
       let markerValue:unknown=null;try{markerValue=JSON.parse(rawMarker??'null');}catch{}
       const parsed = chatMarkerSchema.safeParse(markerValue);
       const value = parsed.success ? parsed.data : null;
-      const usableRequestId=uuid(value?.requestId)?value.requestId:null;
+      const usableRequestId=uuid(value?.requestId)&&value.requestId!==retiredImage?.id&&!['completed','failed'].includes(localAttempt(value.requestId)?.status??'')?value.requestId:null;
       setClosedImageAttempt(uuid(submitted)&&(submitted===usableRequestId||localAttempt(submitted))?submitted:null);
       const originalSource=value?.credentialSource??'byok';
       attemptSource.current=usableRequestId?originalSource:credentialSource;
@@ -429,6 +440,16 @@ export default function StudioChat({
       request.current?.abort();
     };
   }, [marker,credentialSource,credentialEpoch]);
+  useEffect(()=>{
+    if(!retiredImage||pending!==retiredImage.id)return;
+    clearTimeout(timer.current);
+    previous.current=null;
+    forgetPreparedImageTarget(retiredImage.id);
+    try{remember(null);}catch{/* The persisted terminal adjustment also guards reload. */}
+    setPending(null);setPendingSource(null);setImageAction(null);setImageScreen(null);
+    setImageNeedsReconciliation(false);setImageNeedsDecision(false);setClosedImageAttempt(null);
+    setBusy(false);setChatWait(null);setNotice(retiredImage.stored?'Imagem salva. A resposta final da conversa não foi confirmada.':'A tentativa anterior foi encerrada sem gerar imagem.');
+  },[retiredImage,pending]);
   function remember(requestId:string|null) {
     try {
       sessionStorage.setItem(
@@ -461,7 +482,7 @@ export default function StudioChat({
   async function api(path:string, body:Record<string,unknown>,mode?:'inspection'|(()=>void),pollTimeout?:AbortSignal,onTurnEvent?:(event:TurnEvent|null)=>void):Promise<ChatResponse|PendingInspection> {
     if(!credentialIsCurrent())throw Error('A fonte da IA mudou. A tentativa anterior foi preservada.');
     if(!canUseAI)throw Error('A IA está indisponível. Você pode continuar editando.');
-    const effect=path==='/api/agent/image'||path==='/api/studio/action'||path==='/api/studio/chat'&&body.op!=='poll'&&body.op!=='inspect_pending';
+    const effect=path==='/api/agent/image'||path==='/api/studio/action'||path==='/api/studio/chat'&&body.op!=='poll'&&mode!=='inspection';
     if(effect&&checkReferenceAuthority){const allowed=await checkReferenceAuthority();if(!credentialIsCurrent())throw Error('A fonte da IA mudou. A tentativa anterior foi preservada.');if(!allowed)throw Error('Consulte a seleção de referências antes de continuar.');}
     if(mode!=='inspection'&&pending&&attemptSource.current!==credentialSource)throw Error(sourceNotice(attemptSource.current));
     const key = getApiKey?.();
@@ -520,7 +541,7 @@ export default function StudioChat({
       }),
     );
   }
-  async function handle(data:ChatResponse, requestId:string, count = 0, deadline = Date.now() + chatPollWindowMs):Promise<void> {
+  async function handle(data:ChatResponse, requestId:string, count = 0, deadline = Date.now() + chatPollWindowMs, unchanged = 0):Promise<void> {
     if (!mounted.current || !credentialIsCurrent()) return;
     if (data.status !== 'running') setChatWait(null);
     const blockedScreen=imageScreen?.undispatched?.action.requestId===requestId?imageScreen:null;
@@ -610,11 +631,19 @@ export default function StudioChat({
           setNotice('A imagem não foi enviada. Recuse esta proposta antes de pedir outra geração.');
           return;
         }
+        const savedKey=storedHint(state.userId,state.projectId,context.pieceId,preparedTarget?.version??context.baseVersion);
+        if(receiptRef.current?.requestId===requestId||localStorage.getItem(savedKey)===requestId){
+          setImageAction(null);setBusy(false);setNotice('Imagem já salva. Falta confirmar o fim da conversa.');return;
+        }
         const submitted=localStorage.getItem(imageSubmissionMarker);
         if (submitted) {
           setBusy(false);
           if (submitted === requestId) { setImageNeedsReconciliation(true);setImageNeedsDecision(false);setNotice('Esta tentativa precisa ser verificada antes de continuar.'); }
-          else { setImageAction(null);setNotice('Uma geração anterior ainda precisa ser consultada. Não iniciaremos outra automaticamente.'); }
+          else {
+            setImageAction(null);
+            setNotice('Uma geração anterior ainda precisa ser consultada. Não iniciaremos outra automaticamente.');
+            await checkImageMarker?.();
+          }
           return;
         }
       } catch {setBusy(false);setNotice('Não foi possível preservar o estado da geração neste navegador.');return;}
@@ -700,6 +729,7 @@ export default function StudioChat({
       actionCount.current.set(requestId, n + 1);
       if (!tools.current)
         throw Error("O estúdio ainda não está pronto para executar a ação.");
+      const receipts=getState().actionReceipts;
       const result = await tools.current.execute(
         data.action.name,
         data.action.args,
@@ -723,7 +753,8 @@ export default function StudioChat({
         actionBinding: data.actionBinding,
         result: { ...result, revision: getState().revision },
       });
-      return handle(next, requestId, count + 1, deadline);
+      const progressed=getState().actionReceipts.some(item=>!receipts.some(previous=>previous.requestId===item.requestId));
+      return handle(next, requestId, count + 1, deadline, progressed?0:unchanged);
     }
     if (data.status === "running") {
       if (count >= 20 || Date.now() >= deadline) {
@@ -732,7 +763,7 @@ export default function StudioChat({
       }
       setNotice("");
       setChatWait({ deadline, acknowledged: true });
-      scheduleChatPoll(requestId, count + 1, deadline, chatPollDelay(count));
+      scheduleChatPoll(requestId, count + 1, deadline, unchanged);
       return;
     }
     if (data.status === "failed" || data.status==='quality_held') {
@@ -793,18 +824,18 @@ export default function StudioChat({
     setBusy(false);
     setNotice(chatPollPaused);
   }
-  function scheduleChatPoll(requestId: string, count: number, deadline: number, delay: number) {
+  function scheduleChatPoll(requestId: string, count: number, deadline: number, unchanged: number) {
     clearTimeout(timer.current);
     timer.current = setTimeout(() => {
-      if (credentialIsCurrent() && availability.current.pending === requestId) void poll(requestId, count, false, deadline);
-    }, Math.max(0, Math.min(delay, deadline - Date.now())));
+      if (credentialIsCurrent() && availability.current.pending === requestId) void poll(requestId, count, false, deadline, unchanged+1);
+    }, Math.max(0, Math.min(chatPollDelay(unchanged), deadline - Date.now())));
   }
-  async function poll(requestId:string, count = 0, afterImageConfirmation = false, deadline = Date.now() + chatPollWindowMs) {
+  async function poll(requestId:string, count = 0, afterImageConfirmation = false, deadline = Date.now() + chatPollWindowMs, unchanged = 0) {
     if (!credentialIsCurrent()||!canUseAI) return;
     const nested=afterImageConfirmation&&pollLock.current===requestId;
     const remaining = deadline - Date.now();
     if(inspectionLock.current||(pollLock.current&&!nested)){
-      if(count>0&&remaining>0)scheduleChatPoll(requestId,count,deadline,chatPollDelay(count));
+      if(count>0&&remaining>0)scheduleChatPoll(requestId,count,deadline,unchanged);
       return;
     }
     if(attemptSource.current!==credentialSource){setNotice(sourceNotice(attemptSource.current));return;}
@@ -820,7 +851,7 @@ export default function StudioChat({
         projectId: state.projectId,
         requestId,
       }, undefined, timeout.signal).finally(() => clearTimeout(cutoff));
-      await handle(data, requestId, count, deadline);
+      await handle(data, requestId, count, deadline, unchanged);
     } catch (e) {
       if (credentialIsCurrent()) {
         if (timeout.signal.aborted) pauseChatPoll();
@@ -832,7 +863,7 @@ export default function StudioChat({
       }
     } finally {if(!nested)pollLock.current=null;}
   }
-  async function inspectPostAttempt(requestId:string):Promise<PostAttemptInspection> {
+  async function inspectPostAttempt(requestId:string,stored=false):Promise<PostAttemptInspection> {
     if(!uuid(conversationId)||!uuid(requestId)||busy||inspectionLock.current||pollLock.current||!credentialIsCurrent())return 'unavailable';
     const attempt=localAttempt(requestId);
     const known=getState().adjustments.find(item=>item.id===requestId);
@@ -846,8 +877,9 @@ export default function StudioChat({
     try {
       const body={projectId:state.projectId,requestId};
       if(!original||!attempt) {
-        const data=await api('/api/studio/chat',{...body,op:'inspect_pending'},'inspection');
+        const data=await api('/api/studio/chat',{...body,op:stored?'reconcile_stored':'inspect_pending'},'inspection');
         if(!current())return 'unavailable';
+        if(stored)return data.status;
         if(data.status==='failed'&&attempt){
           const closed=await readClosedImage(requestId);
           if(!current())return 'unavailable';
@@ -876,9 +908,47 @@ export default function StudioChat({
       }
     }
   }
-  const inspectPostAttemptRef=useRef(inspectPostAttempt);
-  inspectPostAttemptRef.current=inspectPostAttempt;
-  useImperativeHandle(recoveryRef,()=>({inspect:requestId=>inspectPostAttemptRef.current(requestId)}),[]);
+  function resumePost(requestId:string) {
+    if(!credentialIsCurrent()||availability.current.pending!==requestId||sourceMismatch||!canUseAI||
+      inspectionLock.current||pollLock.current||availability.current.busy)return;
+    if(!readOnly&&!automaticRequest(requestId))onUseAI?.();
+    void poll(requestId);
+  }
+
+  async function recoverStoredImage(post:PostEvidence,signal?:AbortSignal) {
+    if(!onReadImage||post.status!=='stored')return false;
+    const {pieceId,version,assetId,requestId,projectId}=post;
+    if(!uuid(pieceId)||!uuid(assetId)||!version||projectId!==state.projectId||conversationId!==pieceId)return false;
+    const eligible=()=>{
+      if(!credentialIsCurrent()||signal?.aborted||localStorage.getItem(imageSubmissionMarker)!==requestId&&localStorage.getItem(storedHint(state.userId,projectId,pieceId,version))!==requestId)return false;
+      const local=localAttempt(requestId),draft=getCurrentDraft(getState());
+      if(!local||draft?.pieceId!==pieceId||draft.baseVersion!==version||draft.dirty||draft.content.frames?.length||draft.content.carouselPlan)return false;
+      const raw=localStorage.getItem(preparedImageKey(requestId));
+      if(raw){
+        const target=preparedImageTargetSchema.parse(JSON.parse(raw));
+        if(target.pieceId!==pieceId||target.version!==version)return false;
+      }
+      return true;
+    };
+    if(!eligible())return false;
+    const observed=observedImage.current;
+    if(observed?.requestId===requestId&&observed.assetId===assetId&&observed.version===version)return true;
+    const blob=await readStoredPng(projectId,pieceId,version,assetId);
+    if(!eligible()||!await onReadImage({pieceId,version,assetId,blob})||!eligible())return false;
+    observedImage.current={requestId,pieceId,version,assetId,blob};
+    receiptRef.current={userId:state.userId,projectId,requestId,pieceId,version,assetId};
+    setImageReceipt(receiptRef.current);
+    if(availability.current.pending===requestId)remember(requestId);
+    if(localAttempt(requestId)?.status==='completed')clearClosedSubmission(requestId);
+    return true;
+  }
+  const recovery=useRef<PostController>({inspect:inspectPostAttempt,resume:resumePost,recover:recoverStoredImage});
+  recovery.current={inspect:inspectPostAttempt,resume:resumePost,recover:recoverStoredImage};
+  useImperativeHandle(recoveryRef,()=>({
+    inspect:(requestId,stored)=>recovery.current.inspect(requestId,stored),
+    resume:requestId=>recovery.current.resume(requestId),
+    recover:post=>recovery.current.recover(post),
+  }),[]);
 
   async function inspectLastCompleted(){
     if(!credentialIsCurrent()||pending||busy||inspectionLock.current||!uuid(lastCompleted)||!canUseAI)return;
@@ -976,8 +1046,10 @@ export default function StudioChat({
     if (referenceAuthorityBlocked || visualUnavailable || readOnly || !text.trim() || !canUseAI || busy || pending || localBlocked || submitLock.current || availability.current.busy || availability.current.pending || availability.current.localBlocked || inspectionLock.current||!credentialIsCurrent()||options.isCurrent?.()===false) return false;
     submitLock.current=true;
     try {
+      if((options.fromComposer||options.isCurrent)&&checkImageMarker&&!await checkImageMarker(options.fromComposer))return false;
       if(checkReferenceAuthority){const allowed=await checkReferenceAuthority();if(!credentialIsCurrent())return false;if(!allowed){setNotice('Consulte a seleção de referências antes de enviar.');return false;}}
       if(!credentialIsCurrent()||availability.current.busy||availability.current.pending||availability.current.localBlocked||availability.current.readOnly||availability.current.visualUnavailable||inspectionLock.current||options.isCurrent?.()===false)return false;
+      if(options.fromComposer&&availability.current.message!==text)return false;
       return await submitLocked(text,options);
     } finally { submitLock.current=false; }
   }
@@ -1459,6 +1531,7 @@ export default function StudioChat({
         setImageAction(null);
         setBusy(false);
         setNotice("Uma geração anterior ainda precisa ser consultada. Não iniciaremos outra automaticamente.");
+        await checkImageMarker?.();
         return;
       }
     } catch {
@@ -1521,7 +1594,8 @@ export default function StudioChat({
       const reservation={projectId:state.projectId,pieceId:target.pieceId,version:target.version,attemptId:action.attemptId,actionBinding:action.actionBinding};
       const artworkInput=action.artworkInput;
       async function dispatchImage(){
-        return api("/api/agent/image", {
+        const observer=new AbortController();
+        try{return await api("/api/agent/image", {
           ...reservation,
           ...(artworkInput?.visualInput&&createVisualAuthoritySnapshot?{requestId:action.requestId}:{}),
           explicitApproval: true,
@@ -1533,7 +1607,16 @@ export default function StudioChat({
             localStorage.setItem(imageSubmissionMarker, action.requestId);
             if (localStorage.getItem(imageSubmissionMarker) !== action.requestId) throw Error();
           } catch { throw Error('Não foi possível preservar o estado da geração. Nenhuma imagem foi enviada.'); }
-        });
+          if(onReadImage&&action.imageActionId&&!artworkInput?.frame){
+            const signal=observer.signal;
+            request.current?.signal.addEventListener('abort',()=>observer.abort(),{once:true});
+            observePostImage(state.projectId,action.requestId,signal,async post=>{
+              if(!isCurrentScope()||signal.aborted)return;
+              if(post.status==='active')setImageInProgress(action.requestId);
+              else if(post.status==='stored'&&post.pieceId===target.pieceId&&post.version===target.version)await recoverStoredImage(post,signal);
+            });
+          }
+        });}finally{observer.abort();if(isCurrentScope())setImageInProgress(null);}
       }
       const clearUndispatched=()=>{
         if (localStorage.getItem(imageSubmissionMarker) === action.requestId) localStorage.removeItem(imageSubmissionMarker);
@@ -1611,7 +1694,9 @@ export default function StudioChat({
       if (data.assetId) {
         setImageScreen(null);
         if(!uuid(data.assetId))throw Error("A referência da imagem não pôde ser confirmada.");
-        const image = await fetchPrivateImage(
+        const observed=observedImage.current;
+        const image=observed?.requestId===action.requestId&&observed.pieceId===target.pieceId&&observed.version===target.version&&observed.assetId===data.assetId
+          ? observed.blob : await fetchPrivateImage(
           new URLSearchParams({
             projectId: state.projectId,
             pieceId: target.pieceId,
@@ -1649,7 +1734,8 @@ export default function StudioChat({
   const canReviewPlan=imageAction?.carouselPlan&&pending===imageAction.requestId&&
     currentDraft?.content.carouselPlan&&currentDraft.pieceId===imageAction.context.pieceId&&
     currentDraft.baseVersion===imageAction.context.baseVersion&&!readOnly&&!busy&&!inspecting&&!sourceMismatch&&!imageNeedsReconciliation;
-  const phase=busy&&pending&&!sourceMismatch?'running':canReviewPlan?'plan':null;
+  const phase=pending&&!sourceMismatch&&imageReceipt?.requestId===pending?(busy?'stored':'saved'):
+    busy&&pending&&!sourceMismatch?(imageInProgress===pending?'image':'running'):canReviewPlan?'plan':null;
   useEffect(()=>{
     onComposerPhase?.(phase);
     return ()=>onComposerPhase?.(null);
@@ -1790,7 +1876,7 @@ export default function StudioChat({
                 disabled={busy || !canUseAI || sourceMismatch}
                 onClick={() => poll(imageAction.requestId)}
               >
-                Consultar esta tentativa
+                Continuar solicitação
               </button>
             )}
           </div>
@@ -1821,7 +1907,7 @@ export default function StudioChat({
               {credentialSource==='byok'?'A geração usa sua chave e é cobrada pela OpenAI. O custo final ainda é desconhecido.':'A geração usa a IA do Compor.'}
             </p>
             {imageNeedsReconciliation && <button type="button" disabled={busy} onClick={reconcileImage}>Verificar envio anterior</button>}
-            <button type="button" disabled={busy||!canUseAI||sourceMismatch} onClick={()=>poll(imageAction.requestId)}>Consultar a mesma proposta</button>
+            <button type="button" disabled={busy||!canUseAI||sourceMismatch} onClick={()=>resumePost(imageAction.requestId)}>Continuar geração</button>
             <button
               type="button"
               disabled={busy || !canUseAI || sourceMismatch || imageNeedsReconciliation}
@@ -1832,14 +1918,17 @@ export default function StudioChat({
           </div>
         ))}
         {pending && !busy && !imageAction && (
+          <>
+          {!readOnly&&hasApiKey&&!automaticRequest(pending)&&<p className="studio-hint">Ao continuar, o Compor poderá executar as ações do pedido, inclusive gerar uma imagem.</p>}
           <button
             type="button"
             className="studio-button-secondary"
             disabled={!canUseAI||sourceMismatch||inspecting}
             onClick={() => poll(pending)}
           >
-            Consultar esta tentativa
+            Continuar solicitação
           </button>
+          </>
         )}
         {orphaned&&<div className="studio-hint">
           <p>Uma tentativa anterior está pendente, mas a fonte original da IA não foi preservada nesta aba.</p>

@@ -9,7 +9,7 @@ test('cada implementação HTTP tem exatamente uma entrada Pages, a mesma URL p�
   const impl=resolve(root,'handlers'),entries=resolve(root,'pages/api');
   const sources=(await readdir(impl,{recursive:true})).filter(p=>p.endsWith('/route.ts'));
   const files=(await readdir(entries,{recursive:true})).filter(p=>p.endsWith('.ts'));
-  assert.equal(sources.length,53);assert.equal(files.length,53);
+  assert.equal(sources.length,54);assert.equal(files.length,54);
   const paths=new Set();
   for(const file of files) {
     const entry=resolve(entries,file);const source=await readFile(entry,'utf8');

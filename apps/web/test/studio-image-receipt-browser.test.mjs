@@ -73,7 +73,7 @@ test('receipt confirma aplicação aguardada sem alterar o agente; escopo e falh
   if(url.pathname==='/api/images')return route.fulfill({contentType:'image/png',body:png});
   throw Error('unexpected API');
  });
- await page.goto(origin+fixturePath);await page.getByRole('button',{name:'Consultar esta tentativa',exact:true}).click();await page.waitForFunction(()=>typeof window.__releaseImage==='function');
+ await page.goto(origin+fixturePath);await page.getByRole('button',{name:'Continuar solicitação',exact:true}).click();await page.waitForFunction(()=>typeof window.__releaseImage==='function');
  assert.equal(await page.getByText(receipt,{exact:true}).count(),0,'a resposta da API não basta antes da aplicação local');assert.equal(polls,1);
  await page.getByRole('button',{name:'Outro post',exact:true}).click();await page.evaluate(()=>window.__releaseImage());
  await page.waitForFunction(text=>JSON.parse(sessionStorage.getItem('receipt-test-state')??'null')?.messages.some(message=>message.text===text),staleText);
@@ -86,14 +86,14 @@ test('receipt confirma aplicação aguardada sem alterar o agente; escopo e falh
  await page.evaluate(({marker,saved,projectId})=>sessionStorage.setItem(marker,JSON.stringify({...saved,imageReceipt:{...saved.imageReceipt,projectId}})),{marker,saved,projectId:id(11)});await page.getByRole('button',{name:'Escopo original',exact:true}).click();assert.equal(await page.getByText(receipt,{exact:true}).count(),0,'metadados copiados de outro escopo são rejeitados');
  for(const mode of['false','throw']){
   await page.evaluate(()=>{sessionStorage.clear();localStorage.clear();});polls=0;await page.reload();await page.evaluate(mode=>{window.__receiptMode=mode;},mode);const start=calls.length;
-  await page.getByRole('button',{name:'Consultar esta tentativa',exact:true}).click();await page.getByText(failure,{exact:true}).waitFor();
+  await page.getByRole('button',{name:'Continuar solicitação',exact:true}).click();await page.getByText(failure,{exact:true}).waitFor();
   assert.equal(await page.getByText(receipt,{exact:true}).count(),0);assert.equal(polls,1,'aplicação incerta não avança o fluxo');assert.equal(calls.slice(start).filter(c=>c.path==='/api/agent/image').length,1);assert.equal(await page.getByRole('button',{name:'Confirmar geração de imagem',exact:true}).count(),0);
   assert.equal(JSON.parse(await page.evaluate(marker=>sessionStorage.getItem(marker),marker)).imageReceipt,undefined);await page.waitForTimeout(2200);assert.equal(calls.length,start+3,'falha de aplicação não repete geração, fetch ou poll');
-  polls=0;await page.reload();await page.getByRole('button',{name:'Consultar esta tentativa',exact:true}).click();await page.getByText('Esta tentativa precisa ser verificada antes de continuar.').waitFor();await page.getByRole('button',{name:'Verificar envio anterior',exact:true}).waitFor();
+  polls=0;await page.reload();await page.getByRole('button',{name:'Continuar solicitação',exact:true}).click();await page.getByText('Esta tentativa precisa ser verificada antes de continuar.').waitFor();await page.getByRole('button',{name:'Verificar envio anterior',exact:true}).waitFor();
   assert.equal(calls.slice(start).filter(c=>c.path==='/api/agent/image').length,1,'recarregar e consultar a proposta não repetem uma geração incerta');
  }
  await page.evaluate(()=>{sessionStorage.clear();localStorage.clear();});polls=0;imageReplies=['busy'];holdCompletedPoll=true;await page.reload();await page.evaluate(()=>{window.__receiptMode='ok';delete window.__releaseImage;});const beforeBusy=calls.length;
- await page.getByRole('button',{name:'Consultar esta tentativa',exact:true}).click();await page.getByText('Há outra operação de imagem em andamento na sua conta.',{exact:true}).waitFor();
+ await page.getByRole('button',{name:'Continuar solicitação',exact:true}).click();await page.getByText('Há outra operação de imagem em andamento na sua conta.',{exact:true}).waitFor();
  await page.waitForFunction(()=>typeof window.__releaseImage==='function');await page.evaluate(()=>window.__releaseImage());await page.getByText(receipt,{exact:true}).waitFor();
  assert.deepEqual(calls.slice(beforeBusy).map(c=>c.path).slice(0,4),['/api/studio/chat','/api/agent/image','/api/agent/image/status','/api/agent/image'],'só envia a imagem novamente após verificar a prontidão');
  await completedPollStarted.promise;assert.equal(polls,2);assert.equal(JSON.parse(await page.evaluate(marker=>sessionStorage.getItem(marker),marker)).requestId,requestId,'o receipt aparece antes da conclusão do poll');
@@ -101,16 +101,16 @@ test('receipt confirma aplicação aguardada sem alterar o agente; escopo e falh
  await page.waitForFunction(marker=>JSON.parse(sessionStorage.getItem(marker)??'null')?.requestId===null,marker);
  await page.getByText(staleText,{exact:true}).waitFor();assert.equal(polls,2,'o cenário só termina depois do poll final e da persistência terminal');
  await page.evaluate(()=>{sessionStorage.clear();localStorage.clear();});polls=0;imageReplies=['busy'];imageReadiness='waiting_planning';await page.reload();const beforePersistent=calls.length;
- await page.getByRole('button',{name:'Consultar esta tentativa',exact:true}).click();
+ await page.getByRole('button',{name:'Continuar solicitação',exact:true}).click();
  await page.getByText(/A espera foi pausada/).waitFor({timeout:35000});
  assert.deepEqual(calls.slice(beforePersistent).map(c=>c.path),[
   '/api/studio/chat','/api/agent/image',...Array(4).fill('/api/agent/image/status'),
  ],'planejamento persistente consulta apenas a prontidão e encerra a espera');
- await page.getByRole('button',{name:'Consultar esta tentativa',exact:true}).waitFor();
+ await page.getByRole('button',{name:'Continuar solicitação',exact:true}).waitFor();
  assert.match(await page.getByText(/A espera foi pausada/).innerText(),/planejamento de referências/);
  imageReadiness='ready';
  polls=0;const beforeReady=calls.length;
- await page.getByRole('button',{name:'Consultar esta tentativa',exact:true}).click();
+ await page.getByRole('button',{name:'Continuar solicitação',exact:true}).click();
  await page.waitForFunction(()=>typeof window.__releaseImage==='function');
  assert.deepEqual(calls.slice(beforeReady).map(c=>c.path),[
   '/api/studio/chat','/api/agent/image/status','/api/agent/image','/api/images',
@@ -118,7 +118,7 @@ test('receipt confirma aplicação aguardada sem alterar o agente; escopo e falh
  await page.evaluate(()=>window.__releaseImage());
  await page.getByText(staleText,{exact:true}).waitFor();
  await page.evaluate(()=>{sessionStorage.clear();localStorage.clear();});polls=0;imageReplies=['blocked'];await page.reload();const beforeBlocked=calls.length;
- await page.getByRole('button',{name:'Consultar esta tentativa',exact:true}).click();await page.getByText('Não conseguimos confirmar se a imagem foi gerada. Seu post foi preservado.',{exact:true}).waitFor();
+ await page.getByRole('button',{name:'Continuar solicitação',exact:true}).click();await page.getByText('Não conseguimos confirmar se a imagem foi gerada. Seu post foi preservado.',{exact:true}).waitFor();
  assert.equal(await page.evaluate(user=>localStorage.getItem(`compor-image-submission:${user}`),userId),null,'bloqueio anterior não marca esta requisição como enviada');
  await page.waitForTimeout(1800);assert.equal(calls.slice(beforeBlocked).filter(c=>c.path==='/api/agent/image').length,1,'resultado desconhecido anterior não é repetido automaticamente');
  const targetKey=`compor-image-target:${userId}:${projectId}:${requestId}`;
@@ -128,13 +128,13 @@ test('receipt confirma aplicação aguardada sem alterar o agente; escopo e falh
  },{marker,requestId,pieceId});
  polls=0;await page.reload();
  const withoutId=calls.length;
- await page.getByRole('button',{name:'Consultar esta tentativa',exact:true}).click();
+ await page.getByRole('button',{name:'Continuar solicitação',exact:true}).click();
  await page.getByText(/O servidor ainda não confirmou o vínculo/).waitFor();
  assert.deepEqual(calls.slice(withoutId).map(call=>call.path),['/api/studio/chat']);
  assert.equal(await page.evaluate(key=>localStorage.getItem(key),targetKey),null);
  stableProposal=true;polls=0;imageReplies=['blocked'];await page.reload();
  const beforePrepared=calls.length;
- await page.getByRole('button',{name:'Consultar esta tentativa',exact:true}).click();
+ await page.getByRole('button',{name:'Continuar solicitação',exact:true}).click();
  await page.getByText('Não conseguimos confirmar se a imagem foi gerada. Seu post foi preservado.',{exact:true}).waitFor();
  const prepared=JSON.parse(await page.evaluate(key=>localStorage.getItem(key),targetKey));
  assert.deepEqual({...prepared,artworkDigest:prepared.artworkDigest.length},{actionId:id(13),pieceId,sourceVersion:2,version:3,artworkDigest:64});
@@ -142,13 +142,13 @@ test('receipt confirma aplicação aguardada sem alterar o agente; escopo e falh
  assert.equal(first().length,1);
  assert.deepEqual(first()[0].body.artworkInput.source,{pieceId,version:2});
  polls=0;await page.evaluate(()=>{window.__sourceUnavailable=true;});
- await page.getByRole('button',{name:'Consultar esta tentativa',exact:true}).click();
+ await page.getByRole('button',{name:'Continuar solicitação',exact:true}).click();
  await page.getByText('Não foi possível reconstruir o material da proposta. Verifique o envio anterior.',{exact:true}).waitFor();
  await page.getByRole('button',{name:'Verificar envio anterior',exact:true}).waitFor();
  assert.equal(first().length,1,'sem a origem revisada só permite verificar a reserva');
  polls=0;imageReplies=['busy'];await page.reload();
  assert.equal(first().length,1,'recarregar não retoma a geração');
- await page.getByRole('button',{name:'Consultar esta tentativa',exact:true}).click();
+ await page.getByRole('button',{name:'Continuar solicitação',exact:true}).click();
  await page.getByText('Há outra operação de imagem em andamento na sua conta.',{exact:true}).waitFor();
  await page.waitForFunction(()=>typeof window.__releaseImage==='function');
  await page.evaluate(()=>window.__releaseImage());
@@ -161,7 +161,7 @@ test('receipt confirma aplicação aguardada sem alterar o agente; escopo e falh
  assert.deepEqual(await page.evaluate(pieceId=>JSON.parse(sessionStorage.getItem('receipt-test-state')).drafts.filter(d=>d.pieceId===pieceId).map(d=>d.baseVersion),pieceId),[2,3]);
  stableProposal=false;
  await page.evaluate(({marker,requestId,pieceId})=>{localStorage.clear();sessionStorage.clear();sessionStorage.setItem(marker,JSON.stringify({requestId,previousAttemptKey:null,imageContext:{pieceId,baseVersion:2}}));},{marker,requestId,pieceId});
- polls=0;await page.reload();const beforeLegacy=calls.length;await page.getByRole('button',{name:'Consultar esta tentativa',exact:true}).click();
+ polls=0;await page.reload();const beforeLegacy=calls.length;await page.getByRole('button',{name:'Continuar solicitação',exact:true}).click();
  await page.getByText(/Esta tentativa começou antes da proteção de reenvio/).waitFor();
  assert.equal(calls.slice(beforeLegacy).filter(c=>c.path==='/api/agent/image').length,0,'tentativa antiga ambígua não pode disparar uma nova geração');
  for(const imageResult of ['refused','unknown']){
@@ -169,7 +169,7 @@ test('receipt confirma aplicação aguardada sem alterar o agente; escopo e falh
   polls=0;imageReplies=[imageResult];closureConfirmed=false;retryRejected=true;
   await page.reload();
   const retryStart=calls.length;
-  await page.getByRole('button',{name:'Consultar esta tentativa',exact:true}).click();
+  await page.getByRole('button',{name:'Continuar solicitação',exact:true}).click();
   const retry=page.getByRole('button',{name:imageResult==='refused'?'Tentar de novo':'Encerrar e tentar de novo',exact:true});
   const steps=()=>calls.slice(retryStart).filter(call=>call.body?.message==='Pode gerar a imagem de novo?'||['/api/agent/image','/api/agent/image/close','/api/agent/image/reconcile-closed'].includes(call.path));
   const submitCalls=()=>steps().filter(call=>call.path==='/api/studio/chat');
@@ -261,7 +261,7 @@ async function deniedImageFixture(t, origin, fixturePath, browser, reason, holdP
   return route.abort();
  });
  await page.goto(origin+fixturePath);
- await page.getByRole('button',{name:'Consultar esta tentativa',exact:true}).click();
+ await page.getByRole('button',{name:'Continuar solicitação',exact:true}).click();
  return {page,calls,control,external};
 }
 
@@ -384,7 +384,7 @@ test('recuperação dirigida de imagem libera descrição e retoma a reserva ori
    control.readiness='ready';
   }
 
-  const consult=page.getByRole('button',{name:'Consultar esta tentativa',exact:true});
+  const consult=page.getByRole('button',{name:'Continuar solicitação',exact:true});
   await Promise.all([responseFrom(page,chatEndpoint),consult.click()]);
   await consult.waitFor();
   assert.equal(calls.filter(call=>call.path===chatEndpoint).length,2);
