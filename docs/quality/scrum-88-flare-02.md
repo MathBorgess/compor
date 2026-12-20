@@ -18,6 +18,8 @@ O contraexemplo passou para a instrução do V3 e o [roteiro de comparação](..
 
 Com a mesma entrada e a instrução revisada, rodamos **apenas o planejamento** mais uma vez. O V3 propôs prolongar o sulco com a esteca, varrer as aparas com um pincel e alisar a borda com a ponta do dedo. A diferença é observável nos textos. Nenhuma imagem foi gerada com essa revisão. O teste seguinte precisa verificar nos pixels se os gestos se distinguem sem mudar a identidade do prato. A pessoa ainda precisa escolher o que testar.
 
+**Atualização posterior em 20/12/2026.** A pedido de Matheus, a [rodada 03](scrum-88-flare-03.md) gerou as três direções revisadas no Flare e explorou versões mais abertas com os quatro modelos candidatos. A decisão humana sobre as propostas continua separada da autorização para testar.
+
 ## Tempo e recuperação
 
 O primeiro planejamento levou 31,686 s entre envio e confirmação, incluindo consultas. Os tempos acumulados abaixo começam no pedido no estúdio e terminam no recebimento pelo servidor do ensaio. Não medem tempo até a aprovação da pessoa.
