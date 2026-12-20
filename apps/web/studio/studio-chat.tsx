@@ -482,7 +482,7 @@ export default function StudioChat({
   async function api(path:string, body:Record<string,unknown>,mode?:'inspection'|(()=>void),pollTimeout?:AbortSignal,onTurnEvent?:(event:TurnEvent|null)=>void):Promise<ChatResponse|PendingInspection> {
     if(!credentialIsCurrent())throw Error('A fonte da IA mudou. A tentativa anterior foi preservada.');
     if(!canUseAI)throw Error('A IA está indisponível. Você pode continuar editando.');
-    const effect=path==='/api/agent/image'||path==='/api/studio/action'||path==='/api/studio/chat'&&body.op!=='poll'&&body.op!=='inspect_pending';
+    const effect=path==='/api/agent/image'||path==='/api/studio/action'||path==='/api/studio/chat'&&body.op!=='poll'&&mode!=='inspection';
     if(effect&&checkReferenceAuthority){const allowed=await checkReferenceAuthority();if(!credentialIsCurrent())throw Error('A fonte da IA mudou. A tentativa anterior foi preservada.');if(!allowed)throw Error('Consulte a seleção de referências antes de continuar.');}
     if(mode!=='inspection'&&pending&&attemptSource.current!==credentialSource)throw Error(sourceNotice(attemptSource.current));
     const key = getApiKey?.();
@@ -863,7 +863,7 @@ export default function StudioChat({
       }
     } finally {if(!nested)pollLock.current=null;}
   }
-  async function inspectPostAttempt(requestId:string):Promise<PostAttemptInspection> {
+  async function inspectPostAttempt(requestId:string,stored=false):Promise<PostAttemptInspection> {
     if(!uuid(conversationId)||!uuid(requestId)||busy||inspectionLock.current||pollLock.current||!credentialIsCurrent())return 'unavailable';
     const attempt=localAttempt(requestId);
     const known=getState().adjustments.find(item=>item.id===requestId);
@@ -877,8 +877,9 @@ export default function StudioChat({
     try {
       const body={projectId:state.projectId,requestId};
       if(!original||!attempt) {
-        const data=await api('/api/studio/chat',{...body,op:'inspect_pending'},'inspection');
+        const data=await api('/api/studio/chat',{...body,op:stored?'reconcile_stored':'inspect_pending'},'inspection');
         if(!current())return 'unavailable';
+        if(stored)return data.status;
         if(data.status==='failed'&&attempt){
           const closed=await readClosedImage(requestId);
           if(!current())return 'unavailable';
@@ -944,7 +945,7 @@ export default function StudioChat({
   const recovery=useRef<PostController>({inspect:inspectPostAttempt,resume:resumePost,recover:recoverStoredImage});
   recovery.current={inspect:inspectPostAttempt,resume:resumePost,recover:recoverStoredImage};
   useImperativeHandle(recoveryRef,()=>({
-    inspect:requestId=>recovery.current.inspect(requestId),
+    inspect:(requestId,stored)=>recovery.current.inspect(requestId,stored),
     resume:requestId=>recovery.current.resume(requestId),
     recover:post=>recovery.current.recover(post),
   }),[]);

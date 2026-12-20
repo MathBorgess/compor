@@ -122,7 +122,8 @@ test('um único lote abre seleção fora de inert, pausa no timer sem segunda ro
  const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC','base64');
 
  // A mesma fixture cobre a bancada legada e a seleção durante o lote no compositor.
- for(const composerEntry of [false,true]){
+ for(const entry of ['references','timeout','composer']){
+  const composerEntry=entry==='composer';
   const context=await browser.newContext({viewport:{width:1440,height:1000}});
   const page=await context.newPage();page.setDefaultTimeout(10000);
   await page.clock.install({time:new Date('2026-11-21T20:45:00Z')});
@@ -160,9 +161,14 @@ test('um único lote abre seleção fora de inert, pausa no timer sem segunda ro
     const plan=validateExplorationPlan({version:1,items:[1,2,3].map(position=>({position,creativePrompt:`caminho ${position}`,composition:`composição ${position}`,contrast:`contraste ${position}`,differenceFromOthers:`diferença ${position}`}))},body.context);
     return route.fulfill({json:{status:'completed',retryAutomatically:false,requestId:body.requestId,batchId:body.batchId,plan,planBinding:'synthetic-proof'}});
    }
-   if(path.endsWith('/execute')){batches.set(body.batchId,body);return route.fulfill({json:{status:'running',batchId:body.batchId,retryAutomatically:false}});}
+   if(path.endsWith('/execute')){
+    batches.set(body.batchId,body);
+    if(entry==='timeout'){await batchCompletion.promise;return route.abort().catch(()=>{});}
+    return route.fulfill({json:{status:'running',batchId:body.batchId,retryAutomatically:false}});
+   }
    if(path==='/api/studio/exploration-batches/status'){
     if(!composerEntry)await batchCompletion.promise;
+    if(entry==='timeout')return route.abort().catch(()=>{});
     const batch=batches.get(body.batchId);
     if(!batch)return route.fulfill({json:{status:'absent',projectId,batchId:body.batchId}});
     const completed=confirmedSlots===3;
@@ -193,10 +199,34 @@ test('um único lote abre seleção fora de inert, pausa no timer sem segunda ro
 
   // Congela relógio virtual antes do clique explícito e mantém espera + pausa na mesma execução ativa
   await page.clock.pauseAt(new Date('2026-11-21T20:45:13Z'));
-  const executeSeen=page.waitForResponse(response=>response.url().endsWith('/execute')&&response.ok());
+  const executeSeen=entry==='timeout'?page.waitForRequest(request=>request.url().endsWith('/exploration-batches/status')):page.waitForResponse(response=>response.url().endsWith('/execute')&&response.ok());
   await askButton.click();
   await executeSeen;
   await page.getByRole('progressbar',{name:'Carregando propostas'}).waitFor();
+
+  if(entry==='timeout'){
+   await t.test('depois do prazo o painel mantém a pausa do comando em voo e libera a galeria',async()=>{
+    await page.clock.fastForward(120000);
+    const panel=page.locator('.reference-exploration-status');
+    await panel.getByText(/A consulta automática foi pausada após 2 minutos/).waitFor();
+    assert.equal(await page.locator('.reference-gallery-surface').evaluate(el=>el.inert),false);
+    assert.equal(await askButton.isDisabled(),true);
+    assert.equal(calls.filter(call=>call.path.endsWith('/intent/revoke')).length,0);
+    const [revoke]=await Promise.all([
+     page.waitForRequest(request=>request.url().endsWith('/intent/revoke')),
+     page.getByRole('button',{name:'Pausar exploração',exact:true}).click(),
+    ]);
+    assert.equal(revoke.postDataJSON().intentId,calls.find(call=>call.path.endsWith('/execute')).body.intentId);
+    await panel.getByText('Exploração pausada.',{exact:true}).waitFor();
+    batchCompletion.resolve();
+    await page.clock.fastForward(120000);
+    assert.equal(calls.filter(call=>call.path.endsWith('/execute')).length,1);
+    assert.equal(calls.filter(call=>call.path.endsWith('/intent/revoke')).length,1);
+   });
+   assert.deepEqual(errors,[]);
+   await context.close();
+   continue;
+  }
 
   if(composerEntry){
    await t.test('troca a primeira proposta e só envia a substituta depois do recibo da pausa',async()=>{

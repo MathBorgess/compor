@@ -1260,6 +1260,105 @@ test('consultas concorrentes são leituras independentes e não persistem o resu
  assert.deepEqual(f.records.get(requestId),before);assert.equal(f.calls.length,n+4);assert.ok(f.calls.slice(n).every(call=>call.method==='GET'));
 });
 
+async function storedFixture(options={}) {
+ const checks=[],writes=[];
+ const f=fixture({
+  boundInspection:true,
+  canReconcileStored:async scope=>{checks.push(scope);return true;},
+  attempts:{async bindRecovery(){},async finish({attemptId,state}){writes.push(['attempt',attemptId,state]);}},
+  usage:{async start(){return true;},async finish({attemptId,state}){writes.push(['usage',attemptId,state]);}},
+  async searchApprovedReferences(){writes.push(['search']);},
+  ...options,
+ });
+ const input={apiKey,projectId,requestId,conversationId:request2};
+ assert.equal((await f.chat(request({...body,...input,context:{...body.context,pieceId:request2}}))).status,202);
+ // Bind an actual turn through normal polling before simulating a lost reply.
+ assert.equal((await f.chat(request({...input,op:'poll'}))).status,202);
+ const record=f.records.get(requestId);
+ assert.equal(record.turnId,'turn_one');
+ assert.equal(record.state,'running');
+ for(const name of ['reserve','bind','state','claimAction','finishAction']){
+  const original=f.store[name];
+  f.store[name]=async args=>{writes.push([name,args.requestId,args.state]);return original(args);};
+ }
+ const start=f.calls.length;
+ const reconcile=(extra={})=>f.chat(request({...input,op:'reconcile_stored',...extra}));
+ return {record,checks,writes,set:f.set,reconcile,reads:()=>f.calls.slice(start)};
+}
+
+test('reconcile_stored confirma o turno vinculado uma única vez sem buscar o texto, criar sessão ou reenviar',async()=>{
+ for(const [turnState,status] of [['completed','completed'],['failed','failed'],['cancelled','failed']]){
+  const f=await storedFixture();
+  f.set({status:turnState==='failed'?'failed':'idle',turnState,answer:'PRIVATE'});
+  const expected={status,retryAutomatically:false};
+  const response=await f.reconcile();
+  assert.equal(response.status,200);
+  assert.deepEqual(await response.json(),expected);
+  assert.deepEqual(f.checks,[{actor:{userId,token:'jwt-synthetic'},projectId,requestId,conversationId:request2}]);
+  assert.equal(f.reads().length,2);
+  assert.equal(f.record.state,status);
+  const outcome=status==='completed'?'completed':'unknown';
+  const writes=[['state',requestId,status],['usage',attemptId,outcome],['attempt',attemptId,outcome]];
+  assert.deepEqual(f.writes,writes);
+  assert.deepEqual(await (await f.reconcile()).json(),expected);
+  assert.deepEqual(f.writes,writes);
+  assert.equal(f.reads().length,2,'a repetição encontra o estado terminal local');
+  assert.ok(f.reads().every(call=>call.method==='GET'&&!call.url.includes('/items')));
+ }
+});
+
+test('reconcile_stored exige prova de sessão, post, turno conhecido e confirmação explícita da imagem antes de consultar o provedor',async()=>{
+ for(const [label,options,record,query] of [
+  ['sem verificador de sessão',{boundInspection:false}],
+  ['sem prova de sessão',{}, {binding:null}],
+  ['sem turno original',{}, {turnId:null}],
+  ['outro post',{}, {},{conversationId:attemptId}],
+  ['pedido ausente',{}, {},{requestId:request2}],
+  ['sem verificador de imagem',{canReconcileStored:undefined}],
+  ['sem recibo',{canReconcileStored:async()=>false}],
+  ['resposta fora do contrato',{canReconcileStored:async()=>({stored:true})}],
+  ['leitura indisponível',{canReconcileStored:async()=>{throw Error('PRIVATE');}}],
+ ]){
+  const f=await storedFixture(options);
+  f.set({status:'idle',turnState:'completed'});
+  Object.assign(f.record,record);
+  const before=structuredClone(f.record);
+  assert.deepEqual(await (await f.reconcile(query)).json(),{status:'unknown',retryAutomatically:false},label);
+  assert.deepEqual(f.record,before,label);
+  assert.deepEqual(f.checks,[],label);
+  assert.deepEqual(f.writes,[],label);
+  assert.deepEqual(f.reads(),[],label);
+ }
+ const f=await storedFixture();
+ for(const query of [{conversationId:undefined},{conversationId:'references'},{message:'Outro pedido'}]){
+  assert.equal((await f.reconcile(query)).status,400);
+ }
+ assert.deepEqual(f.checks,[]);
+ assert.deepEqual(f.reads(),[]);
+ assert.deepEqual(f.writes,[]);
+});
+
+test('reconcile_stored preserva o turno em andamento, divergente ou com ação pendente sem executar ferramentas',async()=>{
+ const action={type:'function_call',turn_id:'turn_one',call_id:'call_one',name:SEARCH_APPROVED_REFERENCES_TOOL.name,arguments:{query:'editorial',limit:2}};
+ for(const [snapshot,expected] of [
+  [{status:'in_progress',turnState:'in_progress'},'running'],
+  [{status:'idle',turnState:'completed',turn:'turn_other'},'unknown'],
+  [{status:'requires_action',turnState:'waiting',actions:[action]},'action_required'],
+  [{status:'requires_action',turnState:'waiting',actions:[{...action,name:'generate_image',arguments:{prompt:'PRIVATE'}}]},'action_required'],
+  [{status:'requires_action',turnState:'completed',actions:[action]},'unknown'],
+  [{status:'requires_action',turnState:'failed',actions:[{...action,turn_id:'turn_other'}]},'unknown'],
+ ]){
+  const f=await storedFixture();
+  const before=structuredClone(f.record);
+  f.set(snapshot);
+  assert.deepEqual(await (await f.reconcile()).json(),{status:expected,retryAutomatically:false});
+  assert.deepEqual(f.record,before);
+  assert.deepEqual(f.writes,[]);
+  assert.equal(f.reads().length,2);
+  assert.ok(f.reads().every(call=>call.method==='GET'&&!call.url.includes('/items')));
+ }
+});
+
 test('plano de carrossel omite instrução de generate_image e não reutiliza sessão anterior ao plano',async()=>{
  const f=fixture();
  const prePlanContext={...body.context,pieceId:attemptId,postFormat:'carousel',content:{headline:'Minha oficina',price:'',date:'',caption:'',captionOrigin:'user'}};

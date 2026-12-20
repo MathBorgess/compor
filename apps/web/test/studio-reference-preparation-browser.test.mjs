@@ -547,7 +547,7 @@ for(const waiting of [false,true])test(`recuperação de post preserva a imagem 
  assert.deepEqual(errors,[]);
 });
 
-test('recuperação de post exibe a imagem com entrega pendente e preserva a consulta na origem',testOptions,async t=>{
+for(const newTab of [false,true])test('recuperação de post exibe a imagem com entrega pendente e preserva a consulta na origem'+(newTab?' sem o registro da aba':''),testOptions,async t=>{
  const {page,button,pieceId,operations,marker,setEvidence,submissions,requests,errors}=await recoveryStudio(t);
  const lost=page.waitForRequest(request=>new URL(request.url()).pathname==='/api/agent/image');
  let waiting=true,images=0;
@@ -555,27 +555,60 @@ test('recuperação de post exibe a imagem com entrega pendente e preserva a con
  setEvidence(({requestId})=>({projectId:project,requestId,status:'stored',pieceId,version:1,assetId:imageAssetId,...(waiting?{deliveryPending:true}:{})}));
  await button('Gerar post').click();
  await lost;
+ const id=submissions[0].body.requestId;
+ const polls=[];
+ let readsAtCompletion;
+ await page.route('**/api/studio/chat',route=>{
+  const {op,requestId}=route.request().postDataJSON();
+  polls.push({op,requestId});
+  if(polls.length===1)return route.fulfill({status:202,json:{status:'running',requestId}});
+  readsAtCompletion=operations.length;
+  waiting=false;
+  if(newTab)return route.fulfill({json:{status:'completed',retryAutomatically:false}});
+  return route.fulfill({json:{status:'completed',text:'Conversa original confirmada.'}});
+ });
+ const firstPoll=page.waitForResponse(response=>new URL(response.url()).pathname==='/api/studio/chat');
  await button('Consultar tentativa').click();
+ await firstPoll;
  await page.getByRole('img',{name:'Arte do post',exact:true}).waitFor();
  await page.getByText(/Imagem salva. A conversa ainda/).waitFor();
- const id=submissions[0].body.requestId;
+ await page.waitForFunction(key=>localStorage.getItem(key)!==null,`compor-image-delivery:${user}:${project}`);
+ assert.deepEqual(polls,[{op:'poll',requestId:id}]);
  assert.equal(await marker(),id);
  assert.equal(await button('Encerrar sem gerar').count(),0);
  const key=`compor-image-delivery:${user}:${project}`;
  // A different project has moved the receipt to the source project.
  await page.evaluate(({imageMarker,id,key})=>{localStorage.setItem(key,id);localStorage.removeItem(imageMarker);},{imageMarker,id,key});
+ if(newTab)await page.evaluate(()=>{for(const key of Object.keys(sessionStorage))if(key.startsWith('compor-studio-chat:'))sessionStorage.removeItem(key);});
  await page.reload();
  await button('Consultar envio anterior').waitFor();
  await page.getByRole('img',{name:'Arte do post',exact:true}).waitFor();
  assert.equal(await page.evaluate(key=>localStorage.getItem(key),key),id);
- waiting=false;
+ assert.equal(polls.length,1,'reabrir o post só consulta o recibo');
  await button('Consultar envio anterior').click();
  await page.waitForFunction(key=>localStorage.getItem(key)===null,key);
+ assert.deepEqual(polls,[{op:'poll',requestId:id},{op:newTab?'reconcile_stored':'poll',requestId:id}]);
+ assert.ok(operations.length>readsAtCompletion,'a conclusão é confirmada por uma nova leitura SQL');
+ await button('Consultar envio anterior').waitFor({state:'hidden'});
  assert.equal(submissions.length,1);
  assert.equal(images,1);
  assert.ok(operations.every(call=>call.op==='inspect'));
  assert.equal(requests.filter(call=>call.path==='/api/piece-version-images'&&call.method==='POST').length,0);
  assert.deepEqual(errors,[]);
+});
+
+test('entrega pendente de outro post não consulta a conversa fora da origem',testOptions,async t=>{
+ const {page,button,mark,marker,setEvidence,submissions,imageRequests,pollIds,errors}=await recoveryStudio(t);
+ await mark(previousPost);
+ setEvidence({projectId:project,requestId:previousPost,status:'stored',pieceId:'00000000-0000-4000-8000-000000000077',version:1,assetId:imageAssetId,deliveryPending:true});
+ await button('Gerar post').click();
+ await button('Consultar envio anterior').waitFor();
+ const checked=page.waitForResponse(response=>new URL(response.url()).pathname==='/api/studio/attempts');
+ await button('Consultar envio anterior').click();
+ await checked;
+ await button('Abrir post de origem').waitFor();
+ assert.equal(await marker(),previousPost);
+ assert.deepEqual([submissions,pollIds,imageRequests,errors],[[],[],[],[]]);
 });
 
 test('recuperação de post exibe o PNG salvo antes de terminar a conversa, com uma execução',testOptions,async t=>{

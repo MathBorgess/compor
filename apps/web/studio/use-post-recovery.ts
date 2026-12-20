@@ -1,7 +1,7 @@
 import {inspectStudioAttempts,closeUnsubmittedStudioAttempt} from '../lib/studio-attempts';
 import {useEffect,useEffectEvent,useRef,useState,type RefObject} from 'react';
 import {settleAdjustment} from '../lib/studio-state';
-import type {StudioPostRecovery} from '../lib/studio-image-hold';
+import type {PostAttemptInspection,StudioPostRecovery} from '../lib/studio-image-hold';
 import type {useStudioState} from './use-studio-state';
 import {uuid} from './studio-ui-types';
 
@@ -70,7 +70,11 @@ export function usePostRecovery(projectId:string,pieceId:string|undefined,contro
     return live()&&localStorage.getItem(marker)===null;
   }
 
-  async function checkMarker(newPost=false) {
+  // Only an explicit consultation can poll the original conversation. A
+  // pending delivery never grants permission to send another request.
+  const checkMarker=async(newPost=false)=>await reconcile(newPost)===true;
+  const checkInspection=(id?:string)=>reconcile(false,id);
+  async function reconcile(newPost:boolean,inspectId?:string):Promise<boolean|PostAttemptInspection>{
     if(closeLock.current||!current())return false;
     const ticket=++sequence.current;
     const live=()=>ticket===sequence.current&&current();
@@ -101,7 +105,16 @@ export function usePostRecovery(projectId:string,pieceId:string|undefined,contro
           if(!live())return false;
         }
         if(post.deliveryPending){
-          if(post.projectId===projectId){setBlocker({post});return false;}
+          if(post.projectId===projectId){
+            setBlocker({post});
+            if(id!==inspectId||post.pieceId!==pieceId||pending&&pending!==id||!controller.current)return false;
+            // A completed poll can clear the global marker. Keep the project
+            // receipt until a fresh SQL read confirms the delivery.
+            localStorage.setItem(delivery,id);
+            const result=await controller.current.inspect(id,true);
+            if(live())await checkMarker();
+            return result;
+          }
           // A saved file ends the account-wide image hold. Only the source
           // project needs the receipt for the outstanding conversation.
           localStorage.setItem(deliveryHint(userId,post.projectId),id);
@@ -175,5 +188,5 @@ export function usePostRecovery(projectId:string,pieceId:string|undefined,contro
       technical=Boolean(value&&typeof value==='object'&&'requestId' in value&&value.requestId===origin.requestId);
     }catch{/* Without a matching hint we only know the project. */}
   }
-  return {blocker,closing,retired,closeUnsubmitted,checkMarker,projectTitle,technical,marker};
+  return {blocker,closing,retired,closeUnsubmitted,checkMarker,checkInspection,projectTitle,technical,marker};
 }

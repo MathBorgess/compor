@@ -47,6 +47,23 @@ Funcionalidade: Voltar a propor e gerar sem pedir à pessoa que encontre o plano
     Então o PNG aparece e a conversa permanece consultável na origem
     E um novo projeto pode gerar sem repetir o envio anterior
 
+  Cenário: Imagem salva e conversa encerrada em outra aba
+    Dado que o banco ainda mostra o turno em andamento
+    E a aba atual não tem o registro da sessão de chat
+    Quando a pessoa consulta o envio no post de origem
+    Então o servidor confere a imagem, o vínculo, a conversa e o turno exato
+    E grava o estado terminal confirmado sem chamar uma ferramenta
+    E a interface relê o recibo antes de liberar o próximo pedido
+    E repetir a confirmação não consulta o provedor de novo
+
+  Cenário: Pausa depois do prazo de observação
+    Dado que o comando de execução continua sem resposta
+    Quando passam 120 segundos de observação
+    Então a galeria volta a responder e a pausa continua disponível
+    Quando a pessoa pausa a exploração
+    Então o Compor interrompe a requisição e pede a revogação uma vez
+    E nenhum segundo comando de geração é enviado
+
   Cenário: A reserva vence o encerramento
     Dado que o banco reservou a imagem em outra transação
     Quando chega o encerramento do pedido
@@ -87,6 +104,8 @@ Funcionalidade: Voltar a propor e gerar sem pedir à pessoa que encontre o plano
 | Espera limitada | Novo envio depois de 403, 409 ou ausência, leitura pendurada após 120 s virtuais por etapa ou resposta tardia que retoma o despacho | `parallel-exploration-deadline.test.mjs` integra o gate de geração. Não é um prazo para o fornecedor concluir uma imagem. |
 | Progresso e continuidade | Novo recibo não reduz o próximo atraso a 500 ms, renova o prazo do turno, recria o pedido ou impede visualizar a imagem pronta | `studio-chat-flow-browser.test.mjs` e `studio-reference-preparation-browser.test.mjs` no Chromium. O observador do PNG faz até seis leituras e não inicia leitura após 90 s. |
 | Intervalo e navegação | Recomeço sem gesto, com aba oculta, revisão divergente ou intervalo inferior a 15 s | `parallel-exploration-archive-browser.test.mjs`, com tempo virtual. |
+| Pausa após o prazo | A leitura expirada cancela o comando, a pessoa perde a opção de pausar ou a resposta tardia dispara novo envio | `parallel-exploration-loop-browser.test.mjs` e `parallel-exploration-studio-browser.test.mjs`, com tempo virtual. |
+| Conversa em outra aba | Abertura inicia um envio, o fim do turno é aceito sem prova ou a tentativa continua pendente após confirmação no banco | `studio-chat.test.mjs`, `studio-reference-preparation-browser.test.mjs` e o último post de `quality:generation`. |
 
 O comando `npm run quality:generation` roda no job **Static checks**. O executor exige casos executados em cada arquivo e falha diante de cancelamento, skip ou TODO. As simulações usam dados sintéticos, respostas de IA fixas, relógio virtual onde o tempo é relevante e schemas de produção. IDs únicos evitam colisões entre rodadas. O cenário offline aplica todas as migrações do manifesto. O adaptador simula Auth, Storage e respostas PostgREST, com instruções SQL serializadas por PGlite.
 
@@ -119,13 +138,14 @@ A base de publicação é `a790b7e`, com histórico até `20261214000056`. A ins
 | Encerramento repetido e chegada tardia | Os dois encerramentos devolveram `closed`. A reserva antiga foi recusada. Na prova separada com duas conexões, o PostgreSQL registrou a espera de uma transação pela outra nas duas ordens de aquisição. Em cada ordem houve um vencedor. |
 | Novo post depois do descarte | Mesma peça v2, outra peça v1 e peça em outro projeto v1. Cada par de chamadas simultâneas, seguido da repetição do pedido, resultou em exatamente um envio. O teste rejeitou a referência alterada antes do envio. |
 | Resposta da imagem perdida | A primeira execução encontrou `busy` no pedido seguinte mesmo após o armazenamento. A migração 58 corrigiu essa condição. Na repetição, cada leitura recuperou a imagem da versão original e o pedido seguinte avançou. |
+| Conversa em outra aba | Na rodada após a revisão, o último post passou de `stored` com `deliveryPending` para o mesmo recibo sem pendência. O turno ficou `completed` no Supabase. Houve duas leituras simuladas da API gerenciada e nenhuma leitura adicional ao repetir a confirmação. |
 | Novos lotes | Quatro destinos, incluindo a conversa geral de referências. Os quatro planos revogados produziram zero imagens. Cada novo lote produziu três imagens distintas e devolveu 200 e 409 na concorrência e 409 na repetição. |
 | Persistência | A diferença entre as contagens no banco antes e depois da rodada final foi de quatro lotes concluídos, doze imagens de propostas, três execuções de post, um encerramento de turno e quinze objetos privados. O teste conferiu os bytes dos quinze PNGs. |
 | Sensibilidade do gate | Duas alterações deliberadas em cópia isolada, um segundo envio contabilizado e uma versão com PNG divergente, reprovaram o gate separadamente. Após a restauração e a ampliação da matriz, passaram os 17 casos sem skips. |
 
-O build local de produção do Next passou nos 12 cenários de recuperação de post no Chromium com respostas simuladas. Em dois ensaios adicionais do mesmo build, a rota de consulta e encerramento foi ligada por um adaptador de teste ao handler real com Supabase local. No mesmo projeto e em outro, um clique encerrou a tentativa no PostgreSQL, limpou o marcador certo e gerou um único pedido de imagem ao simulador. O restante da interface nesses dois ensaios usou fixtures. Não houve inferência paga.
+O build local de produção do Next passou nos 14 cenários de recuperação de post no Chromium com respostas simuladas. Em dois ensaios adicionais da versão anterior à revisão, a rota de consulta e encerramento foi ligada por um adaptador de teste ao handler real com Supabase local. No mesmo projeto e em outro, um clique encerrou a tentativa no PostgreSQL, limpou o marcador certo e gerou um único pedido de imagem ao simulador. O restante da interface nesses dois ensaios usou fixtures. Não houve inferência paga.
 
-O lint, os tipos, os 776 testes Node e 22 Python de `quality:unit`, os 129 de `quality:test`, o build de produção do Next, a verificação e o build do site passaram localmente. O diagnóstico opcional de manutenção apontou 175 funções acima de 20 em 421 arquivos, incluindo `checkMarker` (37) e `inspectSavedPause` (26).
+O lint, os tipos, os 779 testes Node e 22 Python de `quality:unit`, os 129 de `quality:test`, o build de produção do Next, a verificação e o build do site passaram localmente. O diagnóstico opcional de manutenção apontou 176 funções acima de 20 em 421 arquivos, incluindo `reconcile` (42) e `inspectSavedPause` (26).
 
 ### Custo no navegador
 
@@ -135,13 +155,14 @@ Medição local em macOS arm64, Node 24.16.0 e Next 16.4.6. A entrada sem sessã
 | --- | ---: | ---: |
 | `release0`, base de publicação | 297.396 bytes | 345.589 bytes |
 | `release1`, recuperação antes das otimizações finais | 302.784 bytes | 352.849 bytes |
-| `release5`, versão de publicação | 299.716 bytes | 350.339 bytes |
+| `release5`, antes da revisão | 299.716 bytes | 350.339 bytes |
+| `release7`, após a revisão | 299.885 bytes | 350.557 bytes |
 
 A contagem de partes usa arquivo de saída e caminho de fonte, sem duplicar por rota. A compressão por parte difere da compressão do arquivo completo. Os maiores acréscimos foram a recuperação de post (1.621 bytes atribuídos), a recuperação de referências (886) e o chat (849).
 
 O contrato do [ADR 0033](../adr/0033-turbopack-e-analise-do-bundle.md) continua vigente. O matcher da rota do Next usa `safeRouteMatcher`, mas o CommonJS de `next/dist/compiled/path-to-regexp` também entrava no cliente sem consumo dos seus métodos. A fachada ESM permite ao Turbopack excluir o código não utilizado (2.380 bytes atribuídos). Só é aplicada ao arquivo revisado do Next no navegador em produção, com o hash exato. O teste compara os sete métodos e verifica o retorno ao código original quando o arquivo muda.
 
-A página privada passou a carregar o módulo do estúdio junto com `workspace.tsx`. Isso elimina uma requisição depois de validar a sessão e antecipa o download para quem entra na página completa, inclusive com cookie vencido. A montagem ainda exige identidade confirmada. O proxy mantém a entrada leve em `/` sem cookie de sessão. A tentativa de alterar os construtores Zod foi revertida para preservar os contratos originais. A margem final é de 284 bytes. O Lighthouse, em cinco medições da entrada pública local, registrou medianas de LCP de 636 ms, TBT de 0 ms e CLS de 0,008. Não mede o tempo de geração.
+A página privada passou a carregar o módulo do estúdio junto com `workspace.tsx`. Isso elimina uma requisição depois de validar a sessão e antecipa o download para quem entra na página completa, inclusive com cookie vencido. A montagem ainda exige identidade confirmada. O proxy mantém a entrada leve em `/` sem cookie de sessão. A tentativa de alterar os construtores Zod foi revertida para preservar os contratos originais. A margem final é de 115 bytes. O Lighthouse, em cinco medições da entrada pública local, registrou medianas de LCP de 641 ms, TBT de 0 ms e CLS de 0,008. Não mede o tempo de geração.
 
 ### Possíveis vazamentos
 

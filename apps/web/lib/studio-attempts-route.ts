@@ -34,6 +34,29 @@ async function readQuery(request: Request) {
 const reply = (value: unknown, status = 200) =>
   Response.json(value, { status, headers: { 'Cache-Control': 'no-store' } });
 
+async function attemptRpc(config: AuthConfig, actor: Actor, data: z.infer<typeof query>, fetchApi: typeof fetch) {
+  const inspect = data.op === 'inspect';
+  const rpc = inspect ? 'inspect_studio_attempts' : 'close_unsubmitted_studio_attempt';
+  const params = { p_project_id: data.projectId, p_request_id: data.requestId ?? null,
+    ...(inspect && { p_batch_id: data.batchId ?? null, p_intent_id: data.intentId ?? null }) };
+  const result = await fetchApi(new URL('/rest/v1/rpc/' + rpc, config.service), {
+    method: 'POST', redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(5000),
+    headers: { apikey: config.key, authorization: 'Bearer ' + actor.token, 'Content-Type': 'application/json' },
+    body: JSON.stringify(params),
+  });
+  if (!result.ok) throw Error('Attempt unavailable');
+  return result.json() as Promise<unknown>;
+}
+
+/** Called after the chat handler checked the actor, project and bound conversation. */
+export async function canReconcileStored(config: AuthConfig,
+  { actor, projectId, requestId, conversationId }: { actor: Actor; projectId: string; requestId: string; conversationId: string },
+  fetchApi = fetch) {
+  const data = { op: 'inspect' as const, projectId, requestId };
+  const { post } = parseAttemptSnapshot(data, await attemptRpc(config, actor, data, fetchApi));
+  return post?.status === 'stored' && post.projectId === projectId && post.pieceId === conversationId;
+}
+
 export async function studioAttemptsRoute(request: Request, config: AuthConfig | null,
   resolveActor: (config: AuthConfig) => Promise<Actor | null>, fetchApi = fetch) {
   if (request.method !== 'POST') return reply(null, 405);
@@ -44,17 +67,7 @@ export async function studioAttemptsRoute(request: Request, config: AuthConfig |
   try {
     const actor = await resolveActor(config);
     if (!actor || !await ownsSupabaseProject({ config, actor, projectId: data.projectId, fetch: fetchApi })) return reply(null, 404);
-    const inspect = data.op === 'inspect';
-    const rpc = inspect ? 'inspect_studio_attempts' : 'close_unsubmitted_studio_attempt';
-    const params = { p_project_id: data.projectId, p_request_id: data.requestId ?? null,
-      ...(inspect && { p_batch_id: data.batchId ?? null, p_intent_id: data.intentId ?? null }) };
-    const result = await fetchApi(new URL('/rest/v1/rpc/' + rpc, config.service), {
-      method: 'POST', redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(5000),
-      headers: { apikey: config.key, authorization: 'Bearer ' + actor.token, 'Content-Type': 'application/json' },
-      body: JSON.stringify(params),
-    });
-    if (!result.ok) return reply(null, 503);
-    const value: unknown = await result.json();
-    return reply(inspect ? parseAttemptSnapshot(data, value) : parseAttemptClosure(data.requestId, value));
+    const value = await attemptRpc(config, actor, data, fetchApi);
+    return reply(data.op === 'inspect' ? parseAttemptSnapshot(data, value) : parseAttemptClosure(data.requestId, value));
   } catch { return reply(null, 503); }
 }

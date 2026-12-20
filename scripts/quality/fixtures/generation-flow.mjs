@@ -2,7 +2,11 @@ import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
 import { crc32, deflateSync, inflateSync } from 'node:zlib';
 import { ownsSupabaseProject, ownsSupabaseVersion } from '../../../apps/web/lib/agent-auth.ts';
-import { studioAttemptsRoute } from '../../../apps/web/lib/studio-attempts-route.ts';
+import { studioAttemptsRoute, canReconcileStored } from '../../../apps/web/lib/studio-attempts-route.ts';
+import { createCredentialSessionBindings, createCredentialStudioBindings } from '../../../apps/web/lib/openai-credential-bindings.ts';
+import { createStudioChatHandlers } from '../../../packages/agents-api/src/studio-chat.mjs';
+import { createStudioStore } from '../../../packages/agents-api/src/studio-chat-store.mjs';
+import { createSupabaseAttemptStore } from '../../../packages/agents-api/src/attempt-store.mjs';
 import { createSessionBindings } from '../../../packages/agents-api/src/session-binding.mjs';
 import { createImageToolExecution } from '../../../packages/agents-api/src/image-tool-execution.mjs';
 import { createImageToolReservationStore } from '../../../packages/agents-api/src/image-tool-reservation.mjs';
@@ -152,6 +156,13 @@ export async function generationFlow({actor, other, key, fetchApi, scenario = 'r
         p_manifest_digest:visual.visualAuthority.manifestDigest,p_consent_secret:null}),
     });
     assert.equal(result.status, 'reserved');
+    if (visual) {
+      const attemptId = result.turn.attempt_id;
+      const binding = chatBindings.issueRecovery({userId:actor.userId, projectId, attemptId, sessionId:'sess_' + requestId,
+        conversationId:pieceId, visualInputDigest:visual.visualAuthority.manifestDigest, visualReferenceIds:[visual.id]});
+      await chatStore.bind({actor, projectId, requestId, binding, expiresAt:new Date(Date.now() + 120000).toISOString()});
+      await attempts.bindRecovery({actor, projectId, attemptId, binding});
+    }
     assert.equal(await rpc('set_studio_turn_state', {...scope, p_state:'action_required', p_turn_id:turnId}), true);
     const saved = await rpc('save_piece_version', {p_project_id:projectId, p_piece_id:pieceId, p_expected_version:baseVersion,
       p_content:{headline:'', price:'', date:'', caption:'Oficina ' + requestId, captionOrigin:'user'}});
@@ -234,6 +245,41 @@ export async function generationFlow({actor, other, key, fetchApi, scenario = 'r
     return {postCalls:0, proposals:refs.generated.length, plans:refs.count()};
   }
 
+  const credentials = {url:service, anonKey:key, fetch:fetchApi};
+  const chatStore = createStudioStore(credentials);
+  const attempts = createSupabaseAttemptStore(credentials);
+  const signing = {secret, source:'byok', apiKey};
+  const chatBindings = createCredentialSessionBindings(signing);
+  async function reconcileDelivery({projectId,pieceId,requestId,turnId,sessionId}, restore, evidence) {
+    assert.equal(evidence.deliveryPending, undefined);
+    await chatStore.state({actor, projectId, requestId, turnId, state:'running'});
+    assert.deepEqual(await restore(), {...evidence, deliveryPending:true});
+    const reads = [];
+    const {chat} = createStudioChatHandlers({
+      appOrigin:app, resolveActor:async () => actor,
+      ownsProject:args => ownsSupabaseProject({...args, config, fetch:fetchApi}),
+      store:chatStore, attempts, bindings:chatBindings, studioBindings:createCredentialStudioBindings(signing),
+      canReconcileStored:scope => canReconcileStored(config, scope, fetchApi),
+      fetch:async (url, init) => {
+        const path = new URL(url).pathname;
+        reads.push([init.method ?? 'GET',path]);
+        if (path.endsWith('/turns')) return Response.json({has_more:false, data:[{
+          id:turnId, session_id:sessionId, subagent_id:null, status:'completed',
+        }]});
+        return Response.json({id:sessionId, status:'idle', required_actions:[]});
+      },
+    });
+    const session = '/v1/agents/sessions/' + sessionId;
+    for (let i=0; i<2; i++) {
+      const result = await chat(request({op:'reconcile_stored', projectId, requestId, conversationId:pieceId, apiKey}));
+      assert.equal(result.status, 200);
+      assert.deepEqual(await result.json(), {status:'completed', retryAutomatically:false});
+      assert.deepEqual(reads, [['GET',session],['GET',session + '/turns']]);
+      assert.equal((await chatStore.get({actor,projectId,requestId})).state, 'completed');
+      assert.deepEqual(await restore(), evidence);
+    }
+  }
+
   const a = await project(actor), b = await project(actor), c = await project(actor);
   const foreign = await project(other);
   const revoked = await refs.propose({projectId:a});
@@ -307,6 +353,7 @@ export async function generationFlow({actor, other, key, fetchApi, scenario = 'r
     });
     assert.deepEqual(linked, {status:'bound',assetId:asset.assetId});
     assert.deepEqual(await restore(), evidence);
+    if (visual) await reconcileDelivery(action, restore, evidence);
     assert.equal((await recovery({...close, projectId:turn.projectId, requestId:turn.requestId})).status, 'unverified');
     await run();
     assert.equal(postCalls - before, 1);

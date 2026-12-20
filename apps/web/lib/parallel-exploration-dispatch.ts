@@ -22,6 +22,7 @@ export function createParallelDispatcher(options:Options){
   let savingIntent:Promise<ParallelPreparation>|null=null;
   let stopping:Promise<'revoked'|'unknown'>|null=null;
   const commandAbort=new AbortController();
+  let execution:Promise<void>|undefined;
   const stillAllowed=()=>active&&allowed();
   const ensure=()=>{if(!stillAllowed())throw Error('parallel_paused');};
   const abortableSleep=(ms:number)=>new Promise<void>(resolve=>{
@@ -109,6 +110,7 @@ export function createParallelDispatcher(options:Options){
     const executionAuthority=await observeWithinDeadline(()=>authority(attempt),now);ensure();
     if(executionAuthority&&visual)assertReferenceVisualCapability(attempt.userId,visual,executionAuthority.headers);
     const command=fetchApi('/api/studio/exploration-batches/execute',{method:'POST',headers:{...headers,...executionAuthority?.headers,...credentialHeader(attempt,apiKey)},signal:commandAbort.signal,body:JSON.stringify({projectId:attempt.projectId,conversationId:attempt.conversationId,batchId:attempt.batchId,intentId:attempt.intentId,planRequestId:attempt.planRequestId,context:attempt.context,plan:attempt.plan,planBinding:binding,imageIds:attempt.imageIds,...(visual?{visualInput:visual,referenceImages:images}:{})})}).catch(()=>null);
+    execution=command.then(()=>{execution=undefined;});
     let refusal:ParallelObservationError|undefined;
     void command.then(async result=>{
       if(!result||![403,409].includes(result.status))return;
@@ -187,5 +189,5 @@ export function createParallelDispatcher(options:Options){
     stopping=revokeCurrentIntent();
     return stopping;
   }
-  return {start,resumePlanned,stop};
+  return {start,resumePlanned,stop,get execution(){return execution;}};
 }

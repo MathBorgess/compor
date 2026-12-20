@@ -14,7 +14,7 @@ export default function PostRecoveryNotice({recovery,open}:{recovery:ReturnType<
       'Não foi possível confirmar o envio da imagem anterior. A tentativa continua preservada.'
     )}</p>
     {post?.status==='unsubmitted'&&<button className="studio-button" type="button" disabled={closing} onClick={()=>void recovery.closeUnsubmitted()}>{closing?'Encerrando…':'Encerrar sem gerar'}</button>}
-    <button className="studio-button-secondary" type="button" disabled={closing} onClick={()=>void recovery.checkMarker()}>Consultar envio anterior</button>
+    <button className="studio-button-secondary" type="button" disabled={closing} onClick={()=>void recovery.checkInspection(post?.requestId)}>Consultar envio anterior</button>
     {post&&post.status!=='unverified'&&<button className="studio-button-secondary" type="button" disabled={closing} onClick={()=>open({projectId:post.projectId,pieceId:post.status==='stored'?post.pieceId:null})}>{post.status==='stored'?'Abrir post de origem':'Abrir projeto de origem'}</button>}
   </div>;
 }

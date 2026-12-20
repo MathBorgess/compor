@@ -671,8 +671,8 @@ function ProjectStudio({
   const pendingPostAttempt=pendingTurn?.context.pieceId===draft?.pieceId?pendingTurn:undefined;
   const attempt=useComposerAttempt(project.id,draft?.pieceId,inFirstComposer,pendingPostAttempt?.id,authenticatedFetch,{userId,session,isActive:isStudioActive,projects});
   const checkingProposal=proposalCheck===proposalRequest.current.sequence;
-  const proposalsRunning=explorationRequested&&exploration.running&&!exploration.paused&&!exploration.blocked&&(usingParallel||!exploration.awaitingFeedback&&!legacyExploration.awaitingNextBatch);
-  const proposalsLocked=explorationVisible&&(checkingProposal||parallelGesture!==null||proposalsRunning&&exploration.phase!=='waiting');
+  const proposalsRunning=explorationRequested&&exploration.running&&!exploration.paused&&(usingParallel||!exploration.blocked&&!exploration.awaitingFeedback&&!legacyExploration.awaitingNextBatch);
+  const proposalsLocked=explorationVisible&&(checkingProposal||parallelGesture!==null||proposalsRunning&&!exploration.blocked&&exploration.phase!=='waiting');
   const parallelStart=useRef(parallel.start);parallelStart.current=parallel.start;
   useEffect(()=>{
     const gesture=parallelGesture;
@@ -1923,7 +1923,7 @@ function ProjectStudio({
       action:{label:'Verificar disponibilidade',run:parallel.recheckEpoch},
     };
     if(usingParallel&&!parallel.epochReady)return {message:'Verificando a disponibilidade da exploração…'};
-    if(usingParallel&&parallel.running&&(parallel.paused||parallel.phase==='blocked'))return {message:'Concluindo a pausa da tentativa anterior…'};
+    if(usingParallel&&parallel.running&&parallel.paused)return {message:'Concluindo a pausa da tentativa anterior…'};
     return undefined;
   })();
   const confirmedProposals=parallel.progress?.children.filter(item=>item.status==='completed').length??0;

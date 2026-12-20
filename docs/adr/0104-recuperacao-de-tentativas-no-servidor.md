@@ -22,6 +22,8 @@ A autoridade para recuperar é o servidor. O navegador fornece IDs e guarda o ra
 
 O editor aberto pela URL também consulta o marcador antes de enviar uma nova mensagem. Se a consulta for inconclusiva, o campo mantém o texto. Quando a imagem está salva e a conversa continua ativa ou incerta, o servidor devolve `stored` com `deliveryPending`. A imagem pode ser exibida e a pendência permanece consultável no projeto de origem. Outro projeto pode prosseguir. A admissão relê o estado sob trava.
 
+Na origem, **Consultar tentativa** e **Consultar envio anterior** podem confirmar o fim da conversa. Com o registro local do turno, o chat usa `poll` para recuperar a resposta. Quando falta esse registro, `POST /api/studio/chat` aceita uma operação explícita `reconcile_stored`. O servidor confere a identidade, a credencial vinculada, a conversa, o turno conhecido e o recibo SQL do PNG nesse post. Faz apenas leituras no provedor. Um estado terminal desse turno, sem ação pendente, permite concluir a espera no banco. A resposta traz somente o estado e a indicação de que não deve ser repetida automaticamente. Os totais da sessão não são atribuídos ao turno recuperado. A interface relê o recibo antes de retirar a pendência. A operação `inspect_pending` continua sem escritas.
+
 O diário sem confirmações é apenas um indício de que a pessoa não viu as imagens naquele navegador. Não é possível determinar a visualização humana em outro dispositivo. O histórico preservado permite voltar ao resultado. O servidor não infere o post pelo horário de criação de uma versão. Um pedido anterior à reserva pode ter apenas o projeto identificado.
 
 ### P1 — Concorrência e admissão
@@ -33,6 +35,8 @@ A migração 58 altera a admissão de **outro ID de pedido**. Se o único turno 
 ### P2 — Espera observável
 
 O chat reduz a espera após um novo recibo de ação, preservando o prazo e a contagem total. O compositor pode mostrar um PNG individual verificado antes da resposta final. Quadros de carrossel mantêm o fluxo próprio. No lote, a resposta de execução e os recibos são observados separadamente. Uma ausência transitória não decide o resultado. Uma recusa válida e uma leitura posterior de ausência encerram a espera. O prazo interrompe a observação e conserva os identificadores.
+
+Se a execução continuar após os 120 segundos de observação, a galeria volta a aceitar interação. A pessoa ainda pode pausar o comando em curso. Pausa, saída da tela, perda de foco ou mudança de credencial interrompem a requisição local e pedem revogação da intenção original. A revogação não garante que o provedor tenha interrompido um trabalho já aceito.
 
 ## Decisões anteriores e reversão
 

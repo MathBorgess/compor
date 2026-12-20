@@ -229,7 +229,7 @@ function inputContent(body,includeHistory,sourcePages=[]){
 function headers(key,extra={}){return{Authorization:`Bearer ${key}`,'OpenAI-Beta':'agents=v1',...extra};}
 
 /** A request submits one event or reads the managed turn. No application agent loop. */
-export function createStudioChatHandlers({appOrigin,resolveActor,ownsProject,ownsVersion,verifyDurableResult,searchApprovedReferences,selectedVisualsEnabled=false,selectedVisualsRequired=selectedVisualsEnabled,authorizeVisualInput,prepareVisualAuthority,checkVisualAuthority,store,attempts,usage,bindings,studioBindings,onEvent,fetch:fetchApi=globalThis.fetch,readPages=readUserPages,now=Date.now}={}){
+export function createStudioChatHandlers({appOrigin,resolveActor,ownsProject,ownsVersion,verifyDurableResult,canReconcileStored,searchApprovedReferences,selectedVisualsEnabled=false,selectedVisualsRequired=selectedVisualsEnabled,authorizeVisualInput,prepareVisualAuthority,checkVisualAuthority,store,attempts,usage,bindings,studioBindings,onEvent,fetch:fetchApi=globalThis.fetch,readPages=readUserPages,now=Date.now}={}){
  const approvedReferenceSearchEnabled=typeof searchApprovedReferences==='function';
  function diagnostic(requestId,phase){
   const startedAt=now(),d={requestId,phase};
@@ -298,12 +298,16 @@ export function createStudioChatHandlers({appOrigin,resolveActor,ownsProject,own
   else{if(page.has_more!==false)throw Error('incomplete turns');candidates=roots;}
   if(!candidates.length)return null;if(candidates.length!==1)throw Error('ambiguous turn');return candidates[0];
  }
- async function inspectPending(scope,record,key,d){
+ async function inspectPending(scope,record,key,d,reconcile){
   const result=status=>reply({status,retryAutomatically:false});
   if(record.userId!==scope.actor.userId||record.projectId!==scope.projectId||record.requestId!==scope.requestId||!record.binding||typeof bindings.verifyBoundRecovery!=='function')return result('unknown');
   try{
    const verified=bindings.verifyBoundRecovery({token:record.binding,userId:scope.actor.userId,projectId:scope.projectId,attemptId:record.attemptId});
    if(!verified||verified.conversationId!==scope.conversationId||!identifier(verified.sessionId,'sess'))return result('unknown');
+   if(reconcile){
+    if(!identifier(record.turnId,'turn')||typeof canReconcileStored!=='function'||await canReconcileStored(scope)!==true)return result('unknown');
+    if(record.state==='completed')return result('completed');
+   }
    // ADR 0035: an already failed attempt is terminal and never calls the provider.
    if(record.state==='failed')return result('failed');
    if(record.turnId&&!identifier(record.turnId,'turn'))return result('unknown');
@@ -311,6 +315,12 @@ export function createStudioChatHandlers({appOrigin,resolveActor,ownsProject,own
     if(value.id!==verified.sessionId||!['idle','in_progress','requires_action','failed'].includes(value.status)||!Array.isArray(value.required_actions))throw Error('invalid session');
    });
    if(!turn)return result('unknown');
+   // A new tab has no original chat marker. Only a verified saved image and
+   // its exact terminal turn can settle the wait. Never send a tool result.
+   if(reconcile&&['completed','failed','cancelled'].includes(turn.status)){
+    if(turn.id!==record.turnId||session.required_actions.length)return result('unknown');
+    await finish(scope,record,turn.status==='completed'?'completed':'failed',null);
+   }
    if(turn.status==='completed')return result(session.required_actions.some(action=>action?.turn_id===turn.id)?'unknown':'completed');
    if(turn.status==='failed')return reply({status:'failed',...(turn.error?.code==='usage_limit_exceeded'?{error:'provider_usage_limit'}:{}),retryAutomatically:false});
    if(turn.status==='cancelled')return result('failed');
@@ -436,9 +446,10 @@ export function createStudioChatHandlers({appOrigin,resolveActor,ownsProject,own
  async function chat(request){
   const auth=await authorize(request);if(auth.error)return auth.error;const{body,actor,scope}=auth,key=body.apiKey;
   const d=diagnostic(scope.requestId,'store_get');
-  if(body.op==='inspect_pending'){
+  if(body.op==='inspect_pending'||body.op==='reconcile_stored'){
+   if(body.op==='reconcile_stored'&&!uuid(scope.conversationId))return reply({error:'invalid_request'},400);
    if(Object.keys(body).filter(k=>k!=='conversationId').sort().join(',')!=='apiKey,op,projectId,requestId')return reply({error:'invalid_request'},400);
-   try{const record=await store.get(scope);return record?await inspectPending(scope,record,key,d):reply({status:'unknown',retryAutomatically:false});}catch{return reply({status:'unknown',retryAutomatically:false});}
+   try{const record=await store.get(scope);return record?await inspectPending(scope,record,key,d,body.op==='reconcile_stored'):reply({status:'unknown',retryAutomatically:false});}catch{return reply({status:'unknown',retryAutomatically:false});}
   }
   if(body.op==='poll'){
    if(Object.keys(body).filter(k=>k!=='conversationId').sort().join(',')!=='apiKey,op,projectId,requestId')return reply({error:'invalid_request'},400);

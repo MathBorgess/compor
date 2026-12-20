@@ -175,7 +175,7 @@ Uma decisão explícita da pessoa pode encerrar administrativamente uma explora�
 
 A recuperação de planos paralelos e envios de imagem consulta `POST /api/studio/attempts` com `op=inspect`. A migração 57 identifica resultados por pedido e por lote/intenção com a sessão da pessoa. `op=close_unsubmitted` impede reserva tardia quando o encerramento vence a disputa. A migração 58 permite um novo turno após a imagem comprovadamente salva, mesmo se a conversa ficou esperando uma ação, sob as condições do [ADR 0104](adr/0104-recuperacao-de-tentativas-no-servidor.md). As versões e os arquivos permanecem na origem.
 
-O navegador compara IDs e revisões antes de retirar uma pendência. A consulta de uma imagem armazenada valida e decodifica o PNG da versão original. A retomada de geração é uma ação distinta. O lote acompanha recibos por até 120 s por etapa e preserva a espera visível de 15 s entre lotes. Veja os [cenários e os testes](quality/recuperacao-geracao.md).
+O navegador compara IDs e revisões antes de retirar uma pendência. A consulta de uma imagem armazenada valida e decodifica o PNG da versão original. Quando falta o registro da aba original, o clique para consultar uma entrega de imagem pendente pode confirmar o fim do turno por `reconcile_stored` em `POST /api/studio/chat`. O servidor exige o vínculo da credencial e o recibo da imagem no post antes de consultar o turno, sem executar ferramentas. A retomada de geração é uma ação distinta. O lote acompanha recibos por até 120 s por etapa e preserva a espera visível de 15 s entre lotes. Se o comando ainda estiver em curso após o prazo de observação, a pessoa pode pausá-lo. Veja os [cenários e os testes](quality/recuperacao-geracao.md).
 
 ## Revisão e referências de um post
 

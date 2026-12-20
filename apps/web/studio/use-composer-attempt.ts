@@ -42,9 +42,10 @@ export function useComposerAttempt(projectId:string, pieceId:string|undefined, a
     setInspection({requestId,status:'checking'});
     try{
       const released=!accountHold||(await refreshHold())?.screen==='none';
-      if(released&&!await recovery.checkMarker()){
-        if(recoveryRef.current===owner)setInspection({requestId,status:'unknown'});
-        return 'unknown';
+      const checked=released?await recovery.checkInspection(requestId):true;
+      if(checked!==true){
+        if(recoveryRef.current===owner)setInspection({requestId,status:checked||'unknown'});
+        return checked||'unknown';
       }
       const current=options.session.get()?.adjustments.find(item=>item.id===requestId);
       if(pendingRequestId===requestId&&(current?.status==='completed'||current?.status==='failed'))return current.status;

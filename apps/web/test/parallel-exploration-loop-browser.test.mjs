@@ -206,8 +206,13 @@ test('pausa imediata durante espera, antes do despacho e no limite de 15s libera
     const plan=validateExplorationPlan({version:1,items:[1,2,3].map(position=>({position,creativePrompt:'caminho '+position,composition:'composição '+position,contrast:'contraste '+position,differenceFromOthers:'diferença '+position}))},body.context);
     return Response.json({status:'completed',retryAutomatically:false,requestId:body.requestId,batchId:body.batchId,plan,planBinding:'synthetic-proof'});
    }
-   if(path.endsWith('/execute')){batches.set(body.batchId,{ids:body.imageIds});return new Promise(()=>{});}
+   if(path.endsWith('/execute')){
+    batches.set(body.batchId,{ids:body.imageIds});
+    window.executeSignal=options.signal;
+    return new Promise(resolve=>{window.finishExecute=()=>resolve(Response.json({status:'completed'}));});
+   }
    if(path==='/api/studio/exploration-batches/status'){
+    if(mode==='hold-execute'){window.readSignal=options.signal;return new Promise(()=>{});}
     const batch=batches.get(body.batchId);
     if(!batch)return Response.json({status:'absent',projectId:body.projectId,batchId:body.batchId});
     return Response.json({batchId:body.batchId,projectId:body.projectId,pieceId:null,state:'completed',completedAt:null,nextAt:null,closedAt:null,images:batch.ids.map((requestId,index)=>({requestId,position:index+1,ordinal:index+1,status:'completed',revision:2,replacesImageId:null}))});
@@ -262,6 +267,39 @@ test('pausa imediata durante espera, antes do despacho e no limite de 15s libera
   await waitForPage(page,()=>window.calls.some(c=>c.path.endsWith('/intent/revoke')),'pausa durante /intent deve solicitar revogação');
   const calls=await page.evaluate(()=>window.calls);
   assert.equal(calls.filter(c=>c.path.endsWith('/plan')||c.path.endsWith('/execute')).length,0);
+  await context.close();
+ }
+
+ // O prazo da observação não cancela o comando, nem impede uma pausa posterior.
+ for(const action of ['pause','hidden','settled']){
+  const context=await browser.newContext(),page=await context.newPage();
+  await page.clock.install({time:new Date('2026-11-21T20:45:00Z')});
+  await page.goto(`http://127.0.0.1:${server.address().port}/?hold-execute`);
+  await page.waitForFunction(()=>document.querySelector('button')&&!document.querySelector('button').disabled);
+  await page.clock.pauseAt(new Date('2026-11-21T20:45:13Z'));
+  await page.getByRole('button',{name:'Pedir propostas'}).click();
+  await waitForPage(page,()=>Boolean(window.executeSignal&&window.readSignal),'o comando e a leitura estão em voo');
+  await page.clock.fastForward(120000);
+  await page.getByText(/A consulta automática foi pausada após 2 minutos/).waitFor();
+  assert.deepEqual(await page.evaluate(()=>[window.readSignal.aborted,window.executeSignal.aborted,window.loopState.running]),[true,false,true]);
+  assert.equal(await page.evaluate(()=>window.calls.some(c=>c.path.endsWith('/revoke'))),false);
+  if(action==='settled')await page.evaluate(()=>window.finishExecute());
+  if(action==='hidden'){
+   await page.evaluate(()=>{Object.defineProperty(document,'visibilityState',{configurable:true,value:'hidden'});document.dispatchEvent(new Event('visibilitychange'));});
+  }else await page.getByRole('button',{name:'Pausar'}).click();
+  if(action!=='settled'){
+   await waitForPage(page,()=>window.executeSignal.aborted&&window.calls.some(c=>c.path.endsWith('/revoke')),'a pausa posterior ao prazo ainda deve abortar e revogar');
+   await page.getByRole('button',{name:'Pausar'}).click();
+   await page.evaluate(()=>window.finishExecute());
+  }
+  await waitForPage(page,()=>!window.loopState.running,'o comando libera a sessão ao terminar ou ser pausado');
+  await page.clock.fastForward(120000);
+  const calls=await page.evaluate(()=>window.calls);
+  const [execute]=calls.filter(c=>c.path.endsWith('/execute'));
+  assert.deepEqual(calls.filter(c=>c.path.endsWith('/revoke')).map(c=>c.body.intentId),action==='settled'?[]:[execute.body.intentId]);
+  assert.equal(calls.filter(c=>c.path.endsWith('/execute')).length,1);
+  assert.equal(calls.filter(c=>c.path.endsWith('/plan')).length,1);
+  assert.equal(calls.filter(c=>c.path.endsWith('/exploration-batches/status')).length,1);
   await context.close();
  }
 
