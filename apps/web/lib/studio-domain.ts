@@ -74,6 +74,28 @@ export const completedExplorationSchema=z.strictObject({imageId:z.uuidSchema,ord
 const explorationScopeSchema=z.union([z.literal('references'),z.uuidSchema]);
 export const creationContextSchema=z.strictObject({postContext:postContextSchema,references:z.array(referenceSchema).check(z.maxLength(20)),explorationSource:z.optional(z.extend(completedExplorationSchema,{projectId:z.uuidSchema,conversationId:explorationScopeSchema}))});
 export const explorationCandidateSchema=z.extend(completedExplorationSchema,{creationContext:z.optional(creationContextSchema)});
+export const visualChoiceSchema=z.strictObject({
+  version:z.literal(3),
+  intent:z.enum(['show','process','invite']),
+  textMode:z.enum(['none','approved']),
+  approvedText:z.optional(postText.check(z.minLength(1)).check(z.maxLength(500)).check(z.refine(value=>!/[\r\n\u2028\u2029]/.test(value)))),
+  vary:z.enum(['explore','distance','light','angle']),
+  sources:z.array(z.strictObject({
+    id:z.uuidSchema,
+    aspect:z.enum(['subject','gesture','colors','composition','light','inspiration']),
+  })).check(z.minLength(1)).check(z.maxLength(20)).check(z.refine(items=>new Set(items.map(item=>item.id.toLowerCase())).size===items.length)),
+}).check(z.refine(choice=>choice.vary==='explore'||choice.sources.some(source=>source.aspect!=='inspiration')))
+  .check(z.refine(choice=>choice.vary!=='light'||choice.sources.every(source=>source.aspect!=='light')))
+  .check(z.refine(choice=>choice.textMode==='approved'
+  ? !!choice.approvedText && choice.approvedText===choice.approvedText.trim()
+  : !Object.hasOwn(choice,'approvedText')));
+export type VisualChoice=z.infer<typeof visualChoiceSchema>;
+export const visualHistoryLimit=9;
+const visualHistorySchema=z.array(z.nullable(visualChoiceSchema)).check(z.minLength(1)).check(z.maxLength(visualHistoryLimit));
+const explorationSelectionSchema=z.strictObject({
+  preferred:z.optional(explorationCandidateSchema),
+  previous:z.array(explorationCandidateSchema).check(z.maxLength(2)),
+});
 export const draftSchema=z.extend(draftContextSchema,{content:pieceContentSchema,dirty:z.boolean(),approval:approvalSchema,creationContext:z.optional(creationContextSchema)});
 const composerDraftSchema=z.strictObject({
   pendingName:z.optional(postNameText),
@@ -100,7 +122,10 @@ export const actionResultSchema=z.strictObject({status:z.enum(['completed','decl
 export type ActionResult=z.infer<typeof actionResultSchema>;
 export const actionReceiptSchema=z.strictObject({requestId:id,fingerprint:z.string(),result:actionResultSchema});
 export type ActionReceipt=z.infer<typeof actionReceiptSchema>;
-export const workflowSchema=z.strictObject({phase:z.enum(['context','ai','references','ready']),view:z.enum(['posts','prepare-post','compose','studio']),referencePieceId:z._default(z.nullable(z.uuidSchema),null),pendingPost:z._default(z.nullable(z.extend(postContextSchema,{pieceId:z.uuidSchema,name:postNameText,initial:z.optional(z.literal(true)),format:z._default(postFormatSchema,'single'),targetFrameCount:z._default(z.number().check(z.int()).check(z.minimum(1)).check(z.maximum(10)),1)})),null),aiPreference:z.enum(['default','byok','none']),contextStep:z._default(z.number().check(z.int()).check(z.minimum(0)).check(z.maximum(2)),0),contextStarted:z._default(z.boolean(),false),selections:z._default(z.record(z.uuidSchema,z.number().check(z.int()).check(z.nonnegative())),{}),latestExplorations:z.optional(z.record(explorationScopeSchema,explorationCandidateSchema)),referenceHandoff:z.optional(z.nullable(explorationScopeSchema))});
+export const workflowSchema=z.strictObject({phase:z.enum(['context','ai','references','ready']),view:z.enum(['posts','prepare-post','compose','studio']),referencePieceId:z._default(z.nullable(z.uuidSchema),null),pendingPost:z._default(z.nullable(z.extend(postContextSchema,{pieceId:z.uuidSchema,name:postNameText,initial:z.optional(z.literal(true)),format:z._default(postFormatSchema,'single'),targetFrameCount:z._default(z.number().check(z.int()).check(z.minimum(1)).check(z.maximum(10)),1)})),null),aiPreference:z.enum(['default','byok','none']),contextStep:z._default(z.number().check(z.int()).check(z.minimum(0)).check(z.maximum(2)),0),contextStarted:z._default(z.boolean(),false),selections:z._default(z.record(z.uuidSchema,z.number().check(z.int()).check(z.nonnegative())),{}),latestExplorations:z.optional(z.record(explorationScopeSchema,explorationCandidateSchema)),
+  explorationSelections:z.optional(z.record(explorationScopeSchema,explorationSelectionSchema)),
+  visualChoices:z.optional(z.record(explorationScopeSchema,visualHistorySchema)),
+  referenceHandoff:z.optional(z.nullable(explorationScopeSchema))});
 export type StudioWorkflow=z.infer<typeof workflowSchema>;
 export const studioStateSchema=z.strictObject({schemaVersion:z.literal(4),projectReferenceIds:z.array(z.uuidSchema).check(z.maxLength(20)),posts:z.record(z.uuidSchema,postSettingsSchema),workflow:workflowSchema,userId:id,projectId:id,revision:z.number(),projectTitleProvisional:z._default(z.boolean(),false),projectIdea:z._default(z.string().check(z.maxLength(4000)),''),brief:briefSchema,brandVoice:z.optional(brandVoiceSchema),persona:personaSchema,offerFacts:z.optional(z.array(offerFactSchema).check(z.maxLength(20)).check(z.refine(facts=>new Set(facts.map(fact=>fact.id.toLowerCase())).size===facts.length))),selection:z.nullable(z.strictObject({pieceId:id,baseVersion:z.number()})),drafts:z.array(draftSchema),messages:z.array(messageSchema),marks:z.array(markSchema),references:z.array(referenceSchema),adjustments:z.array(adjustmentSchema),events:z.array(eventSchema),actionReceipts:z._default(z.array(actionReceiptSchema),[]),direction:z._default(directionSchema,{criteria:[],decisions:[]})});
 export type StudioState=z.infer<typeof studioStateSchema>;

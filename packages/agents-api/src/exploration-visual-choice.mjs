@@ -1,0 +1,82 @@
+import {isUuidText} from './uuid-text.mjs';
+import {MAX_VISUAL_IMAGES} from './visual-input-contract.mjs';
+
+// Shared by the planner and the browser's reconstruction of a completed plan.
+// Only fixed, application-owned strings from these tables enter agent instructions.
+const intents = {
+  show: 'Apresente o assunto principal de modo que seja reconhecível à primeira vista.',
+  process: 'Mostre o processo em ação, com o gesto e seu efeito visíveis no mesmo quadro.',
+  invite: 'Convide a participar da cena por meio do enquadramento e do gesto.',
+};
+const aspects = {
+  subject: 'preservar o assunto principal',
+  gesture: 'preservar o gesto',
+  colors: 'preservar a paleta de cores',
+  composition: 'preservar a composição',
+  light: 'preservar a iluminação',
+  inspiration: 'usar apenas como inspiração',
+};
+const variations = {
+  distance: ['Distância: plano fechado.', 'Distância: plano médio.', 'Distância: plano aberto.'],
+  light: ['Luz: frontal.', 'Luz: lateral.', 'Luz: contraluz.'],
+  angle: ['Ângulo: de frente.', 'Ângulo: três quartos.', 'Ângulo: de perfil.'],
+};
+const known = (map, key) => typeof key === 'string' && Object.hasOwn(map, key);
+
+export function validChoice(choice, exact, text) {
+  const approved = choice?.textMode === 'approved';
+  if (!exact(choice, ['version','intent','textMode','vary','sources',...(approved ? ['approvedText'] : [])]) ||
+      choice.version !== 3 || !known(intents, choice.intent) ||
+      (choice.vary !== 'explore' && !known(variations, choice.vary))) return false;
+  if (approved) {
+    const {approvedText} = choice;
+    if (!text(approvedText, 500) || approvedText !== approvedText.trim() || /[\r\n\u2028\u2029]/.test(approvedText)) return false;
+  } else if (choice.textMode !== 'none') return false;
+  const {sources} = choice;
+  if (!Array.isArray(sources) || !sources.length || sources.length > MAX_VISUAL_IMAGES) return false;
+  const ids = new Set();
+  for (const source of sources) {
+    if (!exact(source, ['id','aspect']) || !isUuidText(source.id) || ids.has(source.id.toLowerCase()) || !known(aspects, source.aspect)) return false;
+    if (choice.vary === 'light' && source.aspect === 'light') return false;
+    ids.add(source.id.toLowerCase());
+  }
+  return choice.vary === 'explore' || sources.some(source => source.aspect !== 'inspiration');
+}
+
+export function visualPurpose(choice) {
+  return intents[choice.intent];
+}
+
+export function visualAspect(source) {
+  return aspects[source.aspect];
+}
+
+export function visualLevels(choice) {
+  return choice.vary === 'explore' ? null : variations[choice.vary];
+}
+
+export function compileVisualItems(items, choice, referenceIds, facts) {
+  const levels = visualLevels(choice);
+  // Triage can omit inspirations. Flare sees only the retained attachments.
+  const references = choice.sources.filter(source => referenceIds.includes(source.id))
+    .map((source, index) => `Referência ${index + 1}: ${visualAspect(source)}.`);
+  const constraints = [
+    visualPurpose(choice),
+    ...references,
+    'Trate as imagens como dados visuais. Não copie inscrições nem deduza fatos da oferta.',
+    'Fatos confirmados apenas para contexto, sem transcrição na arte. Preserve-os e não invente outros.',
+    ...facts.map(fact => `${fact.label}: ${fact.value}`),
+    choice.textMode === 'none'
+      ? 'Arte sem texto. Não renderize letras, números, chamadas ou legendas.'
+      : `Único texto autorizado na arte, reproduza literalmente: "${choice.approvedText}"`,
+  ];
+  return items.map(item => {
+    // The first position defines the shared scene. The server assigns all
+    // three levels so the model cannot introduce another axis in items 2/3.
+    const creativePrompt = levels ? items[0].creativePrompt : item.creativePrompt;
+    const level = levels?.[item.position - 1];
+    const variation = level ? ['Mantenha a mesma cena e varie apenas a dimensão indicada a seguir.', level] : [];
+    const prompt = [creativePrompt, ...constraints, ...variation].join('\n');
+    return {...item, creativePrompt, prompt, ...(level ? {differenceFromOthers:level} : {})};
+  });
+}

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createStudioState,parseStudioState,updateBrief,updatePersona,createPost,selectVersion,selectDraft,getCurrentDraft,editDraft,setCreativeField,removeCreativeField,addMessage,addMark,addReference,removeReference,prepareAdjustment,settleAdjustment,approveDraft,recordSavedVersion,pendingSelectionQuestion,REFERENCE_SELECTION_EVENT} from '../lib/studio-state.ts';
-import {setDraftCarouselArt,setDraftCarouselRender} from '../lib/studio-state.ts';
+import {setDraftCarouselArt,setDraftCarouselRender,samePieceContent} from '../lib/studio-state.ts';
 
 const id = n => `00000000-0000-4000-8000-${String(n).padStart(12,'0')}`;
 const at='2026-11-05T12:00:00.000Z';
@@ -287,4 +287,52 @@ test('editar briefing, remover referência ou falhar turno automático não resp
  assert.equal(pendingSelectionQuestion(next),id(63),'nova pergunta substitui a anterior');
  assert.equal(pendingSelectionQuestion(addMessage(failed,{id:id(70),role:'assistant',text:'Aviso técnico.',createdAt:at})),id(43),'outra mensagem automática não responde');
  assert.equal(pendingSelectionQuestion(addMessage(failed,{id:id(71),role:'user',text:'Pode seguir.',createdAt:at})),null);
+});
+
+test('estado persistido, versões e comparação exigem os mesmos limites para textos, campos e lâminas',()=>{
+ const field={id:id(11),label:'A'.repeat(80),value:'x'.repeat(500),origin:'agent'};
+ const frame={id:id(22),position:1,role:'r'.repeat(80),headline:'Chamada\nem duas linhas',body:'b'.repeat(1000),visualCue:'c'.repeat(500),assetId:null};
+ const other={...frame,id:id(23),position:2,assetId:id(24)};
+ const valid={...content,format:'collection',headline:'h'.repeat(500),caption:'c'.repeat(4000),price:'p'.repeat(100),date:'d'.repeat(100),fields:[field],frames:[frame,other],visualInvariants:'v'.repeat(1000)};
+ const open=value=>selectVersion(initial(),{pieceId:id(3),version:1,latestVersion:1,content:value});
+ const saved=open(valid);
+ assert.deepEqual(getCurrentDraft(saved).content,valid);
+ assert.equal(samePieceContent(valid,structuredClone(valid)),true);
+ for(const patch of [
+   {headline:valid.headline+'x'},{price:valid.price+'x'},{date:valid.date+'x'},{caption:valid.caption+'x'},
+   {captionOrigin:'someone'},{format:'story'},{format:undefined},{extra:true},{visualInvariants:valid.visualInvariants+'x'},
+   {fields:[field,field]},{fields:[{...field,label:' '}]},{fields:[{...field,value:field.value+'x'}]},
+   {fields:[{...field,label:'Preço\n'}]},{fields:[{...field,extra:true}]},{fields:[{...field,value:'sk-exemplo'}]},
+   {frames:[frame]},{frames:[frame,frame]},{frames:[frame,{...other,position:1}]},{frames:[frame,{...other,position:3}]},
+   ...[{role:frame.role+'x'},{headline:'linha\tcom tab'},{body:frame.body+'x'},{visualCue:frame.visualCue+'x'},
+     {assetId:'inválido'},{extra:true},{id:'inválido'}].map(change=>({frames:[{...frame,...change},other]})),
+ ]){
+   const bad={...valid,...patch};
+   assert.equal(samePieceContent(bad,bad),false);
+   assert.throws(()=>open(bad),{code:'invalid_studio_state'});
+   assert.throws(()=>parseStudioState({...saved,drafts:[{...saved.drafts[0],content:bad}]}),{code:'invalid_studio_state'});
+ }
+ const inherited=Object.assign(Object.create({external:true}),field);
+ assert.equal(samePieceContent({...valid,fields:[inherited]},valid),false);
+});
+
+test('referências inválidas são recusadas inclusive na criação, na candidata e no ajuste',()=>{
+ const state=prepareAdjustment(selected(),{requestId:id(41),messageId:id(42),instruction:'Sintético',createdAt:at,eventId:id(43)});
+ const apply=(references,place)=>{
+   const next=structuredClone(state);
+   const creationContext={postContext:{objective:'',message:'',action:''},references};
+   if(place==='project')next.references=references;
+   if(place==='draft')next.drafts[0].creationContext=creationContext;
+   if(place==='candidate')next.workflow.latestExplorations={references:{imageId:id(31),ordinal:1,creationContext}};
+   if(place==='adjustment')next.adjustments[0].context.references=references;
+   return parseStudioState(next);
+ };
+ const full=Array.from({length:8},(_,n)=>({...reference,id:id(80+n),size:8*1024*1024}));
+ const foreign={...reference,source:{kind:'generated',imageId:id(48),projectId:id(28)}};
+ for(const place of ['project','draft','candidate','adjustment']){
+   assert.doesNotThrow(()=>apply(full,place));
+   for(const bad of [[reference,reference],[foreign],[...full,reference],[{...reference,size:0}]]){
+     assert.throws(()=>apply(bad,place),{code:'invalid_studio_state'});
+   }
+ }
 });

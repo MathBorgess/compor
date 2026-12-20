@@ -1,5 +1,5 @@
 import {z} from 'zod';
-import {validateExplorationContext} from '@compor/agents-api/exploration-plan-contract';
+import {validateExplorationInput} from '@compor/agents-api/exploration-plan-contract';
 import type {PlannerBindings} from '@compor/agents-api/exploration-planner';
 import type {Actor} from './agent-auth.ts';
 import {deriveExplorationIntent} from './exploration-intent.ts';
@@ -20,7 +20,7 @@ export function createExplorationParallelResumeRoute(deps:Deps){
  async function resume(request:Request){
   if(request.headers.get('origin')!==deps.appOrigin)return reply({error:'invalid_origin'},403);
   let value:z.infer<typeof input>;try{value=input.parse(await read(request));}catch{return reply({error:'invalid_request'},400);}
-  if(!deps.apiKey||!/^sk-[^\s]{20,300}$/.test(deps.apiKey)||(value.apiKey!==undefined&&value.apiKey!==deps.apiKey)||!deps.bindings||!validateExplorationContext(value.context)||JSON.stringify(value.context).includes(deps.apiKey))return reply({error:'invalid_request'},400);
+  if(!deps.apiKey||!/^sk-[^\s]{20,300}$/.test(deps.apiKey)||(value.apiKey!==undefined&&value.apiKey!==deps.apiKey)||!deps.bindings||!validateExplorationInput(value.context,value.visualInput)||JSON.stringify(value.context).includes(deps.apiKey))return reply({error:'invalid_request'},400);
   let visualInput:VisualInputManifest|undefined;try{if(value.visualInput!==undefined)visualInput=parseVisualInputManifest(value.visualInput);}catch{return reply({error:'invalid_request'},400);}
   if((visualInput===undefined)!==(value.authorityRequestId===undefined))return reply({error:'invalid_request'},400);
   if(!visualInput&&deps.visualRequired)return reply({status:'unavailable',retryAutomatically:false},503);

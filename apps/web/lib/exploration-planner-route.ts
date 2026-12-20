@@ -1,5 +1,5 @@
 import {z} from 'zod';
-import {validateExplorationContext} from '@compor/agents-api/exploration-plan-contract';
+import {validateExplorationInput} from '@compor/agents-api/exploration-plan-contract';
 import type {ExplorationPlannerInput,PlannerResult,PlannerBindings} from '@compor/agents-api/exploration-planner';
 import type {Actor} from './agent-auth.ts';
 import {deriveExplorationIntent} from './exploration-intent.ts';
@@ -19,7 +19,7 @@ export function createExplorationPlannerRoute(deps:Dependencies){
   if(request.headers.get('origin')!==deps.appOrigin)return reply({error:'invalid_origin'},403);
   if(!/^application\/json(?:\s*;|$)/i.test(request.headers.get('content-type')??''))return reply({error:'invalid_request'},400);
   let raw:unknown;try{if(!request.body)throw Error('missing');const reader=request.body.getReader(),chunks:Uint8Array[]=[];let size=0;try{for(;;){const {done,value}=await reader.read();if(done)break;size+=value.byteLength;if(size>MAX_VISUAL_REQUEST_BYTES)throw Error('large');chunks.push(value);}raw=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(Buffer.concat(chunks))) as unknown;}finally{await reader.cancel().catch(()=>{});}}catch{return reply({error:'invalid_request'},400);}
-  const parsed=schema.safeParse(raw);if(!parsed.success||!/^sk-[^\s]{20,300}$/.test(deps.apiKey)||(parsed.data.apiKey!==undefined&&parsed.data.apiKey!==deps.apiKey)||!validateExplorationContext(parsed.data.context)||containsCredential(parsed.data.context,deps.apiKey)||(parsed.data.op==='submit'?parsed.data.intentId===undefined:parsed.data.intentId!==undefined))return reply({error:'invalid_request'},400);
+  const parsed=schema.safeParse(raw);if(!parsed.success||!/^sk-[^\s]{20,300}$/.test(deps.apiKey)||(parsed.data.apiKey!==undefined&&parsed.data.apiKey!==deps.apiKey)||!validateExplorationInput(parsed.data.context,parsed.data.visualInput)||containsCredential(parsed.data.context,deps.apiKey)||(parsed.data.op==='submit'?parsed.data.intentId===undefined:parsed.data.intentId!==undefined))return reply({error:'invalid_request'},400);
   let visualInput:VisualInputManifest|undefined,referenceImages:readonly VisualReferenceImage[]|undefined;
   try{
    if(parsed.data.visualInput!==undefined){visualInput=parseVisualInputManifest(parsed.data.visualInput);if(parsed.data.op==='submit')({visualInput,referenceImages}=parseVisualInput(visualInput,parsed.data.referenceImages));}

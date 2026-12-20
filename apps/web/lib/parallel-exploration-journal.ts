@@ -1,5 +1,5 @@
 import {isReplaceableExplorationOutcome,replaceableExplorationOutcomes} from './exploration-image-outcome.ts';
-import {validateCompletedExplorationPlan,validateExplorationContext} from '@compor/agents-api/exploration-plan-contract';
+import {validateCompletedExplorationPlan,validateExplorationInput} from '@compor/agents-api/exploration-plan-contract';
 import {parseVisualInputManifest, visualInputMatchesProject} from '@compor/agents-api/visual-input-contract';
 import * as z from './schema.ts';
 import {afterRequests,createStudioDatabase} from './studio-indexed-db.ts';
@@ -37,7 +37,7 @@ function parseJournalVisualInput(value:Pick<ParallelJournal,'visualInput'|'proje
 export function parseParallelJournal(input:unknown):ParallelJournal {
   const value=journalSchema.parse(input);
   const visualInput=parseJournalVisualInput(value);
-  if(!validateExplorationContext(value.context)||!validateCompletedExplorationPlan(value.plan,value.context,visualInput))throw Error('parallel_invalid_plan');
+  if(!validateExplorationInput(value.context,visualInput)||!validateCompletedExplorationPlan(value.plan,value.context,visualInput))throw Error('parallel_invalid_plan');
   const heads=new Map<number,string>(),requests=new Set<string>(),intents=new Set<string>();
   for(const [index,claim] of (value.replacements??[]).entries()){
     if((heads.has(claim.position)&&heads.get(claim.position)!==claim.previousId)||requests.has(claim.requestId)||intents.has(claim.intentId)||claim.intentId===value.intentId||(['prepared','submitted'].includes(claim.state)&&index!==(value.replacements?.length??0)-1))throw Error('parallel_invalid_replacement');
@@ -49,7 +49,7 @@ export function parseParallelJournal(input:unknown):ParallelJournal {
 export function parseParallelPreparation(input:unknown):ParallelPreparation {
   const value=preparationSchema.parse(input);
   const visualInput=parseJournalVisualInput(value);
-  if(!validateExplorationContext(value.context)||(value.plan!==null&&!validateCompletedExplorationPlan(value.plan,value.context,visualInput)))throw Error('parallel_invalid_plan');
+  if(!validateExplorationInput(value.context,visualInput)||(value.plan!==null&&!validateCompletedExplorationPlan(value.plan,value.context,visualInput)))throw Error('parallel_invalid_plan');
   return value;
 }
 
@@ -218,7 +218,7 @@ export function createParallelJournalStore(options?:JournalOptions) {
         let creationContext=current.creationContext;
         if(current.visualInput!==undefined&&creationContext){
           const visual=parseVisualInputManifest(current.visualInput);
-          if(!validateExplorationContext(current.context)||!validateCompletedExplorationPlan(operation.plan,current.context,visual))throw Error('parallel_invalid_plan');
+          if(!validateExplorationInput(current.context,visual)||!validateCompletedExplorationPlan(operation.plan,current.context,visual))throw Error('parallel_invalid_plan');
           const ids=operation.plan.version===2?operation.plan.referenceIds:visual.entries.map(entry=>entry.id);
           if(creationContext.references.length!==visual.entries.length||creationContext.references.some((reference,index)=>reference.id.toLowerCase()!==visual.entries[index].id))throw Error('parallel_visual_context_mismatch');
           const wanted=new Set(ids);creationContext={...creationContext,references:creationContext.references.filter(reference=>wanted.has(reference.id.toLowerCase()))};

@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {createExplorationPlanner,createExplorationPlannerBindings,verifyExplorationPlan,validateExplorationPlan,validateCompletedExplorationPlan} from '../src/exploration-planner.mjs';
+import {validateExplorationContext,validateExplorationInput} from '../src/exploration-plan-contract.mjs';
 import {createManagedExplorationPlanProvider} from '../src/exploration-plan-provider.mjs';
 import {visualTriageInstructions} from '../src/visual-triage-instructions.mjs';
 
@@ -200,4 +201,168 @@ test('plano textual legado nunca ganha prova visual ao acrescentar manifesto vaz
  assert.equal(validateCompletedExplorationPlan(result.plan,context,empty),true,'validação estrutural não atesta a entrada do fornecedor');
  assert.equal(verifyExplorationPlan({bindings:f.bindings,input:{...scope,visualInput:empty},plan:result.plan,token:result.planBinding}),false);
  assert.equal((await p.poll({...scope,visualInput:empty})).status,'unknown');assert.equal(f.counts.creates,1);assert.equal(f.counts.reads,1);
+});
+
+function choiceInput(change={}) {
+ const {visualInput,referenceImages}=candidates();
+ const generated={...visualInput.entries[0],id:id(13),ordinal:3,inputOrigin:'generated',source:{projectId:scope.projectId,imageId:id(41)}};
+ visualInput.entries.push(generated);
+ referenceImages.push({...referenceImages[0],id:generated.id});
+ const sources=visualInput.entries.map(({id},index)=>({id,aspect:['subject','inspiration','gesture'][index]}));
+ const visualChoice={version:3,intent:'process',textMode:'none',vary:'distance',sources,...change};
+ return {...scope,context:{...context,idea:'',visualChoice},visualInput,referenceImages};
+}
+
+test('v3 exige papéis fechados, uma fonte por ID, âncora na convergência e texto explícito',()=>{
+ const {context:empty}=choiceInput();
+ const {sources}=empty.visualChoice;
+ assert.equal(validateExplorationContext({...context,idea:''}),false);
+ assert.equal(validateExplorationContext(empty),true);
+ const allOptional=sources.map(s=>({...s,aspect:'inspiration'}));
+ for(const change of [
+  {version:2},{intent:'offer'},{textMode:'free'},{vary:'toString'},{extra:true},
+  {sources:[]},{sources:[sources[0],sources[0]]},{sources:allOptional},
+  {sources:[{...sources[0],aspect:'base'}]},{sources:[{...sources[0],id:'1'}]},
+  {sources:[{...sources[0],description:'extra'}]},
+  {vary:'light',sources:[{...sources[0],aspect:'light'}]},
+  {approvedText:'Texto solto'},{textMode:'approved'},
+  ...['','   ',' frase ','a\nb','a'.repeat(501),key].map(approvedText=>({textMode:'approved',approvedText})),
+ ])assert.equal(validateExplorationContext(choiceInput(change).context),false);
+ assert.equal(validateExplorationContext(choiceInput({vary:'explore',sources:allOptional}).context),true);
+ assert.equal(validateExplorationContext(choiceInput({textMode:'approved',approvedText:'á'.repeat(500)}).context),true);
+});
+
+test('v3 sem manifesto v2 idêntico não reserva, não consulta a sessão nem faz POST direto',async()=>{
+ const f=fixture(),planner=f.build();
+ let calls=0;
+ const provider=createManagedExplorationPlanProvider({apiKey:key,fetch:async()=>{calls++;return Response.json({id:'sess_bad'});}});
+ for(const mutate of [
+  input=>{delete input.visualInput;delete input.referenceImages;},
+  input=>Object.assign(input,visual()),
+  input=>input.context.visualChoice.sources.reverse(),
+  input=>input.context.visualChoice.sources.pop(),
+  input=>{input.context.visualChoice.sources[1].id=id(99);},
+ ]) {
+  const input=choiceInput();
+  mutate(input);
+  assert.equal(validateExplorationInput(input.context,input.visualInput),false);
+  assert.equal((await planner.submit(input)).status,'unavailable');
+  await assert.rejects(provider.create(input),/invalid visual choice/);
+  delete input.referenceImages;
+  assert.equal((await planner.poll(input)).status,'unavailable');
+ }
+ assert.equal(calls,0);
+ assert.equal(f.record,null);
+ assert.deepEqual(f.counts,{creates:0,reads:0,finishes:0});
+});
+
+test('v3 mantém uploads e papéis explícitos mesmo externos ou gerados, sem repetir uma omissão',async()=>{
+ const first=choiceInput();
+ const sources=first.context.visualChoice.sources.map((s,index)=>({...s,aspect:['inspiration','colors','gesture'][index]}));
+ const input=choiceInput({sources});
+ const ids=sources.map(s=>s.id);
+ for(const missing of ids){
+  const f=fixture(),planner=f.build();
+  const bad={...plan,version:2,referenceIds:ids.filter(value=>value!==missing)};
+  f.setObserved({status:'completed',turnId:'turn_missing',plan:bad});
+  assert.equal((await planner.submit(input)).status,'running');
+  assert.equal((await planner.poll({...scope,context:input.context,visualInput:input.visualInput})).status,'failed');
+  assert.equal((await planner.submit(input)).status,'failed');
+  assert.deepEqual(f.counts,{creates:1,reads:1,finishes:1});
+ }
+});
+
+test('v3 reindexa anexos, fixa a cena em ordem de posição e aplica só o nível escolhido',()=>{
+ const referenceIds=[id(11),id(13)];
+ const items=[...plan.items].reverse().map(item=>({...item,composition:'Mesma cena',contrast:'Mesmo contraste'}));
+ const raw={version:2,referenceIds,items};
+ for(const [vary,levels] of [
+  ['distance',['Distância: plano fechado.','Distância: plano médio.','Distância: plano aberto.']],
+  ['light',['Luz: frontal.','Luz: lateral.','Luz: contraluz.']],
+  ['angle',['Ângulo: de frente.','Ângulo: três quartos.','Ângulo: de perfil.']],
+ ]){
+  const {context,visualInput}=choiceInput({vary});
+  const result=validateExplorationPlan(raw,context,visualInput);
+  assert.equal(result.version,2);
+  assert.deepEqual(result.items.map(item=>item.differenceFromOthers),levels);
+  const scenes=result.items.map((item,index)=>{
+   assert.equal(item.creativePrompt,'Direção 1');
+   assert.ok(item.prompt.endsWith(levels[index]));
+   assert.match(item.prompt,/Mostre o processo em ação/);
+   assert.match(item.prompt,/Referência 1: preservar o assunto principal\.\nReferência 2: preservar o gesto\./);
+   assert.doesNotMatch(item.prompt,/Referência 3|inspiração|Direção [23]|00000000-/);
+   assert.match(item.prompt,/Arte sem texto/);
+   return item.prompt.slice(0,-levels[index].length);
+  });
+  assert.equal(new Set(scenes).size,1);
+  assert.equal(validateCompletedExplorationPlan(result,context,visualInput),true);
+  assert.equal(validateCompletedExplorationPlan(result,context),false);
+  assert.equal(validateCompletedExplorationPlan({...result,referenceIds:[id(11)]},context,visualInput),false);
+  const tampered=structuredClone(result);
+  tampered.items[1].prompt=result.items[2].prompt;
+  assert.equal(validateCompletedExplorationPlan(tampered,context,visualInput),false);
+ }
+});
+
+test('v3 exploração conserva três rotas distintas e separa texto aprovado de fatos',async()=>{
+ const input=choiceInput({intent:'invite',vary:'explore',textMode:'approved',approvedText:'Vem fazer "comigo"?'});
+ input.context.offerFacts=[
+  {id:'local',label:'Cidade',value:'Recife',status:'confirmed'},
+  {id:'price',label:'Valor',value:'R$ 70',status:'pending'},
+  {id:'day',label:'Dia',value:'sexta',status:'omitted'},
+ ];
+ const referenceIds=[id(11),id(12),id(13)],raw={...plan,version:2,referenceIds};
+ assert.equal(validateExplorationPlan({...raw,items:raw.items.map(item=>({...item,composition:'igual'}))},input.context,input.visualInput),null);
+ const f=fixture(),planner=f.build();
+ f.setObserved({status:'completed',turnId:'turn_variants',plan:raw});
+ assert.equal((await planner.submit(input)).status,'running');
+ assert.deepEqual(f.seen.context.offerFacts,[input.context.offerFacts[0]]);
+ const pollInput={...scope,context:input.context,visualInput:input.visualInput};
+ const result=await planner.poll(pollInput);
+ assert.equal(result.status,'completed');
+ for(const item of result.plan.items){
+  assert.ok(item.prompt.startsWith(`Direção ${item.position}\n`));
+  assert.match(item.prompt,/Convide a participar/);
+  assert.match(item.prompt,/Referência 2: usar apenas como inspiração/);
+  assert.match(item.prompt,/Cidade: Recife/);
+  assert.match(item.prompt,/Único texto autorizado na arte, reproduza literalmente: "Vem fazer "comigo"\?"/);
+  assert.doesNotMatch(item.prompt,/R\$ 70|sexta|Arte sem texto/);
+ }
+ const verify=input=>verifyExplorationPlan({bindings:f.bindings,input,plan:result.plan,token:result.planBinding});
+ assert.ok(verify(pollInput));
+ for(const change of [{approvedText:'Outra frase'},{intent:'show'},{vary:'angle'}]){
+  const changed=structuredClone(pollInput);
+  Object.assign(changed.context.visualChoice,change);
+  assert.equal(verify(changed),false);
+  assert.equal((await planner.poll(changed)).status,'unknown');
+ }
+ assert.deepEqual(f.counts,{creates:1,reads:1,finishes:1});
+});
+
+test('provider v3 descreve papéis junto aos pixels sem impor manchete nem outro eixo',async()=>{
+ const calls=[];
+ const provider=createManagedExplorationPlanProvider({apiKey:key,fetch:async(url,options)=>{
+  calls.push(JSON.parse(options.body));return Response.json({id:'sess_choice'});
+ }});
+ const input=choiceInput();
+ input.context.postFormat='story';
+ await provider.create(input);
+ await provider.create(choiceInput({intent:'show',vary:'explore',textMode:'approved',approvedText:'Minha frase'}));
+ assert.equal(calls.length,2);
+ const [silent,approved]=calls;
+ const instructions=silent.agent.instructions;
+ assert.match(instructions,/"version":2/);
+ assert.match(instructions,/story 9:16/);
+ assert.match(instructions,/Arte sem texto/);
+ assert.match(instructions,/Posição 3\. Distância: plano aberto/);
+ assert.doesNotMatch(instructions,/manchete|on-image-copy|diversidade real de ângulo/i);
+ assert.match(silent.input[0].content[1].text,/preservar o assunto principal/);
+ assert.match(silent.input[0].content[3].text,/usar apenas como inspiração/);
+ assert.match(silent.input[0].content[5].text,/preservar o gesto/);
+ assert.deepEqual(silent.agent.tools,[]);
+ assert.equal(silent.agent.multi_agent.enabled,false);
+ assert.match(approved.agent.instructions,/approvedText/);
+ assert.match(approved.agent.instructions,/Explore três ideias/);
+ assert.doesNotMatch(approved.agent.instructions,/Minha frase|Convergência/);
+ assert.match(approved.input[0].content[0].text,/Minha frase/);
 });

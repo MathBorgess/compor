@@ -1,5 +1,5 @@
 import {studioImagePipeline} from './studio-image-pipeline.ts';
-import {createExplorationPlannerBindings,validateExplorationContext,verifyExplorationPlan} from '@compor/agents-api/exploration-planner';
+import {createExplorationPlannerBindings,validateExplorationInput,verifyExplorationPlan} from '@compor/agents-api/exploration-planner';
 import {deriveExplorationIntent} from './exploration-intent.ts';
 import {agentSigningKey} from './agent-config.ts';
 import {authClient,authConfig} from './supabase.ts';
@@ -35,10 +35,10 @@ export function explorationBatchRuntime(prepared:PreparedOpenAiRequest) {
   resolveActor:async()=>prepared.actor??resolveSupabaseActor(await authClient(config)),
   ownsProject:async(actor,projectId)=>ownsSupabaseProject({config,actor,projectId}),
   verifyPlan:async({actor,apiKey,projectId,conversationId,batchId,requestId,context,plan,token,visualInput})=>{
-   if(apiKey!==prepared.apiKey||!validateExplorationContext(context))return false;
+   if(apiKey!==prepared.apiKey||!validateExplorationInput(context,visualInput))return false;
    return verifyExplorationPlan({bindings,input:{actor,projectId,conversationId,batchId,requestId,context,...(visualInput?{visualInput}:{})},plan,token});
   },
-  intentSecret:input=>{if(!validateExplorationContext(input.context))throw Error('invalid context');const scope={actor:input.actor,projectId:input.projectId,conversationId:input.conversationId,batchId:input.batchId,intentId:input.intentId,context:input.context,...(input.visualInput?{visualInput:input.visualInput}:{})};if(input.purpose==='batch')return deriveExplorationIntent(bindings,{...scope,purpose:'batch'}).intentSecret;if(input.position===undefined||input.previousId===undefined)throw Error('invalid intent');return deriveExplorationIntent(bindings,{...scope,purpose:'replacement',position:input.position,previousId:input.previousId}).intentSecret;},
+  intentSecret:input=>{if(!validateExplorationInput(input.context,input.visualInput))throw Error('invalid context');const scope={actor:input.actor,projectId:input.projectId,conversationId:input.conversationId,batchId:input.batchId,intentId:input.intentId,context:input.context,...(input.visualInput?{visualInput:input.visualInput}:{})};if(input.purpose==='batch')return deriveExplorationIntent(bindings,{...scope,purpose:'batch'}).intentSecret;if(input.position===undefined||input.previousId===undefined)throw Error('invalid intent');return deriveExplorationIntent(bindings,{...scope,purpose:'replacement',position:input.position,previousId:input.previousId}).intentSecret;},
   store:createExplorationBatchStore(config),
   intentState:createExplorationIntentStore(config).state,
   generate:async(actor,key,prompt,images,review,size)=>{

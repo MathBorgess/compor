@@ -17,50 +17,109 @@ export async function confirmedExploration(projectId:string,imageId:string,fetch
     const page=listing.parse(await response.json());
     if(page.images.some(item=>item.project_id!==projectId||cursor!==undefined&&item.ordinal>=cursor))throw Error('exploration_unconfirmed');
     const row=page.images.find(item=>item.id===imageId);
-    if(row){if(row.state!=='completed')throw Error('exploration_unconfirmed');return {imageId:row.id,ordinal:row.ordinal};}
+    if(row){if(row.state!=='completed'||expectedOrdinal!==undefined&&row.ordinal!==expectedOrdinal)throw Error('exploration_unconfirmed');return {imageId:row.id,ordinal:row.ordinal};}
     if(expectedOrdinal!==undefined||page.nextBeforeOrdinal==null)throw Error('exploration_unconfirmed');
     if(cursor!==undefined&&page.nextBeforeOrdinal>=cursor)throw Error('exploration_unconfirmed');
     cursor=page.nextBeforeOrdinal;
   }
 }
 
-/** A confirmed completion belongs to its originating conversation, including a late response. */
+function checkScope(state:StudioState,conversationId:string) {
+  if(conversationId!=='references'&&(!state.drafts.some(draft=>draft.pieceId===conversationId)||state.posts[conversationId]?.deleted)){
+    throw new StudioStateError('studio_draft_unavailable');
+  }
+}
+function sameCandidate(a:Candidate|undefined,b:Candidate) {
+  return a?.imageId===b.imageId&&a.ordinal===b.ordinal;
+}
+function candidateFor(state:StudioState,conversationId:string) {
+  return state.workflow.explorationSelections?.[conversationId]?.preferred??state.workflow.latestExplorations?.[conversationId];
+}
+
+/** Keep the provenance of the three most recent completions even if the
+ * highest ordinal was received first. An explicit choice survives later batches. */
 export function recordCompletedExploration(state:StudioState,conversationId:string,candidate:Candidate) {
+  checkScope(state,conversationId);
   const value=explorationCandidateSchema.parse(candidate);
-  if(conversationId!=='references'&&!state.drafts.some(draft=>draft.pieceId===conversationId))throw new StudioStateError('studio_draft_unavailable');
-  if((state.workflow.latestExplorations?.[conversationId]?.ordinal??0)>=value.ordinal)return state;
-  return changeStudioState(state,next=>{next.workflow.latestExplorations={...next.workflow.latestExplorations,[conversationId]:value};});
+  const latest=state.workflow.latestExplorations?.[conversationId];
+  const selection=state.workflow.explorationSelections?.[conversationId];
+  if(sameCandidate(latest,value)||selection?.previous.some(item=>sameCandidate(item,value)))return state;
+  const newest=!latest||latest.ordinal<value.ordinal;
+  const older=newest?latest:value;
+  if(!newest&&!older?.creationContext)return state;
+  return changeStudioState(state,next=>{
+    if(newest)next.workflow.latestExplorations={...next.workflow.latestExplorations,[conversationId]:value};
+    if(older?.creationContext){
+      const choices=next.workflow.explorationSelections??={};
+      const entry=choices[conversationId]??={previous:[]};
+      entry.previous=[older,...entry.previous].sort((a,b)=>b.ordinal-a.ordinal).slice(0,2);
+    }
+  });
+}
+
+/** The caller has read a completed receipt. This records intent only.
+ * Reconfirm the exact project, image and ordinal before copying any bytes. */
+export function preferExploration(state:StudioState,conversationId:string,imageId:string,ordinal:number):StudioState {
+  checkScope(state,conversationId);
+  const chosen=explorationCandidateSchema.parse({imageId,ordinal});
+  const selection=state.workflow.explorationSelections?.[conversationId];
+  if(sameCandidate(selection?.preferred,chosen))return state;
+  const latest=state.workflow.latestExplorations?.[conversationId];
+  const known=[latest,...selection?.previous??[]].find(item=>sameCandidate(item,chosen));
+  return changeStudioState(state,next=>{
+    const choices=next.workflow.explorationSelections??={};
+    const entry=choices[conversationId]??={previous:[]};
+    entry.preferred=known??chosen;
+    // A confirmed image can be chosen in the gallery after local history loss.
+    if(!latest)next.workflow.latestExplorations={...next.workflow.latestExplorations,[conversationId]:chosen};
+  });
 }
 function eligible(state:StudioState,conversationId:string) {
   const draft=getCurrentDraft(state);
-  return draft&&draft.pieceId!==state.workflow.referencePieceId&&draft.baseVersion===0&&draft.expectedLatestVersion===0&&!draft.dirty&&draft.approval.status==='unapproved'&&
-    (conversationId==='references'||conversationId===draft.pieceId)&&
+  if(!draft||draft.pieceId===state.workflow.referencePieceId||draft.baseVersion!==0||
+    draft.expectedLatestVersion!==0||draft.approval.status!=='unapproved'||draft.creationContext||
+    (conversationId!=='references'&&conversationId!==draft.pieceId))return false;
+  const content=draft.content;
+  const formatOnly=state.workflow.explorationSelections?.[conversationId]?.preferred&&
+    (content.format==='single'||content.format==='story');
+  return (!draft.dirty||formatOnly)&&(!content.format||formatOnly)&&
     !state.drafts.some(item=>item.pieceId===draft.pieceId&&item.baseVersion>0)&&
-    !Object.entries(draft.content).some(([key,value])=>key==='fields'?Array.isArray(value)&&value.length>0:key!=='captionOrigin'&&typeof value==='string'&&value.trim());
+    !state.marks.some(item=>item.pieceId===draft.pieceId)&&
+    !content.fields?.length&&!content.frames&&!content.carouselPlan&&!content.carouselRender&&
+    ![content.headline,content.price,content.date,content.caption,content.visualInvariants].some(value=>value?.trim());
 }
 /** Reads completed bytes only. The conditional IDB insert preserves an upload from another tab. */
 export async function prepareExplorationDraft({conversationId,getState,change,flush,storage,fetcher=fetch}:{conversationId:string;getState:()=>StudioState;change:(reducer:(state:StudioState)=>StudioState)=>StudioState|null;flush:()=>Promise<void>;storage:Repository;fetcher?:typeof fetch}):Promise<'retained'|'preserved'|'none'> {
-  const initial=getState(),draft=getCurrentDraft(initial),candidate=initial.workflow.latestExplorations?.[conversationId];
+  const initial=getState(),draft=getCurrentDraft(initial),candidate=candidateFor(initial,conversationId);
   if(!candidate)return 'none';
   if(!draft||!eligible(initial,conversationId))return 'preserved';
   const scope={userId:initial.userId,projectId:initial.projectId},address={pieceId:draft.pieceId,baseVersion:0,kind:'base' as const};
   if(await storage.getDraftAsset(scope,address))return 'preserved';
-  const confirmed=await confirmedExploration(scope.projectId,candidate.imageId,fetcher,candidate.ordinal);
-  if(confirmed.ordinal!==candidate.ordinal)throw Error('exploration_unconfirmed');
+  await confirmedExploration(scope.projectId,candidate.imageId,fetcher,candidate.ordinal);
   const image=await fetcher(`/api/studio/explorations/image?${new URLSearchParams({projectId:scope.projectId,imageId:candidate.imageId})}`,{cache:'no-store'});
   if(!image.ok)throw Error('exploration_image_unavailable');
   const file=await image.blob();
   if(file.type!=='image/png'||!file.size||file.size>8*1024*1024)throw Error('exploration_image_invalid');
   const current=getState();
   if(current.userId!==scope.userId||current.projectId!==scope.projectId||current.selection?.pieceId!==draft.pieceId||!eligible(current,conversationId))return 'preserved';
-  const latest=current.workflow.latestExplorations?.[conversationId];
-  if(latest?.imageId!==candidate.imageId||latest.ordinal!==candidate.ordinal)throw Error('exploration_changed');
+  if(!sameCandidate(candidateFor(current,conversationId),candidate))throw Error('exploration_changed');
   await flush();
+  const saved=getState();
+  if(saved.revision!==current.revision||saved.userId!==scope.userId||saved.projectId!==scope.projectId||saved.selection?.pieceId!==draft.pieceId)throw Error('exploration_changed');
   try {await storage.putDraftAsset({...scope,...address,file,ifAbsent:true,expectedRevision:current.revision});}
   catch(error) {if(error instanceof Error&&'code' in error&&error.code==='studio_draft_asset_exists')return 'preserved';throw error;}
-  // Text-only explorations have no evidence that a selected image was consumed.
-  // Retain the generated source without awarding approval credit to reference assets.
-  if(getState().selection?.pieceId===draft.pieceId)change(state=>freezeCreationContext(state,draft.pieceId,0,{postContext:candidate.creationContext?.postContext??{objective:'',message:'',action:''},references:[],explorationSource:{imageId:candidate.imageId,ordinal:candidate.ordinal,projectId:scope.projectId,conversationId}}));
+  // Attribute only inputs from the chosen candidate's frozen request.
+  // Keep the legacy latest-image handoff independent of reference selection.
+  const context=candidate.creationContext;
+  const chosen=initial.workflow.explorationSelections?.[conversationId]?.preferred;
+  const after=getState();
+  if(after.userId===scope.userId&&after.projectId===scope.projectId&&after.selection?.pieceId===draft.pieceId){
+    change(state=>freezeCreationContext(state,draft.pieceId,0,{
+      postContext:context?.postContext??{objective:'',message:'',action:''},
+      references:chosen ? context?.references.filter(reference=>reference.source)??[] : [],
+      explorationSource:{imageId:candidate.imageId,ordinal:candidate.ordinal,projectId:scope.projectId,conversationId},
+    }));
+  }
   await flush();
   return 'retained';
 }

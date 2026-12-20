@@ -2,6 +2,7 @@
 
 import {inspectSavedPause,archiveBeforeNewBatch} from '../lib/parallel-exploration-client-recovery.ts';
 import {useCallback,useEffect,useRef,useState} from 'react';
+import {visualChoiceOf} from '../lib/visual-choice.ts';
 import {readExplorationGate} from '../lib/exploration-feedback.ts';
 import {audienceResolution} from '../lib/studio-context.ts';
 import {pendingSelectionQuestion} from '../lib/studio-state.ts';
@@ -33,7 +34,7 @@ const abortableWait=(ms:number,signal:AbortSignal)=>new Promise<void>(resolve=>{
   const timer=setTimeout(done,ms);
   signal.addEventListener('abort',done,{once:true});
 });
-const fingerprint=(state:StudioState,idea:string)=>JSON.stringify({idea,brief:state.brief,persona:state.persona,direction:state.direction,offerFacts:state.offerFacts,references:state.references});
+const fingerprint=(state:StudioState,idea:string,scope:string)=>JSON.stringify({idea,visualChoice:visualChoiceOf(state,scope),brief:state.brief,persona:state.persona,direction:state.direction,offerFacts:state.offerFacts,references:state.references});
 
 async function readSavedPause(userId:string,projectId:string):Promise<ParallelPauseOutcome>{
   const store=createParallelJournalStore();
@@ -68,7 +69,8 @@ export function useParallelExploration(props:Props){
   const postPauseScope=pauseScope(props);
   const pauseState=postPause?.scope===postPauseScope?postPause.state:'idle';
   const audienceConflict=props.state?audienceResolution(props.state).status==='conflict':false;
-  const ready=!audienceConflict&&Boolean(props.idea.trim()||props.state?.brief.offer.trim()||props.state?.brief.direction.trim());
+  const visualChoice=props.state&&visualChoiceOf(props.state,props.conversationId);
+  const ready=!audienceConflict&&(visualChoice?Boolean(props.selectedVisualsAvailable):Boolean(props.idea.trim()||props.state?.brief.offer.trim()||props.state?.brief.direction.trim()));
   const showPause=useCallback((status:string)=>{
     setPaused(true);
     setPhase('idle');
@@ -151,7 +153,7 @@ export function useParallelExploration(props:Props){
     const scopeValid=()=>{
       const p=current.current,s=p.getState();
       if(!s)return false;
-      return document.visibilityState==='visible'&&document.hasFocus()&&p.available&&p.visible&&!(p.selectedVisualsRequired&&!p.selectedVisualsAvailable)&&(p.selectedVisualsAvailable===true)===identity.visual&&p.userId===identity.userId&&p.projectId===identity.projectId&&p.conversationId===identity.conversationId&&p.source===identity.source&&p.credentialEpoch===identity.credentialEpoch&&p.hasApiKey&&p.getApiKey()===identity.key&&p.isAuthenticated()&&!s.adjustments.some(item=>!['completed','failed'].includes(item.status))&&audienceResolution(s).status!=='conflict'&&(pendingSelectionQuestion(s,identity.conversationId)===initialQuestion||pendingSelectionQuestion(s,identity.conversationId)===null)&&(snapshotFingerprint===null||fingerprint(s,p.idea)===snapshotFingerprint);
+      return document.visibilityState==='visible'&&document.hasFocus()&&p.available&&p.visible&&!(p.selectedVisualsRequired&&!p.selectedVisualsAvailable)&&(p.selectedVisualsAvailable===true)===identity.visual&&p.userId===identity.userId&&p.projectId===identity.projectId&&p.conversationId===identity.conversationId&&p.source===identity.source&&p.credentialEpoch===identity.credentialEpoch&&p.hasApiKey&&p.getApiKey()===identity.key&&p.isAuthenticated()&&!s.adjustments.some(item=>!['completed','failed'].includes(item.status))&&audienceResolution(s).status!=='conflict'&&(pendingSelectionQuestion(s,identity.conversationId)===initialQuestion||pendingSelectionQuestion(s,identity.conversationId)===null)&&(snapshotFingerprint===null||fingerprint(s,p.idea,p.conversationId)===snapshotFingerprint);
     };
     const valid=()=>active&&scopeValid();
     const pendingCommand=()=>dispatcher?.pendingCommand;
@@ -232,7 +234,7 @@ export function useParallelExploration(props:Props){
           let existing=await store.loadPreparation(identity.userId);
           if(expectedPlanRequestId!==undefined&&(existing?.planRequestId!==expectedPlanRequestId||existing.stage!=='planned')){setStatus('Este plano mudou. Consulte a tentativa anterior antes de continuar.');setPhase('blocked');return;}
           if(existing&&expectedPlanRequestId===undefined&&existing.intentId&&existing.planSubmitted&&['planning','planned','executing'].includes(existing.stage)){
-            if(initial)snapshotFingerprint=fingerprint(initial,props.idea);
+            if(initial)snapshotFingerprint=fingerprint(initial,props.idea,props.conversationId);
             setStatus('Verificando o pedido anterior…');
             const archived=await archiveBeforeNewBatch({projectId:identity.projectId,saved:existing,store,valid,signal:stopController.signal,sleep,
               onWait:seconds=>setStatus(`O lote anterior foi concluído. Novas propostas em ${seconds}s.`)});
@@ -259,7 +261,7 @@ export function useParallelExploration(props:Props){
             if(existing.stage!=='planned'){setStatus('Consulte a tentativa anterior antes de pedir novas propostas.');setPhase('blocked');return;}
           }
           const state=current.current.getState();if(!state||!valid())return;
-          snapshotFingerprint=fingerprint(state,current.current.idea);
+          snapshotFingerprint=fingerprint(state,current.current.idea,current.current.conversationId);
           if(identity.visual&&(!current.current.createVisualAuthoritySnapshot||!current.current.visualAuthorityHeaders)&&state.references.some(reference=>reference.source&&('originUrl' in reference.source||reference.source.kind==='generated'))){setStatus('Referências externas ou geradas ainda não estão disponíveis neste fluxo. Remova-as para continuar com seus uploads.');setPhase('blocked');return;}
           const context=await read(signal=>parallelExplorationContext(state,identity.projectId,identity.conversationId,current.current.idea,fetch,signal));if(!valid())return;
           if(existing&&JSON.stringify(existing.context)!==JSON.stringify(context)){setStatus('O contexto mudou desde o planejamento. Consulte a tentativa anterior antes de continuar.');setPhase('blocked');return;}

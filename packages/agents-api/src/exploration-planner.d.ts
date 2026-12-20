@@ -2,7 +2,15 @@ import type {Actor} from './contracts.js';
 import type {VisualInputManifest,VisualReferenceImage} from './visual-input-contract.js';
 import type {PostFormat} from './creative-skills/index.js';
 export type PlannerFact={id:string;label:string;value:string;status:'confirmed'|'pending'|'omitted'};
-export type ExplorationPlannerContext={idea:string;offer:string;audience:string;goal:string;direction:string;offerFacts:PlannerFact[];accepted:string[];rejected:string[];feedback:Array<{action:'selected'|'rejected'|'comment';comment:string;composition:string;contrast:string}>;postFormat?:PostFormat;brandVoice?:{tone:string;examples:string;avoid:string}};
+export type ExplorationVisualChoice={
+  version:3;
+  intent:'show'|'process'|'invite';
+  textMode:'none'|'approved';
+  approvedText?:string;
+  vary:'explore'|'distance'|'light'|'angle';
+  sources:Array<{id:string;aspect:'subject'|'gesture'|'colors'|'composition'|'light'|'inspiration'}>;
+};
+export type ExplorationPlannerContext={visualChoice?:ExplorationVisualChoice;idea:string;offer:string;audience:string;goal:string;direction:string;offerFacts:PlannerFact[];accepted:string[];rejected:string[];feedback:Array<{action:'selected'|'rejected'|'comment';comment:string;composition:string;contrast:string}>;postFormat?:PostFormat;brandVoice?:{tone:string;examples:string;avoid:string}};
 export type ExplorationPlannerInput={actor:Actor;projectId:string;conversationId:string;batchId:string;requestId:string;context:ExplorationPlannerContext;visualInput?:VisualInputManifest;referenceImages?:readonly VisualReferenceImage[]};
 export type VisualAuthorizationInput=Pick<ExplorationPlannerInput,'actor'|'projectId'|'conversationId'> & {visualInput:VisualInputManifest;batchId?:string;requestId?:string;intentId?:string};
 export type ExplorationPlanItem={position:number;creativePrompt:string;composition:string;contrast:string;differenceFromOthers:string;prompt:string};
@@ -23,6 +31,7 @@ export interface PlannerProvider {
 export type PlannerResult={status:'running'|'failed'|'unknown'|'unavailable'|'busy'|'conflict';retryAutomatically:false;requestId?:string}|{status:'completed';retryAutomatically:false;requestId:string;batchId:string;plan:ExplorationPlan;planBinding:string};
 export function createExplorationPlannerBindings(options:{secret:Buffer;source:'byok'|'default';apiKey:string}):Readonly<PlannerBindings>;
 export function validateExplorationContext(value:unknown):value is ExplorationPlannerContext;
+export function validateExplorationInput(context:unknown,visualInput?:unknown):context is ExplorationPlannerContext;
 export function validateExplorationPlan(value:unknown,context:ExplorationPlannerContext,visualInput?:VisualInputManifest):ExplorationPlan|null;
 export function validateCompletedExplorationPlan(value:unknown,context:ExplorationPlannerContext,visualInput?:VisualInputManifest):value is ExplorationPlan;
 export function verifyExplorationPlan(input:{bindings:PlannerBindings;input:ExplorationPlannerInput;plan:ExplorationPlan;token:string}):boolean;

@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
+import {visualInputDigest} from '@compor/agents-api/visual-input';
 import {existsSync} from 'node:fs';
 import {mkdtemp,writeFile,rm} from 'node:fs/promises';
 import {basename} from 'node:path';
@@ -114,7 +116,11 @@ test('o estúdio recupera um plano revogado e executa o mesmo lote por gesto com
 test('um único lote abre seleção fora de inert, pausa no timer sem segunda rodada e recupera resultado incerto pelo mesmo recibo',{skip:!existsSync(browserPath),timeout:90000},async t=>{
  const fixture=await mkdtemp(new URL('../pages/parallel-studio-pause-test-',import.meta.url));let child,browser;
  t.after(async()=>{try{await browser?.close();}finally{try{await stopApp(child);}finally{await rm(fixture,{recursive:true,force:true});}}});
- await writeFile(new URL('index.jsx',`file://${fixture}/`),`'use client';import StudioApp from '../../studio/studio-app';export default function Fixture(){return <StudioApp userId="${userId}" hasApiKey={true} canUseAI={true} credentialSource="default" credentialEpoch={0} defaultAvailable={true} parallelAvailable={true} getApiKey={()=>''} keyInput={<span>Conectada</span>} onRemoveKey={()=>{}} initialObjective="Oficina de cerâmica" isAuthenticated={()=>true}/>;}`);
+ await writeFile(new URL('index.jsx',`file://${fixture}/`),`'use client';import {useEffect,useState} from 'react';import StudioApp from '../../studio/studio-app';export default function Fixture(){
+  const [visual,setVisual]=useState(null);
+  useEffect(()=>setVisual(location.search==='?visual'),[]);
+  if(visual===null)return null;
+  return <StudioApp userId="${userId}" hasApiKey={true} canUseAI={true} credentialSource="default" credentialEpoch={0} defaultAvailable={true} parallelAvailable={true} selectedVisualsAvailable={visual} selectedVisualsRequired={visual} referenceAuthorityEnabled={visual} getApiKey={()=>''} keyInput={<span>Conectada</span>} onRemoveKey={()=>{}} initialObjective={visual?'':'Oficina de cerâmica'} isAuthenticated={()=>true}/>;}`);
  const socket=createServer();await new Promise(resolve=>socket.listen(0,'127.0.0.1',resolve));const port=socket.address().port;await new Promise(resolve=>socket.close(resolve));const origin=`http://127.0.0.1:${port}`;
  let startup='';child=spawn(process.execPath,['node_modules/next/dist/bin/next','dev','-p',String(port),'-H','127.0.0.1'],{stdio:['ignore','pipe','pipe'],env:{...process.env,APP_ORIGIN:origin}});for(const stream of [child.stdout,child.stderr])stream.on('data',chunk=>{startup=(startup+chunk).slice(-6000);});
  await waitForApp({url:`${origin}/${basename(fixture)}`,child,signal:t.signal,diagnostics:()=>startup});
@@ -122,8 +128,10 @@ test('um único lote abre seleção fora de inert, pausa no timer sem segunda ro
  const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC','base64');
 
  // A mesma fixture cobre a bancada legada e a seleção durante o lote no compositor.
- for(const entry of ['references','timeout','composer']){
-  const composerEntry=entry==='composer';
+ // An opaque blue pixel distinguishes proposal 2 from the red upload and its siblings.
+ const secondImage=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAACXBIWXMAAAPoAAAD6AG1e1JrAAAADElEQVQImWOQ9bsBAAHPAUQK73JsAAAAAElFTkSuQmCC','base64');
+ for(const entry of ['references','timeout','composer','visual']){
+  const visualEntry=entry==='visual',composerEntry=entry==='composer'||visualEntry;
   const context=await browser.newContext({viewport:{width:1440,height:1000}});
   const page=await context.newPage();page.setDefaultTimeout(10000);
   await page.clock.install({time:new Date('2026-11-21T20:45:00Z')});
@@ -132,6 +140,8 @@ test('um único lote abre seleção fora de inert, pausa no timer sem segunda ro
   const batchCompletion=Promise.withResolvers();
   t.after(()=>{revocation.resolve();batchCompletion.resolve();});
   let confirmedSlots=0,createdProject=false;
+  const receipts=new Map();
+  let revision=0,selection={version:1,references:[],projectReferenceIds:[],posts:[]};
   page.on('pageerror',error=>errors.push(error.message));
   await page.route('**/api/**',async route=>{
    const request=route.request(),path=new URL(request.url()).pathname,body=request.method()==='POST'?request.postDataJSON():null;
@@ -143,10 +153,32 @@ test('um único lote abre seleção fora de inert, pausa no timer sem segunda ro
    }
    if(path==='/api/pieces')return route.fulfill({json:{versions:[],posts:[...catalog.records.values()]}});
    if(path==='/api/agent/image/hold')return route.fulfill({json:{screen:'none'}});
-   if(path==='/api/studio/explorations/image')return route.fulfill({contentType:'image/png',body:png});
+   if(visualEntry&&path.endsWith('/reference-authority/selection')){
+    if(body.op==='read')return route.fulfill({json:{status:'ready',revision,state:selection}});
+    if(body.op==='receipt')return route.fulfill({json:receipts.get(body.commandId)??{status:'absent'}});
+    if(body.op==='write'&&body.expectedRevision===revision){
+     selection={...body.state,references:body.state.references.map(({id,inputOrigin,source})=>({
+      id,inputOrigin,sourceDigest:createHash('sha256').update('compor-reference-source-v1\0').update(JSON.stringify({inputOrigin,source})).digest('hex'),
+     }))};
+     const receipt={status:'applied',commandId:body.commandId,revision:++revision};
+     receipts.set(body.commandId,receipt);
+     return route.fulfill({json:receipt});
+    }
+   }
+   if(visualEntry&&path.endsWith('/reference-authority/snapshot')&&body.op==='create'&&body.selectionRevision===revision){
+    const {requestId,projectId,conversationId,batchId,purpose,selectionRevision,visualInput}=body;
+    const snapshot={requestId,projectId,conversationId,batchId,purpose,selectionRevision,manifestDigest:visualInputDigest(visualInput),consentId:null};
+    return route.fulfill({json:{status:'created',snapshot}});
+   }
+   if(path==='/api/studio/explorations/image'){
+    const imageId=new URL(request.url()).searchParams.get('imageId');
+    const second=visualEntry&&[...batches.values()].some(batch=>batch.imageIds[1]===imageId);
+    return route.fulfill({contentType:'image/png',body:second?secondImage:png});
+   }
    if(path==='/api/studio/explorations'&&request.method()==='GET'){
     const images=[...batches.values()].flatMap(batch=>batch.imageIds.slice(0,confirmedSlots).map((imageId,index)=>({id:imageId,project_id:projectId,state:'completed',created_at:'2026-11-21T20:45:27Z',ordinal:index+1,batch_id:batch.batchId,batch_position:index+1})));
-    return route.fulfill({json:{images}});
+    const before=new URL(request.url()).searchParams.get('beforeOrdinal');
+    return route.fulfill({json:{images:before?images.filter(item=>item.ordinal<Number(before)):images}});
    }
    if(path.endsWith('/signals'))return body?.action==='selected'?route.fulfill({status:201,json:{signal:{...body,createdAt:'2026-11-21T20:45:27Z'}}}):route.fulfill({json:{signals:[]}});
    if(path==='/api/studio/chat')return route.fulfill({status:202,json:{status:'completed',text:'Pedido recebido pelo chat de teste.'}});
@@ -154,11 +186,12 @@ test('um único lote abre seleção fora de inert, pausa no timer sem segunda ro
    if(path.endsWith('/intent/epoch'))return route.fulfill({json:{epoch:0}});
    if(path.endsWith('/intent'))return route.fulfill({json:{status:'created',epoch:body.expectedEpoch+1}});
    if(path.endsWith('/intent/revoke')){
-    if(composerEntry)await revocation.promise;
+    if(entry==='composer')await revocation.promise;
     return route.fulfill({json:{status:'revoked',epoch:2,revocationEpoch:2}});
    }
    if(path.endsWith('/plan')){
-    const plan=validateExplorationPlan({version:1,items:[1,2,3].map(position=>({position,creativePrompt:`caminho ${position}`,composition:`composição ${position}`,contrast:`contraste ${position}`,differenceFromOthers:`diferença ${position}`}))},body.context);
+    const envelope=visualEntry?{version:2,referenceIds:body.visualInput.entries.map(entry=>entry.id)}:{version:1};
+    const plan=validateExplorationPlan({...envelope,items:[1,2,3].map(position=>({position,creativePrompt:`caminho ${position}`,composition:`composição ${position}`,contrast:`contraste ${position}`,differenceFromOthers:`diferença ${position}`}))},body.context,body.visualInput);
     return route.fulfill({json:{status:'completed',retryAutomatically:false,requestId:body.requestId,batchId:body.batchId,plan,planBinding:'synthetic-proof'}});
    }
    if(path.endsWith('/execute')){
@@ -178,7 +211,16 @@ test('um único lote abre seleção fora de inert, pausa no timer sem segunda ro
   });
   const catalog=await mockPostCatalog(page);
 
-  await page.goto(`${origin}/${basename(fixture)}`);
+  await page.goto(origin+'/'+basename(fixture)+(visualEntry?'?visual':''));
+  if(visualEntry){
+   await t.test('começa só com uma imagem, envia o gesto e a distância e usa a segunda proposta confirmada',async()=>{
+    confirmedSlots=3;
+    await visualPost(page,calls,png,secondImage);
+    assert.deepEqual(errors,[]);
+   });
+   await context.close();
+   continue;
+  }
   if(composerEntry){
    await page.getByLabel('Nome do projeto',{exact:true}).fill('Teste de propostas 21-11');
    await page.getByRole('button',{name:'Criar projeto e continuar',exact:true}).click();
@@ -387,3 +429,75 @@ test('um único lote abre seleção fora de inert, pausa no timer sem segunda ro
   await context.close();
  }
 });
+
+async function visualPost(page,calls,upload,secondImage){
+ await page.getByRole('button',{name:'Começar com imagens',exact:true}).click();
+ const composer=page.getByRole('dialog',{name:'Referências deste post',exact:true});
+ const [picker]=await Promise.all([
+  page.waitForEvent('filechooser'),
+  composer.getByRole('button',{name:'Enviar imagem',exact:true}).click(),
+ ]);
+ await picker.setFiles({name:'gesto.png',mimeType:'image/png',buffer:upload});
+ await composer.getByRole('button',{name:'Mostrar o processo',exact:true}).click();
+ await composer.getByRole('combobox',{name:'Manter da referência 1',exact:true}).selectOption('gesture');
+ const distance=composer.getByRole('button',{name:'Distância',exact:true});
+ await distance.click();
+ await composer.getByRole('button',{name:'Ângulo',exact:true}).press('Enter');
+ assert.equal(await distance.getAttribute('aria-pressed'),'false');
+ await composer.getByRole('button',{name:'Desfazer escolha',exact:true}).press('Space');
+ assert.equal(await distance.getAttribute('aria-pressed'),'true');
+ await composer.getByRole('button',{name:'Propostas do Compor',exact:true}).click();
+ const sentTo=endpoint=>calls.filter(call=>call.path.endsWith(endpoint)&&call.method==='POST');
+ for(const endpoint of ['/intent','/plan','/execute','/chat'])assert.equal(sentTo(endpoint).length,0);
+ await page.getByRole('button',{name:'Pedir 3 propostas',exact:true}).click();
+ const use=page.getByRole('button',{name:/^Usar esta/});
+ try{await use.nth(2).waitFor();}
+ catch(error){
+  throw Error(JSON.stringify({status:await page.getByRole('status').allTextContents(),calls:calls.map(({path,body})=>[path,body?.op])}),{cause:error});
+ }
+ const plan=sentTo('/plan').find(call=>call.body.op==='submit').body;
+ const batch=sentTo('/execute')[0].body;
+ const origin=plan.visualInput.entries[0];
+ assert.equal(plan.visualInput.version,2);
+ assert.equal(origin.inputOrigin,'local-upload');
+ assert.equal(origin.original.sha256,createHash('sha256').update(upload).digest('hex'));
+ assert.equal(sentTo('/intent')[0].body.authorityRequestId,plan.requestId);
+ assert.deepEqual([plan.context.idea,plan.context.offer,plan.context.direction],['','','']);
+ assert.deepEqual(plan.context.visualChoice,{version:3,intent:'process',textMode:'none',vary:'distance',sources:[{id:origin.id,aspect:'gesture'}]});
+ assert.deepEqual(batch.context,plan.context);
+ assert.deepEqual(batch.referenceImages,plan.referenceImages);
+ assert.deepEqual(batch.plan.referenceIds,[origin.id]);
+ assert.equal(new Set(batch.plan.items.map(item=>item.prompt)).size,3);
+ await page.locator('figure').filter({has:page.getByRole('checkbox',{name:'Escolher imagem 2',exact:true})}).getByRole('button',{name:'Usar esta',exact:true}).click();
+ await composer.waitFor({state:'hidden'});
+ const artwork=page.getByRole('img',{name:'Arte integral da versão selecionada',exact:true});
+ await artwork.waitFor({state:'visible'});
+ const pixel=await artwork.evaluate(async image=>{
+  await image.decode();
+  const canvas=document.createElement('canvas');
+  canvas.width=canvas.height=1;
+  const context=canvas.getContext('2d');
+  context.drawImage(image,0,0);
+  return Array.from(context.getImageData(0,0,1,1).data);
+ });
+ assert.deepEqual(pixel,[29,78,216,255]);
+ const {creation,bytes}=await page.evaluate(async({scope,pieceId})=>{
+  const read=request=>new Promise((resolve,reject)=>{request.onsuccess=()=>resolve(request.result);request.onerror=()=>reject(request.error);});
+  const db=await read(indexedDB.open('compor-studio-v1'));
+  try{
+   const {state}=await read(db.transaction('states').objectStore('states').get(scope));
+   const creation=state.drafts.find(draft=>draft.pieceId===pieceId)?.creationContext;
+   if(!creation?.explorationSource)throw Error('draft provenance missing');
+   const key=JSON.stringify([scope,pieceId,0,'base']);
+   const asset=await read(db.transaction('draftAssets').objectStore('draftAssets').get(key));
+   return {creation,bytes:Array.from(new Uint8Array(await asset.file.arrayBuffer()))};
+  }finally{db.close();}
+ },{scope:JSON.stringify([userId,projectId]),pieceId:batch.conversationId});
+ assert.deepEqual(creation.explorationSource,{projectId,conversationId:batch.conversationId,imageId:batch.imageIds[1],ordinal:2});
+ assert.deepEqual(creation.references.map(reference=>reference.id),[origin.id]);
+ assert.deepEqual(Buffer.from(bytes),secondImage);
+ assert.equal(sentTo('/intent').length,1);
+ assert.equal(sentTo('/plan').filter(call=>call.body.op==='submit').length,1);
+ assert.equal(sentTo('/execute').length,1);
+ assert.equal(sentTo('/chat').length,0);
+}

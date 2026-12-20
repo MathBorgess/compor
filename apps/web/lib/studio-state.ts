@@ -1,12 +1,12 @@
 import {isUuidText as uuid} from '@compor/agents-api/uuid-text';
-import {referenceSourceSchema,studioStateSchema, type StudioState, type StudioDraft, type PieceContent, type PieceFrame, type PostFormat, type BrandVoice, type CreativeField, type Approval, type DraftContext, type StudioReference, type StudioMark, type AdjustmentContext, type Adjustment, type AdjustmentResult, type ActionResult, type ActionReceipt, type StudioMessage, type StudioEvent, type CreativeCriterion, type CreativeDecision, type Persona, type Brief, type RequestStatus} from './studio-domain.ts';
+import {pieceContentSchema,referenceSourceSchema,studioStateSchema, type StudioState, type StudioDraft, type PieceContent, type PieceFrame, type PostFormat, type BrandVoice, type CreativeField, type Approval, type DraftContext, type StudioReference, type StudioMark, type AdjustmentContext, type Adjustment, type AdjustmentResult, type ActionResult, type ActionReceipt, type StudioMessage, type StudioEvent, type CreativeCriterion, type CreativeDecision, type Persona, type Brief, type RequestStatus} from './studio-domain.ts';
 export type * from './studio-domain.ts';
 import { parseDirection, proposeCriterion, decideCriterion } from './studio-direction.ts';
-import {conversationDirection,effectiveReferences,emptyPostSettings,postContext,validatePostSettings} from './studio-post-projection.ts';
+import {conversationDirection,effectiveReferences,emptyPostSettings,postContext,validatePostSettings,reconcileVisualChoices} from './studio-post-projection.ts';
 import { audienceResolution } from './studio-context.ts';
 import { clampFrameCount, postFormatOption, resizeFrames } from './studio-post-formats.ts';
 import {carouselPlanJson} from './carousel-plan-json.ts';
-import {carouselMatchesFrames,carouselPlanSchema,carouselRenderSchema,type CarouselPlan,type CarouselRender} from './studio-carousel-contract.ts';
+import {carouselPlanSchema,carouselRenderSchema,type CarouselPlan,type CarouselRender} from './studio-carousel-contract.ts';
 import type {FramePlanInput} from '@compor/agents-api/studio-chat-tools';
 export const STUDIO_SCHEMA_VERSION = 4;
 export const REFERENCE_SELECTION_EVENT = 'A seleção de referências ficou estável.';
@@ -18,19 +18,32 @@ export class StudioStateError extends Error {
 }
 function fail(): never { throw new StudioStateError(); }
 const plain = (value: unknown): value is Record<string,unknown> => value !== null && typeof value === 'object' && !Array.isArray(value) && Object.getPrototypeOf(value) === Object.prototype;
-const keys = (value: unknown, required: string[], optional: string[] = []) => plain(value) && required.every(key => Object.hasOwn(value, key)) && Object.keys(value).every(key => required.includes(key) || optional.includes(key));
+const keys = (value: unknown, required: readonly string[], optional: readonly string[] = []) => plain(value) && required.every(key => Object.hasOwn(value, key)) && Object.keys(value).every(key => required.includes(key) || optional.includes(key));
 const integer = (value: unknown, min = 0): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value >= min;
 const text = (value: unknown, max: number, empty = true): value is string => typeof value === 'string' && value.length <= max && (empty || value.trim().length > 0) && !/sk-[A-Za-z0-9_-]{20,}/.test(value);
 const iso = (value: unknown): value is string => typeof value === 'string' && value.length <= 32 && Number.isFinite(Date.parse(value)) && new Date(value).toISOString() === value;
 const unique = <T>(items: T[], by: (item:T)=>unknown = item => item && typeof item === "object" && "id" in item ? item.id : undefined) => new Set(items.map(by)).size === items.length;
-const frameValid = (frame: PieceFrame, total: number) => keys(frame, ['id','position','role','headline','body','visualCue','assetId']) && uuid(frame.id) && integer(frame.position, 1) && frame.position <= total && text(frame.role, 80) && !/[\u0000-\u001f\u007f]/.test(frame.role) && text(frame.headline, 500) && !/[\u0000-\u0009\u000b-\u001f\u007f]/.test(frame.headline) && text(frame.body, 1000) && !/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(frame.body) && text(frame.visualCue, 500) && !/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(frame.visualCue) && (frame.assetId === null || uuid(frame.assetId));
-const contentValid = (value: PieceContent) => keys(value, ['headline','price','date','caption','captionOrigin'], ['fields','format','visualInvariants','frames','carouselPlan','carouselRender']) && text(value.headline, 500) && text(value.price, 100) && text(value.date, 100) && text(value.caption, 4000) && ['user','agent'].includes(value.captionOrigin) && (value.fields === undefined || Array.isArray(value.fields) && value.fields.length <= 20 && new Set(value.fields.map(field=>field.id.toLowerCase())).size===value.fields.length && value.fields.every(field=>keys(field,['id','label','value','origin']) && uuid(field.id) && text(field.label,80,false) && text(field.value,500) && !/[\u0000-\u001f\u007f]/.test(field.label+field.value) && ['user','agent'].includes(field.origin))) && (value.format === undefined || ['single','carousel','collection','story'].includes(value.format)) && (value.visualInvariants === undefined || text(value.visualInvariants, 1000) && !/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(value.visualInvariants)) && (value.frames === undefined || (value.format === 'carousel' || value.format === 'collection') && Array.isArray(value.frames) && value.frames.length >= 2 && value.frames.length <= 10 && new Set(value.frames.map(frame => frame.id.toLowerCase())).size === value.frames.length && new Set(value.frames.map(frame => frame.position)).size === value.frames.length && value.frames.every(frame => frameValid(frame, value.frames!.length)))
-  && (value.carouselPlan===undefined || carouselPlanSchema.safeParse(value.carouselPlan).success)
-  && (value.carouselRender===undefined || carouselRenderSchema.safeParse(value.carouselRender).success)
-  && carouselMatchesFrames(value);
-export const sameCreativeFields = (left: CreativeField[] | undefined, right: CreativeField[] | undefined) => left === undefined ? right === undefined : right !== undefined && left.length === right.length && left.every((field,index)=>{const other=right[index];return !!other && (['id','label','value','origin'] as const).every(key=>field[key]===other[key]);});
-export const samePieceFrames = (left: PieceFrame[] | undefined, right: PieceFrame[] | undefined) => left === undefined ? right === undefined : right !== undefined && left.length === right.length && left.every((frame,index)=>{const other=right[index];return !!other && (['id','position','role','headline','body','visualCue','assetId'] as const).every(key=>frame[key]===other[key]);});
-export const samePieceContent = (left: PieceContent, right: PieceContent) => contentValid(left) && contentValid(right) && (['headline','price','date','caption','captionOrigin'] as const).every(key=>left[key]===right[key]) && left.format === right.format && left.visualInvariants === right.visualInvariants && sameCreativeFields(left.fields,right.fields) && samePieceFrames(left.frames,right.frames)
+const fieldKeys=['id','label','value','origin'] as const;
+const frameKeys=['id','position','role','headline','body','visualCue','assetId'] as const;
+const contentKeys=['headline','price','date','caption','captionOrigin'] as const;
+
+// The nested state schema already checked fields, frames and carousel links.
+// These limits and the multi-frame format constraint are local to the studio.
+const contentRules = (value: PieceContent) => text(value.headline,500) && text(value.price,100) &&
+  text(value.date,100) && text(value.caption,4000) &&
+  (value.frames===undefined || value.format==='carousel' || value.format==='collection');
+
+// A version or comparison can also arrive before parsing a complete state.
+// Keep the plain-object and own-property checks on those raw inputs.
+const contentValid = (value: PieceContent) =>
+  keys(value,contentKeys,['fields','format','visualInvariants','frames','carouselPlan','carouselRender']) &&
+  pieceContentSchema.safeParse(value).success && contentRules(value) &&
+  (!value.fields || value.fields.every(field=>keys(field,fieldKeys))) &&
+  (!value.frames || value.frames.every(frame=>keys(frame,frameKeys)));
+
+export const sameCreativeFields = (left: CreativeField[] | undefined, right: CreativeField[] | undefined) => left === undefined ? right === undefined : right !== undefined && left.length === right.length && left.every((field,index)=>{const other=right[index];return !!other && fieldKeys.every(key=>field[key]===other[key]);});
+export const samePieceFrames = (left: PieceFrame[] | undefined, right: PieceFrame[] | undefined) => left === undefined ? right === undefined : right !== undefined && left.length === right.length && left.every((frame,index)=>{const other=right[index];return !!other && frameKeys.every(key=>frame[key]===other[key]);});
+export const samePieceContent = (left: PieceContent, right: PieceContent) => contentValid(left) && contentValid(right) && contentKeys.every(key=>left[key]===right[key]) && left.format === right.format && left.visualInvariants === right.visualInvariants && sameCreativeFields(left.fields,right.fields) && samePieceFrames(left.frames,right.frames)
   && carouselPlanJson(left.carouselPlan)===carouselPlanJson(right.carouselPlan)
   && carouselPlanJson(left.carouselRender)===carouselPlanJson(right.carouselRender);
 const sameContent = samePieceContent;
@@ -40,6 +53,9 @@ const sameDraft = (a: Partial<Pick<StudioDraft,"pieceId"|"baseVersion">>, b: Par
 const contextValid = (value: DraftContext) => uuid(value.pieceId) && integer(value.baseVersion) && integer(value.expectedLatestVersion) && value.baseVersion <= value.expectedLatestVersion;
 const referenceValid = (value: StudioReference) => (!value.source || referenceSourceSchema.safeParse(value.source).success) && uuid(value.id) && text(value.name, 200, false) && ['image/png','image/jpeg'].includes(value.mime) && integer(value.size, 1) && value.size <= STUDIO_LIMITS.referenceBytes && integer(value.width, 1) && integer(value.height, 1) && value.width * value.height <= 40_000_000;
 const referenceInProject = (value: StudioReference, projectId: string) => referenceValid(value) && (!value.source || !('kind' in value.source) || value.source.kind !== 'generated' || value.source.projectId === projectId);
+const referencesValid = (items: StudioReference[], projectId: string) => items.length<=STUDIO_LIMITS.references &&
+  unique(items) && items.every(item=>referenceInProject(item,projectId)) &&
+  items.reduce((sum,item)=>sum+item.size,0)<=STUDIO_LIMITS.referenceTotalBytes;
 const markValid = (value: StudioMark) => uuid(value.id) && uuid(value.pieceId) && integer(value.baseVersion) && text(value.note, 2000) && (value.frameId === undefined || uuid(value.frameId)) && (value.kind === 'area' ? (['x','y','width','height'] as const).every(key => Number.isFinite(value[key]) && value[key] >= 0 && value[key] <= 1) && value.width > 0 && value.height > 0 && value.x + value.width <= 1.000000001 && value.y + value.height <= 1.000000001 : value.kind === 'element' && text(value.elementId, 100, false));
 const freeze = <T>(value: T): T => { if (value && typeof value === 'object') { Object.values(value).forEach(freeze); Object.freeze(value); } return value; };
 const clone = <T>(value: T): T => structuredClone(value);
@@ -63,17 +79,28 @@ export function parseStudioState(input: unknown): StudioState {
   const persona = value.persona;
   if (!text(persona.audience,4000) || !(['situation','need'] as const).every(key => text(persona[key], 2000)) || !text(persona.culturalReferences, 4000) || persona.claims.length > 100 || !unique(persona.claims) || !persona.claims.every(item => uuid(item.id) && text(item.text, 2000) && text(item.source, 2000))) fail();
   for (const field of ['drafts','messages','marks','references','adjustments','events'] as const) if (value[field].length > STUDIO_LIMITS[field]) fail();
-  if (!value.drafts.every(item => contextValid({pieceId:item.pieceId,baseVersion:item.baseVersion,expectedLatestVersion:item.expectedLatestVersion}) && contentValid(item.content) && approvalForBase(item.approval,item.baseVersion) && (!item.creationContext || unique(item.creationContext.references)&&item.creationContext.references.every(reference=>referenceInProject(reference,value.projectId))&&item.creationContext.references.reduce((sum,reference)=>sum+reference.size,0)<=STUDIO_LIMITS.referenceTotalBytes)) || !unique(value.drafts, item => `${item.pieceId}:${item.baseVersion}`)) fail();
+  if (!value.drafts.every(item => contextValid(item) && contentRules(item.content) &&
+    approvalForBase(item.approval,item.baseVersion) &&
+    (!item.creationContext || referencesValid(item.creationContext.references,value.projectId))) ||
+    !unique(value.drafts, item => `${item.pieceId}:${item.baseVersion}`)) fail();
   if (value.selection !== null && (!value.drafts.some(item => sameDraft(item, value.selection??{})))) fail();
   if(value.selection&&value.posts[value.selection.pieceId]?.deleted)fail();
   if(value.workflow.pendingPost&&value.drafts.some(draft=>draft.pieceId===value.workflow.pendingPost?.pieceId))fail();
   if(value.workflow.referencePieceId!==null&&!value.drafts.some(item=>item.pieceId===value.workflow.referencePieceId&&item.baseVersion===0))fail();
   if (!unique(value.messages) || !value.messages.every(item => uuid(item.id) && (item.role!=='system'||item.text===REFERENCE_SELECTION_EVENT) && text(item.text, 16_000) && iso(item.createdAt) && (item.context === null || contextValid(item.context)))) fail();
   if (!unique(value.marks) || !value.marks.every(markValid) || !value.marks.every(mark => value.drafts.some(draft => sameDraft(draft, mark)))) fail();
-  if (!unique(value.references) || !value.references.every(reference => referenceInProject(reference, value.projectId)) || value.references.reduce((sum, item) => sum + item.size, 0) > STUDIO_LIMITS.referenceTotalBytes) fail();
+  if (!referencesValid(value.references,value.projectId)) fail();
   if (!validatePostSettings(value)) fail();
-  if(Object.keys(value.workflow.latestExplorations??{}).some(scope=>scope!=='references'&&!value.drafts.some(draft=>draft.pieceId===scope)))fail();
-  if(Object.values(value.workflow.latestExplorations??{}).some(candidate=>candidate.creationContext&&(!unique(candidate.creationContext.references)||!candidate.creationContext.references.every(reference=>referenceInProject(reference,value.projectId))||candidate.creationContext.references.reduce((sum,reference)=>sum+reference.size,0)>STUDIO_LIMITS.referenceTotalBytes||candidate.creationContext.explorationSource?.projectId!==undefined&&candidate.creationContext.explorationSource.projectId!==value.projectId)))fail();
+  const {latestExplorations={},explorationSelections={},visualChoices={}}=value.workflow;
+  for(const scope of [...Object.keys(latestExplorations),...Object.keys(explorationSelections),...Object.keys(visualChoices)]){
+    if(scope!=='references'&&!value.drafts.some(draft=>draft.pieceId===scope))fail();
+  }
+  for(const candidate of [...Object.values(latestExplorations),...Object.values(explorationSelections).flatMap(item=>[item.preferred,...item.previous])]){
+    const context=candidate?.creationContext;
+    if(context&&(!referencesValid(context.references,value.projectId)||
+      context.explorationSource&&context.explorationSource.projectId!==value.projectId))fail();
+  }
+  reconcileVisualChoices(value);
   if(value.drafts.some(draft=>draft.creationContext?.explorationSource&&(draft.creationContext.explorationSource.projectId!==value.projectId||draft.creationContext.explorationSource.conversationId!=='references'&&draft.creationContext.explorationSource.conversationId!==draft.pieceId)))fail();
   if (!unique(value.adjustments) || !value.adjustments.every(item => adjustmentValid(item,value))) fail();
   if (!unique(value.events) || !value.events.every((item,index) => uuid(item.id) && (item.requestId === null || uuid(item.requestId) && value.adjustments.some(request=>request.id===item.requestId)) && item.sequence === index + 1)) fail();
@@ -97,7 +124,7 @@ function adjustmentValid(item: Adjustment,state: StudioState) {
   if(!Object.hasOwn(item.result,'text'))return true;
   return state.messages.some(message=>message.id===item.result?.messageId&&message.role==='assistant'&&message.text===item.result?.text&&sameDraft(message.context??{},item.context)&&message.context?.expectedLatestVersion===item.context.expectedLatestVersion);
 }
-function adjustmentContextValid(value: AdjustmentContext, projectId: string) { return (!Object.hasOwn(value,'direction') || Boolean(parseDirection(value.direction))) && value.projectId === projectId && contextValid({pieceId:value.pieceId,baseVersion:value.baseVersion,expectedLatestVersion:value.expectedLatestVersion}) && text(value.instruction, 4000, false) && value.marks.length <= 200 && unique(value.marks) && value.marks.every(mark => markValid(mark) && sameDraft(mark, value)) && value.references.length <= 20 && unique(value.references) && value.references.every(reference => referenceInProject(reference,projectId)) && value.references.reduce((sum,item)=>sum+item.size,0)<=STUDIO_LIMITS.referenceTotalBytes && approvalForBase(value.approval,value.baseVersion); }
+function adjustmentContextValid(value: AdjustmentContext, projectId: string) { return (!Object.hasOwn(value,'direction') || Boolean(parseDirection(value.direction))) && value.projectId === projectId && contextValid({pieceId:value.pieceId,baseVersion:value.baseVersion,expectedLatestVersion:value.expectedLatestVersion}) && text(value.instruction, 4000, false) && value.marks.length <= 200 && unique(value.marks) && value.marks.every(mark => markValid(mark) && sameDraft(mark, value)) && referencesValid(value.references,projectId) && approvalForBase(value.approval,value.baseVersion); }
 export function changeStudioState(state: StudioState, action: (state: StudioState)=>void) { const next = clone(parseStudioState(state)); action(next); if(next.selection)next.workflow.selections[next.selection.pieceId]=next.selection.baseVersion; next.revision++; return parseStudioState(next); }
 function current(state: StudioState) { const draft = state.drafts.find(item => state.selection && sameDraft(item, state.selection)); if (!draft) throw new StudioStateError('studio_no_selection'); return draft; }
 function event(state: StudioState, type: StudioEvent["type"], requestId: string|null, id: string) { if (!uuid(id)) fail(); if (state.events.length >= STUDIO_LIMITS.events) throw new StudioStateError('studio_state_limit'); state.events.push({id,type,requestId,sequence:state.events.length + 1}); }
@@ -271,7 +298,18 @@ export const updatePersona = (state: StudioState, patch: Partial<Persona>) => ch
 export const updateOfferFacts = (state: StudioState, facts: NonNullable<StudioState['offerFacts']>) => changeStudioState(state,next=>{next.offerFacts=clone(facts);});
 export const addCreativeCriterion = (state: StudioState, criterion: CreativeCriterion) => changeStudioState(state, next => { next.direction=proposeCriterion(next.direction,criterion); });
 export const recordCreativeDecision = (state: StudioState, decision: CreativeDecision) => changeStudioState(state, next => { next.direction=decideCriterion(next.direction,decision); });
-export function createPost(state: StudioState, {pieceId}: {pieceId:string}) { parseStudioState(state); if(!uuid(pieceId))fail();if(state.drafts.some(item=>item.pieceId===pieceId))return state;return changeStudioState(state, next => { next.drafts.push({pieceId,baseVersion:0,expectedLatestVersion:0,content:blankContent(),dirty:false,approval:noApproval()}); next.selection={pieceId,baseVersion:0}; }); }
+export function createPost(state: StudioState, {pieceId}: {pieceId:string}) {
+  parseStudioState(state);
+  if(!uuid(pieceId))fail();
+  if(state.drafts.some(item=>item.pieceId===pieceId))return state;
+  return changeStudioState(state,next=>{
+    next.drafts.push({pieceId,baseVersion:0,expectedLatestVersion:0,content:blankContent(),dirty:false,approval:noApproval()});
+    next.selection={pieceId,baseVersion:0};
+    const choices=next.workflow.visualChoices;
+    const current=choices?.references?.at(-1);
+    if(choices&&current&&next.workflow.referenceHandoff==='references')choices[pieceId]=[null,clone(current)];
+  });
+}
 export function selectVersion(state: StudioState, {pieceId,version,latestVersion,content,approval = noApproval()}: {pieceId:string;version:number;latestVersion:number;content:PieceContent;approval?:Approval}) {
   return changeStudioState(state, next => {
     if (!contextValid({pieceId,baseVersion:version,expectedLatestVersion:latestVersion}) || !contentValid(content) || !approvalForBase(approval,version)) fail();

@@ -4,7 +4,7 @@ import type {ExplorationProgress} from './use-exploration-loop';
 import styles from './first-post-references.module.css';
 type Props={
   projectWide:boolean;onScope?:(projectWide:boolean)=>void;
-  embedded?:boolean;
+  embedded?:boolean;visualReady?:boolean;
   entry?:'preparation'|'project'|'post';projectTitle?:string;selectionCount?:number;selectionWaiting?:boolean;needsResponse?:boolean;
   selection:ReactNode;search:ReactNode|((sourceControl:ReactNode)=>ReactNode);proposals:ReactNode;conversation:ReactNode;
   onUpload:(files:File[])=>void;uploadDisabled?:boolean;uploadStatus?:string;
@@ -27,7 +27,7 @@ function ProposalProgress({progress}:{progress:ExplorationProgress}) {
     <p role="timer" aria-live="off" aria-label="Tempo de espera da imagem">Tempo de espera: {duration}</p>
   </div>;
 }
-export default function ReferencePanel({projectWide,onScope,embedded=false,entry='post',projectTitle,selectionCount=0,selectionWaiting=false,needsResponse=false,selection,search,proposals,conversation,onUpload,uploadDisabled=false,uploadStatus,onAddLink,onBack,onContinue,continueLabel,continueDisabled=false,onRequestProposals,proposalsDisabled=false,proposalsRunning=false,proposalsLocked=false,selectionStatus,recovery,proposalDisclosure,proposalBlock,onPauseProposals,proposalStatus,proposalPhase='idle',proposalProgress}:Props) {
+export default function ReferencePanel({projectWide,onScope,embedded=false,visualReady,entry='post',projectTitle,selectionCount=0,selectionWaiting=false,needsResponse=false,selection,search,proposals,conversation,onUpload,uploadDisabled=false,uploadStatus,onAddLink,onBack,onContinue,continueLabel,continueDisabled=false,onRequestProposals,proposalsDisabled=false,proposalsRunning=false,proposalsLocked=false,selectionStatus,recovery,proposalDisclosure,proposalBlock,onPauseProposals,proposalStatus,proposalPhase='idle',proposalProgress}:Props) {
   const [source,setSource]=useState<Source|'menu'>(()=>embedded?'menu':'search'),[surface,setSurface]=useState<'gallery'|'conversation'>('gallery'),[selectionOpen,setSelectionOpen]=useState(false);
   const [searchOpened,setSearchOpened]=useState(!embedded);
   const [proposalsOpened,setProposalsOpened]=useState(!embedded);
@@ -60,7 +60,7 @@ export default function ReferencePanel({projectWide,onScope,embedded=false,entry
   const visibleProposalStatus=proposalStatus||(proposalsLocked?'Preparando três propostas…':undefined);
   const sourceControl=embedded?null:<label className="reference-source-control">Fonte<select aria-label="Fonte" name="source" aria-controls={sourceId} value={source} onChange={event=>openSource(event.target.value as Source)}><option value="search">Pinterest</option><option value="upload">Seus envios</option><option value="compor">Propostas do Compor</option></select></label>;
   const requestProposals=<button type="button" className="studio-button-secondary" disabled={proposalsDisabled||selectionLocked} aria-describedby={proposalBlock||proposalDisclosure?proposalHelpId:undefined} onClick={()=>{openSource('compor');onRequestProposals?.();}}>Pedir 3 propostas</button>;
-  const showProposalHelp=!embedded||source==='compor';
+  const showProposalHelp=!embedded||source==='compor'||visualReady;
   return <section className={embedded?`reference-workbench ${styles.embedded}`:'reference-workbench reference-step'} data-source={source} data-surface={surface} data-phase={proposalPhase} data-selection-phase={selectionWaiting?'stabilizing':'idle'} aria-busy={continueDisabled} aria-labelledby={embedded?undefined:headingId} aria-label={embedded?'Explorar referências':undefined}>
     {!embedded&&entry==='preparation'&&<nav className="reference-preparation-steps" aria-label="Preparação do projeto"><ol><li>Contexto concluído</li><li>IA revisada</li><li aria-current="step">Referências opcionais</li><li>Pedido</li></ol></nav>}
     {!embedded&&<header className="reference-workbench-heading">
@@ -109,6 +109,7 @@ export default function ReferencePanel({projectWide,onScope,embedded=false,entry
         {embedded?<div inert={selectionLocked}>{selectionStatus}</div>:selectionStatus}
         {showProposalHelp&&proposalBlock&&<div className="reference-workbench-block"><p id={proposalHelpId} role="status">{proposalBlock.message}</p>{proposalBlock.action&&<button type="button" className="studio-button-secondary" onClick={proposalBlock.action.run}>{proposalBlock.action.label}</button>}</div>}
         {showProposalHelp&&!proposalBlock&&proposalDisclosure&&<div id={proposalHelpId} className="reference-upload-help">{proposalDisclosure}</div>}
+        {embedded&&visualReady&&requestProposals}
         {uploadStatus&&<p role="status" className="reference-upload-feedback">{uploadStatus}</p>}
         {recovery}
         <div className="guided-reference-source reference-workbench-source" id={sourceId}>
@@ -120,7 +121,7 @@ export default function ReferencePanel({projectWide,onScope,embedded=false,entry
           </div>
           <div hidden={source!=='compor'} aria-busy={!embedded&&proposalPhase==='generating'}>
             {sourceControl}
-            {embedded&&requestProposals}
+            {embedded&&!visualReady&&requestProposals}
             {proposalsOpened&&proposals}
           </div>
         </div>
