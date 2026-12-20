@@ -42,6 +42,10 @@ Repetir por uso aplicável, incluindo objeto, convite sem produto, oferta em por
 - A verificação local da lista atômica aceitou os 59 arquivos. A aplicação remota autorizada usou uma única transação no editor SQL do projeto validado. O histórico anterior tinha 58 linhas e terminava em `20261219000058`. O procedimento verificou o histórico, o bloqueio de publicação livre, as travas e a ausência das duas funções. Executou os seis comandos da migração, conferiu as permissões e gravou os comandos originais no histórico. A releitura encontrou 59 versões coincidentes, as duas funções restritas e o bloqueio livre. A verificação de presença no Vault consultou metadados, sem ler valores.
 - O arquivo em `f6eaeb7` tem SHA-256 `7a3162b9285ba4a0f6119233ed6dfae474433e510a826e221e98868f5bc4319d`. O histórico ordenado de versões, nomes e comandos após a aplicação teve SHA-256 `fa278769e73564151e4ff4509ce6884d308ce8f7e8689ea58432a2e967e81bf0`. O deploy pode ficar retido enquanto o arquivo estiver ausente de `main`. Toda migração inédita deve ordenar depois dessa versão. Nunca renumerar o arquivo já aplicado.
 
+### Coordenação com a SCRUM-87
+
+Na revisão `bfc1a21` do PR #182, a equipe renumerou as duas migrações inéditas e acrescentou uma terceira. As versões são `20261220100000`, `20261220100100` e `20261220100200`. Em um diretório temporário, o validador de entradas do runner aceitou a lista combinada de 62 migrações. As 59 primeiras coincidiram byte a byte com esta branch. A checagem não executou as três migrações da SCRUM-87. O manifesto e o teste de inventário precisam ser conciliados ao integrar as branches.
+
 ## Bundle e fronteiras do cliente
 
 Capturas no Next 16.4.6, em `apps/web`, com `npx --no-install next analyze --output --snapshot NOME` e `npx --no-install next analyze export --snapshot NOME | gzip`, conferindo o status da pipeline. As exportações locais foram `before.jsonl.gz`, `ui.jsonl.gz` e `studio.jsonl.gz`. O recorte do grafo v1 cobre 56 rotas. Soma de `compressed_size` para partes JS de `[client-fs]`, uma vez por par de arquivo emitido e fonte. O gate mede os arquivos de produção gzip de forma independente.
