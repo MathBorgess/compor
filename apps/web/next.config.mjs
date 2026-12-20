@@ -28,6 +28,10 @@ const nextConfig = {
   },
   turbopack: {
     rules: {
+      '*.{ts,tsx}': {
+        condition: { all: ['browser', 'production', { path: /^(?:apps\/web\/)?studio\/[^/]+\.tsx?$/ }] },
+        loaders: ['./build/studio-bindings-loader.cjs'],
+      },
       // Tree-shake the public studio validators together before Turbopack splits modules.
       'schema.ts': {
         condition: { all: ['browser', 'production', { path: /^(?:apps\/web\/)?lib\/schema\.ts$/ }] },
