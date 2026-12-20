@@ -34,7 +34,7 @@ Envios de texto do Estúdio negociam SSE em `POST /api/studio/chat`: o texto pro
 ```text
 apps/
   web/
-    pages/               página do estúdio, documento e 53 entradas HTTP do estúdio
+    pages/               página do estúdio, documento e 54 entradas HTTP do estúdio
     handlers/            implementações HTTP delegadas por Pages API
     studio/              componentes TSX e CSS do estúdio
     lib/                 domínio TS, schemas e adaptadores locais/servidor
@@ -171,6 +171,12 @@ Uma resposta HTTP definitiva do provedor de imagem não fica mais em `unknown`. 
 
 Uma decisão explícita da pessoa pode encerrar administrativamente uma exploração serial incerta de um projeto já excluído. O estado `closed_unknown` libera a espera da conta e conserva o recibo e o resultado incerto. O contrato HTTP serial mantém `unknown` e o mesmo ID fica impedido de iniciar outra geração. Ver [ADR 0070](adr/0070-encerramento-de-exploracao-serial-incerta.md).
 
+### Recuperação e admissão de pedidos
+
+A recuperação de planos paralelos e envios de imagem consulta `POST /api/studio/attempts` com `op=inspect`. A migração 57 identifica resultados por pedido e por lote/intenção com a sessão da pessoa. `op=close_unsubmitted` impede reserva tardia quando o encerramento vence a disputa. A migração 58 permite um novo turno após a imagem comprovadamente salva, mesmo se a conversa ficou esperando uma ação, sob as condições do [ADR 0104](adr/0104-recuperacao-de-tentativas-no-servidor.md). As versões e os arquivos permanecem na origem.
+
+O navegador compara IDs e revisões antes de retirar uma pendência. A consulta de uma imagem armazenada valida e decodifica o PNG da versão original. A retomada de geração é uma ação distinta. O lote acompanha recibos por até 120 s por etapa e preserva a espera visível de 15 s entre lotes. Veja os [cenários e os testes](quality/recuperacao-geracao.md).
+
 ## Revisão e referências de um post
 
 O compositor acompanha o estado do chat ativo e apresenta a espera mesmo com a conversa recolhida. A prévia mostra os títulos do plano em ordem até haver uma capa composta. O plano com composição segue para revisão após a legenda. Se houver uma proposta de imagem pendente, é possível abrir a revisão e voltar ao chat com a mesma tentativa. O envio de outra mensagem aguarda a decisão explícita sobre a proposta. Consultar e navegar preservam o pedido.
@@ -232,6 +238,7 @@ No Ubuntu 24.04, o job de performance configura um perfil AppArmor para o execut
 npm run quality:lint
 npm run quality:typecheck
 npm run quality:test
+npm run quality:generation
 npm run quality:unit
 npm run quality:browser
 npm run check --prefix apps/site

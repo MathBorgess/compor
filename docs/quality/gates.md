@@ -9,6 +9,8 @@ O workflow [Quality](../../.github/workflows/quality.yml) executa em cada pull r
 | Web types and behavior | `web` | TypeScript estrito, Chromium instalado e toda a suíte web aprovada | Navegação, interação e estados do app com fixtures locais |
 | Production performance | `web` | Build Next de produção e todos os limites abaixo aprovados | Entrada `/` sem sessão, servida sem JavaScript pelo proxy, com configuração pública sintética |
 
+O comando [`quality:generation`](recuperacao-geracao.md) integra **Static checks** quando os checks de código são aplicáveis. Ele cobre a jornada com provedor simulado e migrações reais no PGlite, a validação da rota de recuperação e os prazos em relógio virtual. O teste com Supabase local e a disputa em duas conexões são verificações separadas.
+
 As instalações usam `npm ci --ignore-scripts` e lockfiles versionados. Quando `site` está desligada, Static e Performance usam a mesma chave de cache npm, com os lockfiles da raiz e da web. Os passos de instalação da raiz registram timings do npm. Os jobs não recebem secrets e não fazem deploy. O token tem `contents: read`. O Quality gate usa `ubuntu-slim` e recebe também `actions: read`, para ler a duração dos jobs. As Actions usam SHAs fixos. Chromium vem da versão de Playwright fixada no lockfile web. `BROWSER_EXECUTABLE_PATH` aponta para esse executável, e o preflight falha se ele estiver ausente. Os testes de migração recebem o histórico Git completo e um cliente `psql`, sem banco externo.
 
 O job de contratos executa explicitamente os testes offline do parser de migrations, do gerador de baseline e do workflow. Eles ficam em `scripts/tests/` e não são encontrados pelo `unittest discover` de `scripts`; o job usa um venv Python 3.12 e instala os wheels fixados por hash em `scripts/requirements-migration-tests.txt`. Isso não executa a migração nem valida o alvo de produção.
@@ -162,6 +164,7 @@ O orçamento torna visível o custo de novas dependências. Componentes pesados 
 | `npm run quality:test` | Node 24 e Git | Testes do avaliador de orçamento, das áreas, do gate e da estimativa de minutos |
 | `node scripts/quality/changed-areas.mjs BASE HEAD` | Git com os dois commits | Áreas que um PR entre esses commits ligaria |
 | `npm run quality:maintenance` | Instalação da raiz | `quality-results/maintainability/complexity.json` |
+| `npm run quality:generation` | Node 24, instalação da raiz e do web | Geração, recuperação, isolamento e limites de espera |
 | `npm run quality:unit` | Instalação web, dos pacotes `private-images`, `remote-mcp`, `agile-deliberation`, `agents-api` e do protótipo, Python 3, `psql`, `cwebp`/`dwebp` no `PATH` e histórico Git completo | Resultados dos testes de pacotes e migrações |
 | `npm run quality:browser` | Instalação web, `remote-mcp` e `agile-deliberation`, `BROWSER_EXECUTABLE_PATH` definido | Suíte web completa |
 | `npm run quality:build` | Instalação web | Build Next de produção |
