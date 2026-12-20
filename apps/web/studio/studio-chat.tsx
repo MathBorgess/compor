@@ -207,7 +207,7 @@ export default function StudioChat({
   onOpenAttempt,
 }: { state:StudioState;projectRevision?:number;getState:()=>StudioState;change:(update:(state:StudioState)=>StudioState)=>StudioState|null;flush:()=>Promise<unknown>;tools:RefObject<ReturnType<typeof createStudioTools>|null>;hasApiKey:boolean;getApiKey:()=>string;credentialSource?:CredentialSource;credentialEpoch?:number;canUseAI?:boolean;onUseAI?:()=>void;onUseImage:(image:ImageSelection)=>Promise<boolean>;prepareImageVersion?:(context:SaveDraftInput)=>Promise<ActionResult>;loadReference:(id:string)=>Promise<StoredImage|null|undefined>;loadBase?:(context:ImageContext&{frameId?:string})=>Promise<StoredImage|null|undefined>;loadAnchor?:(context:ImageContext,anchorFrameId:string)=>Promise<StoredImage|null|undefined>;activeFrameId?:string|null;externalPrompt?:{text:string;nonce:number}|null;initialMessage?:string;initialPostRequest?:InitialPostRequest;messageDraft?:string;onMessageDraftChange?:(value:string)=>void;connection?:ReactNode;explorationRecovery?:ReactNode;developerMode?:boolean;conversationId?:string;readOnly?:boolean;allowReferenceAnalysis?:boolean;onReferenceWait?:(conversationId:string,waiting:boolean)=>void;onRevealArt?:()=>void;
   onReviewPlan?:()=>void;
-  checkImageMarker?:()=>Promise<boolean>;
+  checkImageMarker?:(newPost?:boolean)=>Promise<boolean>;
   retiredImage?:{id:string;stored:boolean};
   onReadImage?:(image:ImageSelection)=>Promise<boolean>;
   onComposerPhase?:(phase:'running'|'plan'|'image'|'stored'|'saved'|null)=>void;
@@ -1045,9 +1045,10 @@ export default function StudioChat({
     if (referenceAuthorityBlocked || visualUnavailable || readOnly || !text.trim() || !canUseAI || busy || pending || localBlocked || submitLock.current || availability.current.busy || availability.current.pending || availability.current.localBlocked || inspectionLock.current||!credentialIsCurrent()||options.isCurrent?.()===false) return false;
     submitLock.current=true;
     try {
-      if(options.isCurrent&&checkImageMarker&&!await checkImageMarker())return false;
+      if((options.fromComposer||options.isCurrent)&&checkImageMarker&&!await checkImageMarker(options.fromComposer))return false;
       if(checkReferenceAuthority){const allowed=await checkReferenceAuthority();if(!credentialIsCurrent())return false;if(!allowed){setNotice('Consulte a seleção de referências antes de enviar.');return false;}}
       if(!credentialIsCurrent()||availability.current.busy||availability.current.pending||availability.current.localBlocked||availability.current.readOnly||availability.current.visualUnavailable||inspectionLock.current||options.isCurrent?.()===false)return false;
+      if(options.fromComposer&&availability.current.message!==text)return false;
       return await submitLocked(text,options);
     } finally { submitLock.current=false; }
   }

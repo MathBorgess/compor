@@ -531,18 +531,50 @@ for(const origin of [previousProject,project])test(`recuperação de post encerr
  assert.deepEqual(errors,[]);
 });
 
-test('recuperação de post preserva a imagem de outra origem sem impedir novo gesto',testOptions,async t=>{
+for(const waiting of [false,true])test(`recuperação de post preserva a imagem de outra origem sem impedir novo gesto (${waiting?'entrega pendente':'entrega concluída'})`,testOptions,async t=>{
  const {page,button,operations,mark,marker,setEvidence,submissions,imageRequests,errors}=await recoveryStudio(t);
  await mark(previousPost);
  const oldPiece='00000000-0000-4000-8000-000000000077';
- setEvidence({projectId:previousProject,requestId:previousPost,status:'stored',pieceId:oldPiece,version:3,assetId:imageAssetId});
+ setEvidence({projectId:previousProject,requestId:previousPost,status:'stored',pieceId:oldPiece,version:3,assetId:imageAssetId,...(waiting?{deliveryPending:true}:{})});
  await button('Gerar post').click();
  await page.getByText('Pedido de arte recebido na simulação.',{exact:true}).waitFor({state:'attached'});
  assert.equal(await page.evaluate(key=>localStorage.getItem(key),`compor-stored-image:${user}:${previousProject}:${oldPiece}:3`),previousPost);
+ assert.equal(await page.evaluate(key=>localStorage.getItem(key),`compor-image-delivery:${user}:${previousProject}`),waiting?previousPost:null);
  assert.ok(operations.every(call=>call.op==='inspect'));
  assert.equal(submissions.length,1);
  assert.equal(imageRequests.length,1);
  assert.equal(await marker(),null);
+ assert.deepEqual(errors,[]);
+});
+
+test('recuperação de post exibe a imagem com entrega pendente e preserva a consulta na origem',testOptions,async t=>{
+ const {page,button,pieceId,operations,marker,setEvidence,submissions,requests,errors}=await recoveryStudio(t);
+ const lost=page.waitForRequest(request=>new URL(request.url()).pathname==='/api/agent/image');
+ let waiting=true,images=0;
+ await page.route('**/api/agent/image',route=>{images++;return route.abort();});
+ setEvidence(({requestId})=>({projectId:project,requestId,status:'stored',pieceId,version:1,assetId:imageAssetId,...(waiting?{deliveryPending:true}:{})}));
+ await button('Gerar post').click();
+ await lost;
+ await button('Consultar tentativa').click();
+ await page.getByRole('img',{name:'Arte do post',exact:true}).waitFor();
+ await page.getByText(/Imagem salva. A conversa ainda/).waitFor();
+ const id=submissions[0].body.requestId;
+ assert.equal(await marker(),id);
+ assert.equal(await button('Encerrar sem gerar').count(),0);
+ const key=`compor-image-delivery:${user}:${project}`;
+ // A different project has moved the receipt to the source project.
+ await page.evaluate(({imageMarker,id,key})=>{localStorage.setItem(key,id);localStorage.removeItem(imageMarker);},{imageMarker,id,key});
+ await page.reload();
+ await button('Consultar envio anterior').waitFor();
+ await page.getByRole('img',{name:'Arte do post',exact:true}).waitFor();
+ assert.equal(await page.evaluate(key=>localStorage.getItem(key),key),id);
+ waiting=false;
+ await button('Consultar envio anterior').click();
+ await page.waitForFunction(key=>localStorage.getItem(key)===null,key);
+ assert.equal(submissions.length,1);
+ assert.equal(images,1);
+ assert.ok(operations.every(call=>call.op==='inspect'));
+ assert.equal(requests.filter(call=>call.path==='/api/piece-version-images'&&call.method==='POST').length,0);
  assert.deepEqual(errors,[]);
 });
 
@@ -585,7 +617,7 @@ test('recuperação de post preserva a tentativa atual até encerrar sem gerar e
  await page.route('**/api/agent/image',route=>route.abort(),{times:1});
  setEvidence(({requestId})=>({projectId:project,requestId,status:'unsubmitted'}));
  await button('Gerar post').click();
- try{await lost;}catch(error){throw Error(error.message+' '+await page.locator('body').innerText());}
+ try{await lost;}catch(error){throw Error(error.message+' '+await page.locator('body').innerText(),{cause:error});}
  await button('Consultar tentativa').click();
  await button('Encerrar sem gerar').waitFor();
  assert.ok(operations.every(call=>call.op==='inspect'));
@@ -635,7 +667,7 @@ for(const held of [false,true])test(`recuperação de post depois da resposta pe
  await page.route('**/api/agent/image',route=>{images++;return route.abort();});
  setEvidence(({requestId})=>({projectId:project,requestId,status:'stored',pieceId,version:1,assetId:imageAssetId}));
  await button('Gerar post').click();
- try{await lost;}catch(error){throw Error(error.message+' '+await page.locator('body').innerText());}
+ try{await lost;}catch(error){throw Error(error.message+' '+await page.locator('body').innerText(),{cause:error});}
  if(held){
   await button('Consultar tentativa').waitFor();
   await page.route('**/api/agent/image/hold',route=>route.fulfill({json:{

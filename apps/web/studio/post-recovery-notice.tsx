@@ -9,7 +9,7 @@ export default function PostRecoveryNotice({recovery,open}:{recovery:ReturnType<
     {post&&post.status!=='unverified'&&<p>{projectTitle??'Projeto de origem'}{technical?' · Referências do projeto':''}{post.status==='stored'?` · versão ${post.version}`:''}</p>}
     <p role="status">{blocker.error??(
       post?.status==='unsubmitted'?'A imagem anterior ainda não foi enviada. Encerrar impede o envio dessa tentativa e preserva a versão. O chat pode ter gerado custos.':
-      post?.status==='stored'?'A imagem anterior foi salva. Consulte a versão de origem para recuperá-la sem gerar outra.':
+      post?.status==='stored'?'Imagem salva. A conversa ainda não terminou ou não teve o fim confirmado. Consulte o envio antes de gerar neste projeto.':
       post?.status==='active'?'Há uma imagem em processamento na sua conta.':
       'Não foi possível confirmar o envio da imagem anterior. A tentativa continua preservada.'
     )}</p>

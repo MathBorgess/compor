@@ -41,7 +41,7 @@ begin
       -- calls or infer the asset from a version created around the same time.
       select count(*) over () as reservation_count, r.project_id, r.owner_id, r.turn_id,
           r.piece_id, r.piece_version, r.state as reservation_state, e.state, e.asset_id,
-          e.lease_expires_at
+          e.lease_expires_at, e.id as execution_id
         into v_image
         from public.image_tool_reservations r
         left join public.image_tool_executions e on e.reservation_id = r.id and e.owner_id = r.owner_id
@@ -83,6 +83,20 @@ begin
           v_status := 'stored';
           v_post := v_post || jsonb_build_object('pieceId', v_image.piece_id,
             'version', v_image.piece_version, 'assetId', v_image.asset_id);
+          -- The file is readable even when reserve_studio_turn still has to
+          -- refuse a distinct request in this project. Keep that receipt live.
+          if v_turn.state in ('starting', 'running', 'unknown')
+            or (v_turn.state = 'action_required' and (
+              v_turn.attempt_state <> 'started' or exists (
+                select 1 from public.studio_action_submissions s
+                where s.request_id = p_request_id and s.state in ('sending', 'unknown')
+              ) or exists (
+                select 1 from public.image_tool_result_submissions s
+                where s.execution_id = v_image.execution_id and s.state in ('sending', 'unknown')
+              )
+            )) then
+            v_post := v_post || jsonb_build_object('deliveryPending', true);
+          end if;
         elsif v_image.state = 'running' and v_image.lease_expires_at > statement_timestamp() then
           v_status := 'active';
         elsif v_image.state in ('unknown', 'running') or v_image.reservation_state = 'unknown' then

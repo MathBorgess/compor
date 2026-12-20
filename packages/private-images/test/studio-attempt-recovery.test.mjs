@@ -106,10 +106,33 @@ test('recuperação de tentativas com as migrações em ordem', async t => {
     const sent = await db.query("select * from public.claim_image_tool_result_submission($1,$2,$3,1,$4,'sess_one','turn_one','exec_one')",
       [execution.execution_id, origin, piece, attempt]);
     assert.equal(sent.rows[0].state, 'sending');
+    assert.equal((await inspect(origin)).post.deliveryPending, true);
     assert.equal((await nextTurn()).status, 'busy');
     await scalar("public.finish_image_tool_result_submission($1,'unknown')", [sent.rows[0].submission_id]);
     assert.equal((await nextTurn()).status, 'busy');
     assert.equal((await inspect()).post.status, 'stored');
+    assert.equal((await inspect()).post.deliveryPending, true);
+    assert.equal((await scalar('public.reserve_studio_turn($1,$2,$3)', [current, randomUUID(), proof])).status, 'reserved');
+  });
+  await scenario('imagem disponível e conversa em curso ou incerta continuam consultáveis até o fim do turno', async () => {
+    const {execution} = await storedAction();
+    assert.equal((await inspect(origin)).post.deliveryPending, undefined);
+    for (const state of ['running', 'unknown', 'completed']) {
+      assert.equal(await scalar("public.set_studio_turn_state($1,$2,$3,'turn_one')", [origin, request, state]), true);
+      const {post} = await inspect(origin);
+      assert.equal(post.status, 'stored');
+      assert.equal(post.assetId, execution.asset_id);
+      assert.equal(post.deliveryPending, state === 'completed' ? undefined : true);
+      assert.equal((await nextTurn()).status, state === 'completed' ? 'reserved' : 'busy');
+    }
+  });
+  await scenario('uma ação do chat em envio ou incerta também preserva o turno da imagem salva', async () => {
+    await storedAction();
+    const action = await scalar("public.claim_studio_action($1,$2,'turn_one','call_action',$3,$3)", [origin, request, proof]);
+    assert.equal((await inspect()).post.deliveryPending, true);
+    await scalar("public.finish_studio_action($1,$2,$3,'unknown')", [origin, request, action.id]);
+    assert.equal((await inspect()).post.deliveryPending, true);
+    assert.equal((await nextTurn()).status, 'busy');
   });
 
   await scenario('resultado de ação incerto não autoriza fechamento nem comprova despacho', async () => {

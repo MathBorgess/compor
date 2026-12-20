@@ -24,9 +24,11 @@ export async function inspectPost(projectId:string,requestId:string,signal?:Abor
 type Blocker={post:PostEvidence|null;error?:string};
 export const storedHint=(user:string,project:string,piece:string,version:number)=>`compor-stored-image:${user}:${project}:${piece}:${version}`;
 const closedHint=(user:string,project:string,id:string)=>`compor-closed-image:${user}:${project}:${id}`;
+const deliveryHint=(user:string,project:string)=>`compor-image-delivery:${user}:${project}`;
 /** Legacy markers identify a request, never the owner, destination or outcome. */
 export function usePostRecovery(projectId:string,pieceId:string|undefined,controller:RefObject<PostController|null>,{userId,session,isActive,projects}:PostRecoveryOptions) {
   const marker=`compor-image-submission:${userId}`;
+  const delivery=deliveryHint(userId,projectId);
   const [blocker,setBlocker]=useState<Blocker|null>(null);
   const [closing,setClosing]=useState(false);
   const [retired,setRetired]=useState<{id:string;stored:boolean}>();
@@ -50,6 +52,7 @@ export function usePostRecovery(projectId:string,pieceId:string|undefined,contro
       if(!current())return;
       setRetired({id,stored});
       localStorage.removeItem(hint);
+      if(localStorage.getItem(delivery)===id)localStorage.removeItem(delivery);
     }
     if(localStorage.getItem(marker)===id)localStorage.removeItem(marker);
   }
@@ -72,11 +75,12 @@ export function usePostRecovery(projectId:string,pieceId:string|undefined,contro
     const ticket=++sequence.current;
     const live=()=>ticket===sequence.current&&current();
     try{
-      const id=localStorage.getItem(marker);
+      const key=localStorage.getItem(delivery)?delivery:marker;
+      const id=localStorage.getItem(key);
       if(id===null){setBlocker(null);return true;}
       const post=uuid(id)?await inspectPost(projectId,id):null;
       if(!live())return false;
-      if(localStorage.getItem(marker)!==id){setBlocker({post:null});return false;}
+      if(localStorage.getItem(key)!==id||key===delivery&&(post?.status!=='stored'||post.projectId!==projectId)){setBlocker({post:null});return false;}
       if(post?.status==='closed'){
         await retire(post.projectId,id);
         if(!live())return false;
@@ -95,6 +99,16 @@ export function usePostRecovery(projectId:string,pieceId:string|undefined,contro
         if(post.projectId===projectId&&post.pieceId===pieceId&&controller.current){
           await controller.current.recover(post);
           if(!live())return false;
+        }
+        if(post.deliveryPending){
+          if(post.projectId===projectId){setBlocker({post});return false;}
+          // A saved file ends the account-wide image hold. Only the source
+          // project needs the receipt for the outstanding conversation.
+          localStorage.setItem(deliveryHint(userId,post.projectId),id);
+          if(localStorage.getItem(marker)===id)localStorage.removeItem(marker);
+          const clear=localStorage.getItem(marker)===null;
+          setBlocker(clear?null:{post:null});
+          return clear;
         }
         // Keep retrieval scoped to its original version. Never re-dispatch this request.
         await retire(post.projectId,id,true);
@@ -125,7 +139,7 @@ export function usePostRecovery(projectId:string,pieceId:string|undefined,contro
     try{
       if(!localStorage.getItem(closedHint(userId,projectId,pending)))return;
       const post=await inspectPost(projectId,pending);
-      if(current()&&post?.projectId===projectId&&(post.status==='closed'||post.status==='stored'))await retire(projectId,pending,post.status==='stored');
+      if(current()&&post?.projectId===projectId&&(post.status==='closed'||post.status==='stored'&&!post.deliveryPending))await retire(projectId,pending,post.status==='stored');
     }catch{/* Keep the hint and receipt for the next verification. */}
   });
   const version=session.state?.selection?.baseVersion;
@@ -133,7 +147,7 @@ export function usePostRecovery(projectId:string,pieceId:string|undefined,contro
     if(!pieceId||!version)return;
     try{
       const id=localStorage.getItem(storedHint(userId,projectId,pieceId,version));
-      if(!uuid(id)||id===localStorage.getItem(marker))return;
+      if(!uuid(id)||id===localStorage.getItem(marker)||id===localStorage.getItem(delivery))return;
       const post=await inspectPost(projectId,id);
       if(current()&&post?.status==='stored'&&post.projectId===projectId&&post.pieceId===pieceId&&post.version===version)
         await controller.current?.recover(post);
@@ -143,13 +157,14 @@ export function usePostRecovery(projectId:string,pieceId:string|undefined,contro
   const recheck=useEffectEvent(checkMarker);
   useEffect(()=>{
     void recoverClosure();
+    try{if(localStorage.getItem(delivery))void recheck();}catch{/* Rechecked before sending. */}
     const onChange=(event:StorageEvent)=>{
       if(pending&&event.key===closedHint(userId,projectId,pending)&&event.newValue)void recoverClosure();
       if(event.key===marker&&event.newValue===null)void recheck();
     };
     window.addEventListener('storage',onChange);
     return ()=>window.removeEventListener('storage',onChange);
-  },[userId,projectId,pieceId,pending,marker]);
+  },[userId,projectId,pieceId,pending,marker,delivery]);
 
   const origin=blocker?.post;
   const projectTitle=projects.find(item=>item.id===origin?.projectId)?.title;

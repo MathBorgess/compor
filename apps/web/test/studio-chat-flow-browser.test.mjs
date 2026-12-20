@@ -846,3 +846,57 @@ test('nova ação reconhecida reduz a espera de consulta sem renovar o prazo do 
  assert.equal(new Set(calls.filter(call=>call.path==='/api/studio/chat').map(call=>call.body.requestId)).size,1);
  assert.deepEqual(errors,[]);
 });
+
+test('editor aberto por URL verifica o envio anterior antes do chat e preserva o rascunho em caso de dúvida',{skip:!existsSync(browserPath),timeout:60000},async t=>{
+ const {page,origin,calls,flow,errors,external}=await app(t);
+ const marker=`compor-image-submission:${userId}`;
+ let previous={projectId,requestId:id(71),status:'unsubmitted'};
+ const operations=[];
+ await page.addInitScript(({marker,requestId})=>localStorage.setItem(marker,requestId),{marker,requestId:previous.requestId});
+ await page.route('**/api/studio/attempts',async route=>{
+  const request=route.request(),body=request.postDataJSON();
+  assert.equal(request.headers()['x-compor-openai-key'],undefined);
+  operations.push(body.op);
+  if(body.op==='inspect'){
+   assert.deepEqual(body,{op:'inspect',projectId,requestId:previous.requestId});
+   return route.fulfill({json:{post:previous,references:null}});
+  }
+  assert.deepEqual(body,{op:'close_unsubmitted',projectId:previous.projectId,requestId:previous.requestId});
+  return route.fulfill({json:{status:'closed',requestId:previous.requestId}});
+ });
+ flow.chat=body=>{
+  operations.push('chat');
+  assert.equal(body.projectId,projectId);
+  assert.equal(body.conversationId,originalPiece);
+  assert.notEqual(body.requestId,previous.requestId);
+  return {status:'completed',text:'Confirmado '+body.message};
+ };
+ await page.goto(`${origin}/projetos/${projectId}/posts/${originalPiece}`);
+ await page.getByRole("button",{name:"Configurações do projeto",exact:true}).waitFor();
+ await connectOwnOpenAiKey(page,apiKey);
+ await closeSettings(page);
+ await openEditor(page);
+ const input=await openConversation(page);
+ assert.deepEqual(operations,[],'abrir o editor não envia nem encerra solicitações');
+ await input.fill('Primeiro pedido');
+ await input.press('Enter');
+ await page.getByText('Confirmado Primeiro pedido',{exact:true}).waitFor();
+ assert.deepEqual(operations,['inspect','close_unsubmitted','chat']);
+ assert.equal(await page.evaluate(key=>localStorage.getItem(key),marker),null);
+ previous={projectId:id(72),requestId:id(73),status:'uncertain'};
+ await page.evaluate(({marker,requestId})=>localStorage.setItem(marker,requestId),{marker,requestId:previous.requestId});
+ await input.fill('Segundo pedido');
+ await input.press('Enter');
+ await page.getByRole('button',{name:'Consultar envio anterior',exact:true}).waitFor();
+ assert.equal(await input.inputValue(),'Segundo pedido');
+ assert.deepEqual(operations,['inspect','close_unsubmitted','chat','inspect']);
+ previous.status='unsubmitted';
+ await page.getByRole('button',{name:'Enviar →',exact:true}).click();
+ await page.getByText('Confirmado Segundo pedido',{exact:true}).waitFor();
+ assert.deepEqual(operations,['inspect','close_unsubmitted','chat','inspect','inspect','close_unsubmitted','chat']);
+ assert.equal(await page.evaluate(key=>localStorage.getItem(key),marker),null);
+ assert.equal(calls.filter(call=>call.path==='/api/studio/chat').length,2);
+ assert.equal(calls.filter(call=>call.path==='/api/agent/image').length,0);
+ assert.deepEqual(errors,[]);
+ assert.deepEqual(external,[]);
+});

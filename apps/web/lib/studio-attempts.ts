@@ -4,7 +4,8 @@ const id = z.uuidSchema;
 const identity = { projectId: id, requestId: id };
 const post = z.union([
   z.strictObject({ ...identity, status: z.enum(['unsubmitted', 'active', 'uncertain', 'closed', 'unverified']) }),
-  z.strictObject({ ...identity, status: z.literal('stored'), pieceId: id, version: z.int().check(z.positive()), assetId: id }),
+  z.strictObject({ ...identity, status: z.literal('stored'), pieceId: id, version: z.int().check(z.positive()), assetId: id,
+    deliveryPending: z.optional(z.literal(true)) }),
 ]);
 const references = z.strictObject({
   projectId: id, batchId: id, intentId: id, conversationId: z.union([id, z.literal('references')]),
