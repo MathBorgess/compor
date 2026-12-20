@@ -215,7 +215,7 @@ test('proposta de imagem mantém a origem quando a pessoa troca de post enquanto
  await page.waitForLoadState('networkidle');
  assert.equal(calls.filter(call=>call.path==='/api/agent/image').length,0,'a seleção B não pode receber a geração pedida em A');
  await openSavedPost(page,'Original preservado');
- await page.locator('.guided-conversation:not([hidden])').getByRole('button',{name:'Consultar a mesma proposta',exact:true}).click();
+ await page.locator('.guided-conversation:not([hidden])').getByRole('button',{name:'Continuar geração',exact:true}).click();
  await page.getByText('Imagem preservada na origem.',{exact:true}).waitFor();
  await page.getByText('Imagem gerada e adicionada a este post · versão 2.',{exact:true}).waitFor();await page.getByRole('img',{name:'Arte integral da versão selecionada',exact:true}).waitFor();
  const generated=calls.filter(call=>call.path==='/api/agent/image');assert.equal(generated.length,1);assert.equal(generated[0].body.pieceId,originalPiece);assert.equal(generated[0].body.version,2);assert.equal(versions.find(version=>version.piece_id===originalPiece&&version.version===1).content.headline,'Original preservado');
@@ -620,7 +620,7 @@ test('pedido incerto permanece sinalizado e recuperável com conversa minimizada
  await openOriginal(page,origin);
  await page.locator('.guided-conversation:not([hidden])').getByRole('textbox',{name:'Sua mensagem',exact:true}).fill('Pedido particular de teste');
  await page.getByRole('button',{name:'Enviar →',exact:true}).click();
- const consult=page.getByRole('button',{name:'Consultar esta tentativa',exact:true});await consult.waitFor();
+ const consult=page.getByRole('button',{name:'Continuar solicitação',exact:true});await consult.waitFor();
  await page.getByRole('button',{name:'Minimizar conversa',exact:true}).click();
  const notice=page.getByRole('status').filter({hasText:'Há um pedido ainda não confirmado.'});
  await notice.waitFor();assert.equal(await notice.innerText(),'Há um pedido ainda não confirmado. Abrir a conversa desse pedido');
@@ -696,7 +696,7 @@ test('consulta lenta pausa no limite e recupera o mesmo pedido sem reenviar',{sk
   const progress=conversation.getByRole('progressbar',{name:'Acompanhamento da tentativa'});
   const countdown=conversation.getByRole('timer');
   const paused=conversation.getByText('A consulta automática foi pausada. Consulte esta tentativa para acompanhar o resultado.',{exact:true});
-  const consult=conversation.getByRole('button',{name:'Consultar esta tentativa',exact:true});
+  const consult=conversation.getByRole('button',{name:'Continuar solicitação',exact:true});
   await conversation.getByRole('textbox',{name:'Sua mensagem',exact:true}).fill('Planeje este post sintético.');
   await conversation.getByRole('button',{name:'Enviar →',exact:true}).click();
   await conversation.getByText('O agente está processando o pedido…',{exact:true}).waitFor();
@@ -774,7 +774,7 @@ test('aviso abre o histórico de pedido legado sem reatribuir conversa ou reenvi
  await openOriginal(page,origin);
  const composer=page.locator('.guided-conversation:not([hidden])').getByRole('textbox',{name:'Sua mensagem',exact:true});
  await composer.fill('Pedido legado sintético');await page.getByRole('button',{name:'Enviar →',exact:true}).click();
- await page.getByRole('button',{name:'Consultar esta tentativa',exact:true}).waitFor();
+ await page.getByRole('button',{name:'Continuar solicitação',exact:true}).waitFor();
  await composer.fill('Rascunho que deve permanecer');
  const state=await eventually(()=>stored(page),value=>Boolean(value?.adjustments[0]));
  const requestId=state.adjustments[0].id;
@@ -796,4 +796,53 @@ test('aviso abre o histórico de pedido legado sem reatribuir conversa ou reenvi
  assert.equal((await stored(page)).adjustments[0].context.conversationId,undefined,'não reatribui a conversa antiga');
  await dialog.getByRole('button',{name:'Fechar configurações',exact:true}).click();await openConversation(page);
  assert.equal(await composer.inputValue(),'Rascunho que deve permanecer');assert.deepEqual(errors,[]);
+});
+
+test('nova ação reconhecida reduz a espera de consulta sem renovar o prazo do turno',{skip:!existsSync(browserPath),timeout:60000},async t=>{
+ const {page,origin,flow,errors,calls}=await app(t);
+ await openOriginal(page,origin);
+ const now=Date.parse('2026-12-19T12:00:00Z');
+ await page.clock.install({time:new Date(now)});
+ await page.clock.pauseAt(new Date(now+1000));
+ const conversation=page.locator('.guided-conversation:not([hidden])');
+ const running=conversation.getByText('O agente está processando o pedido…',{exact:true});
+ let polls=0,revision;
+ const first=Promise.withResolvers(),firstSeen=Promise.withResolvers();
+ flow.chat=async body=>{
+  if(body.op!=='poll'){revision=body.context.revision;return {status:'running'};}
+  if(++polls===1){firstSeen.resolve();await first.promise;return {status:'running'};}
+  if(polls===2)return action('compor_editar_peca',{projectId,requestId:id(12),revision,pieceId:originalPiece,baseVersion:1,field:'headline',value:'Título revisado'},'edit-progress');
+  return {status:'completed',text:'Edição confirmada.'};
+ };
+ flow.action=body=>{
+  assert.equal(body.result.status,'completed');
+  return {status:'running'};
+ };
+ await conversation.getByRole('textbox',{name:'Sua mensagem',exact:true}).fill('Edite o título deste post.');
+ await conversation.getByRole('button',{name:'Enviar →',exact:true}).click();
+ await running.waitFor();
+ await page.clock.runFor(500);
+ await firstSeen.promise;
+ await page.evaluate(()=>{
+  const schedule=window.setTimeout;
+  window.setTimeout=(fn,ms,...args)=>{
+   if(ms===1000)window.backoffScheduled=true;
+   return schedule(fn,ms,...args);
+  };
+ });
+ first.resolve();
+ await page.waitForFunction(()=>window.backoffScheduled);
+ await page.clock.runFor(999);
+ assert.equal(polls,1);
+ await page.clock.runFor(1);
+ await eventually(()=>calls.filter(call=>call.path==='/api/studio/action').length,count=>count===1);
+ await running.waitFor();
+ assert.equal(await conversation.getByRole('timer').innerText(),'Limite de tempo da consulta automática em 1min 59s');
+ await page.clock.runFor(499);
+ assert.equal(polls,2);
+ await page.clock.runFor(1);
+ await conversation.getByText('Edição confirmada.',{exact:true}).waitFor();
+ assert.equal(polls,3);
+ assert.equal(new Set(calls.filter(call=>call.path==='/api/studio/chat').map(call=>call.body.requestId)).size,1);
+ assert.deepEqual(errors,[]);
 });

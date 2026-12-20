@@ -187,7 +187,7 @@ test('histórico somente leitura consulta pendências sem executar ferramentas n
   await page.route('**/api/studio/chat',route=>{requests.push(route.request().postDataJSON());return route.fulfill({json:response});});
   await page.route('**/api/studio/action',()=>{throw Error('histórico não pode executar ação');});
   await page.route('**/api/agent/**',()=>{throw Error('histórico não pode gerar imagem');});
-  await page.goto(origin);await page.getByRole('button',{name:'Consultar esta tentativa',exact:true}).click();
+  await page.goto(origin);await page.getByRole('button',{name:'Continuar solicitação',exact:true}).click();
   await page.getByText('Este pedido pertence ao histórico anterior. Seus dados foram preservados; consulte o resultado antes de fazer um novo pedido na conversa do post.',{exact:true}).waitFor();
   assert.deepEqual(requests.map(request=>request.op),['poll']);assert.deepEqual(await snapshot(),pending);assert.equal(await page.getByLabel('Sua mensagem',{exact:true}).isDisabled(),true);
  }

@@ -35,14 +35,14 @@ export default function Fixture(){const[key,setKey]=useState(''),[state,setState
  for(const result of ['busy','conflict','timeout']){
   outcome=result;await page.goto(`${origin}/${basename(fixture)}`);await page.getByLabel('Chave de teste').fill(apiKey);const before=await snapshot(),count=calls.length;
   await page.getByLabel('Sua mensagem').fill(instruction);await page.getByRole('button',{name:'Enviar →',exact:true}).click();
-  if(result==='busy')await page.getByText(busyNotice,{exact:true}).waitFor();else await page.getByRole('button',{name:'Consultar esta tentativa',exact:true}).waitFor();
+  if(result==='busy')await page.getByText(busyNotice,{exact:true}).waitFor();else await page.getByRole('button',{name:'Continuar solicitação',exact:true}).waitFor();
   const after=await snapshot(),newRequest=calls.at(-1).body.requestId,stored=JSON.parse(await page.evaluate(marker=>sessionStorage.getItem(marker),marker));
   assert.equal(calls.length,count+1);assert.equal(calls.at(-1).path,'/api/studio/chat');assert.equal(calls.at(-1).body.op,undefined);assert.equal(calls.at(-1).body.previousAttemptKey,previousId);
   assert.deepEqual(after.drafts,before.drafts);assert.deepEqual(after.brief,before.brief);assert.deepEqual(after.selection,before.selection);assert.deepEqual(after.adjustments.find(item=>item.id===previousId),before.adjustments[0]);assert.deepEqual(after.messages.slice(0,2),before.messages);
   assert.equal(after.adjustments.find(item=>item.id===newRequest).status,result==='busy'?'failed':'pending');assert.equal(after.messages.at(-1).text,instruction);assert.equal(after.messages.at(-1).status,result==='busy'?'failed':'pending');
   assert.equal(stored.requestId,result==='busy'?null:newRequest);assert.equal(stored.previousAttemptKey,previousId);
   await page.getByLabel('Sua mensagem').fill('Outro pedido manual');assert.equal(await page.getByRole('button',{name:'Enviar →',exact:true}).isDisabled(),result!=='busy');
-  if(result==='busy')assert.equal(await page.getByRole('button',{name:'Consultar esta tentativa',exact:true}).count(),0);else assert.equal(await page.getByText(busyNotice,{exact:true}).count(),0);
+  if(result==='busy')assert.equal(await page.getByRole('button',{name:'Continuar solicitação',exact:true}).count(),0);else assert.equal(await page.getByText(busyNotice,{exact:true}).count(),0);
   const effects=JSON.parse(await page.getByTestId('effects').innerText());assert.equal(effects.tools,0);assert.equal(effects.image,0);assert.equal(effects.change,result==='busy'?2:1);
   await page.waitForTimeout(2200);assert.equal(calls.length,count+1,'nenhum retry, poll, ACK ou imagem automático');assert.equal(await page.evaluate(()=>JSON.stringify([Object.entries(localStorage),Object.entries(sessionStorage)])).then(value=>value.includes('sk-synthetic')),false);
  }

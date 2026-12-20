@@ -434,7 +434,7 @@ for (const [label, viewport] of [
     const firstConsult = consults.length;
     offerActionOnConsult();
     const lookup = page.waitForResponse(response => new URL(response.url()).pathname === '/api/studio/chat' && ['inspect_pending','poll'].includes(response.request().postDataJSON()?.op));
-    await button(page, /^(Consultar esta tentativa|Consultar tentativa)$/).click();
+    await button(page, /^(Continuar solicitação|Consultar tentativa)$/).click();
     await lookup;
     assert.ok(consults.length > firstConsult);
     assert.ok(consults.slice(firstConsult).every(lookup => lookup.projectId === projectId && lookup.requestId === originChat.requestId));

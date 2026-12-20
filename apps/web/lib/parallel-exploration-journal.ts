@@ -234,16 +234,24 @@ export function createParallelJournalStore(options?:JournalOptions) {
     }catch(error){abort(error instanceof ParallelJournalError?error:new ParallelJournalError('parallel_storage_invalid'));}};},'preparations');
   }
   /** Call only after the matching authenticated status read following confirmed revocation. */
-  async function archiveTerminalPreparation(scope:ParallelScope,expectedRevision:number,evidence:'plan_absent'|'plan_failed'|'batch_absent'):Promise<void>{
+  async function archiveTerminalPreparation(scope:ParallelScope,expectedRevision:number,evidence:'plan_absent'|'plan_failed'|'batch_absent'|{revokedIntentId:string;planRequestId:string}):Promise<void>{
     const address=scopeSchema.parse(scope);
-    return withTransaction<void>(['preparations','preparationHistory'],'readwrite',(tx,done,abort)=>{
-      const live=tx.objectStore('preparations'),request=live.get(address.userId);
-      request.onsuccess=()=>{try{
+    return withTransaction<void>(['preparations','preparationHistory','journals'],'readwrite',(tx,done,abort)=>{
+      const live=tx.objectStore('preparations'),request=live.get(address.userId),journal=tx.objectStore('journals').get(key(address));
+      afterRequests([request,journal],()=>{
         const value=parseParallelPreparation(request.result);
-        const terminal=value.stage==='planning'&&evidence==='plan_absent'||value.stage==='failed'&&evidence==='plan_failed'||(value.stage==='executing'||value.stage==='planned')&&evidence==='batch_absent';
-        if(!sameScope(value,address)||value.revision!==expectedRevision||!value.intentId||!value.revocationConfirmed||!terminal)throw new ParallelJournalError('parallel_storage_conflict');
+        // The authenticated inspection can confirm a revoked plan even if the
+        // earlier acknowledgement never reached this browser.
+        const terminal=typeof evidence==='object'
+          ?['planning','planned','executing'].includes(value.stage)&&value.planSubmitted&&value.intentId===evidence.revokedIntentId&&value.planRequestId===evidence.planRequestId
+          :value.revocationConfirmed&&(value.stage==='planning'&&evidence==='plan_absent'||value.stage==='failed'&&evidence==='plan_failed'||(value.stage==='executing'||value.stage==='planned')&&evidence==='batch_absent');
+        if(!sameScope(value,address)||value.revision!==expectedRevision||!value.intentId||!terminal)throw new ParallelJournalError('parallel_storage_conflict');
+        if(typeof evidence==='object'&&journal.result!==undefined){
+          const recorded=parseParallelJournal(journal.result);
+          if(recorded.replacements?.length||recorded.progress.children.some(item=>item.status!=='unconfirmed'))throw new ParallelJournalError('parallel_storage_conflict');
+        }
         archivePreparation(tx,value);live.delete(value.userId);done();
-      }catch(error){abort(error);}};
+      },abort);
     });
   }
   /** A fresh user gesture can bind an already paid plan to a new intent after confirmed revocation. */
@@ -274,16 +282,31 @@ export function createParallelJournalStore(options?:JournalOptions) {
       },abort);
     });
   }
-  /** Retire only a complete batch after its visible wait; its immutable journal remains. */
-  async function retireCompleted(scope:ParallelScope,expectedRevision:number,now:number,gates:ParallelGates):Promise<number>{
+  type ConfirmedUnseen={revision:number;confirmedAt:number;images:ParallelObservation[]};
+  /** Remote completion proves the batch ended but cannot supply a fresh account epoch. */
+  function retireCompleted(scope:ParallelScope,expectedRevision:number,now:number,gates:ParallelGates,unseen:ConfirmedUnseen):Promise<void>;
+  function retireCompleted(scope:ParallelScope,expectedRevision:number,now:number,gates:ParallelGates):Promise<number>;
+  async function retireCompleted(scope:ParallelScope,expectedRevision:number,now:number,gates:ParallelGates,unseen?:ConfirmedUnseen):Promise<number|void>{
     const address=scopeSchema.parse(scope);
-    return withTransaction<number>(['preparations','journals','preparationHistory'],'readwrite',(tx,done,abort)=>{
+    return withTransaction<number|void>(['preparations','journals','preparationHistory'],'readwrite',(tx,done,abort)=>{
       const preparations=tx.objectStore('preparations'),a=preparations.get(address.userId),b=tx.objectStore('journals').get(key(address));
       afterRequests([a,b],()=>{
         const preparation=parseParallelPreparation(a.result),journal=parseParallelJournal(b.result),last=journal.replacements?.at(-1);
         const lastEpoch=last?(last.revocationRequested?last.revocationConfirmed?last.revocationEpoch:undefined:last.intentEpoch):(preparation.revocationRequested?preparation.revocationConfirmed?preparation.revocationEpoch:undefined:preparation.intentEpoch);
-        if(!sameScope(preparation,address)||preparation.stage!=='executing'||preparation.revision!==expectedRevision||preparation.revocationRequested&&(!preparation.revocationConfirmed||preparation.revocationEpoch===undefined)||preparation.intentEpoch===undefined||!preparation.intentId||journal.intentId!==preparation.intentId||!sameScope(journal,address)||last&&last.state!=='observed'||lastEpoch===undefined||!parallelWaitElapsed(journal.progress,now,gates))throw Error();
-        archivePreparation(tx,preparation);preparations.delete(address.userId);done(lastEpoch);
+        if(!sameScope(preparation,address)||preparation.stage!=='executing'||preparation.revision!==expectedRevision||preparation.intentEpoch===undefined||!preparation.intentId||journal.intentId!==preparation.intentId||!sameScope(journal,address)||last&&last.state!=='observed')throw Error();
+        if(!unseen&&(lastEpoch===undefined||preparation.revocationRequested&&(!preparation.revocationConfirmed||preparation.revocationEpoch===undefined)))throw Error();
+        let progress=journal.progress;
+        if(unseen){
+          if(last||journal.revision!==unseen.revision||journal.planRequestId!==preparation.planRequestId||journal.conversationId!==preparation.conversationId||
+            progress.children.some(item=>item.status!=='running'&&item.status!=='unconfirmed'))throw Error();
+          for(const {requestId,position,status,revision} of unseen.images){
+            if(status!=='completed'||requestId!==preparation.imageIds[position-1])throw Error();
+            progress=observeParallelChild(progress,{requestId,position,status,revision},unseen.confirmedAt,true);
+          }
+          saveJournal(tx.objectStore('journals'),address,{...journal,progress,revision:journal.revision+1});
+        }
+        if(!parallelWaitElapsed(progress,now,gates))throw Error();
+        archivePreparation(tx,preparation);preparations.delete(address.userId);done(unseen?undefined:lastEpoch);
       },()=>abort(new ParallelJournalError('parallel_storage_conflict')));
     });
   }

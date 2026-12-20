@@ -118,7 +118,7 @@ test('cópia explícita permite editar PNG acima de 2 MiB e descarta preparaçõ
   generated=false;
   await page.goto(origin);
   await page.getByTestId('source-size').waitFor();
-  await page.getByRole('button',{name:'Consultar esta tentativa',exact:true}).click();
+  await page.getByRole('button',{name:'Continuar solicitação',exact:true}).click();
   await prepare().waitFor();
   assert.equal(await page.getByRole('button',{name:'Confirmar geração de imagem',exact:true}).count(),0);
  }
@@ -163,7 +163,7 @@ test('cópia explícita permite editar PNG acima de 2 MiB e descarta preparaçõ
   assert.equal(calls.length,start,action+' durante preparação não provoca geração');
  }
  requireVisual=true;generated=false;await page.goto(origin);
- await page.getByRole('button',{name:'Consultar esta tentativa',exact:true}).click();
+ await page.getByRole('button',{name:'Continuar solicitação',exact:true}).click();
  await page.getByText('Não foi possível recuperar as imagens desta conversa.',{exact:true}).waitFor();
  assert.equal(calls.filter(call=>call.path==='/api/agent/image').length,1,'snapshots ausentes não autorizam nova imagem');
  assert.deepEqual(errors,[]);assert.deepEqual(external,[]);
@@ -175,7 +175,7 @@ test('arte visual usa snapshot do turno, id original e capability somente no efe
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));const origin=`http://127.0.0.1:${server.address().port}`,browser=await chromium.launch({executablePath:browserPath,headless:true});t.after(async()=>{await browser.close();server.closeAllConnections();await new Promise(resolve=>server.close(resolve));});
  const page=await browser.newPage();page.setDefaultTimeout(8000);const calls=[];let generated=false;await page.addInitScript(({marker,requestId,pieceId})=>sessionStorage.setItem(marker+':conversation:'+pieceId,JSON.stringify({requestId,previousAttemptKey:null,imageProtocolVersion:2,imageContext:{pieceId,baseVersion:1}})),{marker,requestId,pieceId});
  await page.route('**/api/**',async route=>{const request=route.request(),url=new URL(request.url()),body=request.method()==='POST'?request.postDataJSON():null;calls.push({path:url.pathname,body,headers:request.headers()});if(url.pathname==='/api/studio/chat')return route.fulfill({status:202,json:generated?{status:'completed',text:'Nova arte armazenada.'}:{status:'consent_required',attemptId:id(20),imageActionId:id(21),prompt:proposal.prompt,proposal,actionBinding:'synthetic-binding',declineBinding:'synthetic-decline',visualInputRequired:true}});if(url.pathname==='/api/agent/image'){generated=true;return route.fulfill({status:202,json:{status:'accepted',assetId}});}if(url.pathname==='/api/images')return route.fulfill({contentType:'image/png',body:Buffer.from(png,'base64')});throw Error('unexpected API');});
- await page.goto(`${origin}/?authority=1`);await page.getByTestId('source-size').waitFor();await page.evaluate(()=>window.saveVisual());await page.getByRole('button',{name:'Consultar esta tentativa',exact:true}).click();await page.getByRole('button',{name:'Preparar cópia para edição',exact:true}).click();await page.getByText('Imagem gerada e adicionada a este post · versão 2.',{exact:true}).waitFor();
+ await page.goto(`${origin}/?authority=1`);await page.getByTestId('source-size').waitFor();await page.evaluate(()=>window.saveVisual());await page.getByRole('button',{name:'Continuar solicitação',exact:true}).click();await page.getByRole('button',{name:'Preparar cópia para edição',exact:true}).click();await page.getByText('Imagem gerada e adicionada a este post · versão 2.',{exact:true}).waitFor();
  const image=calls.find(call=>call.path==='/api/agent/image'),poll=calls.find(call=>call.path==='/api/studio/chat');assert.equal(poll.headers['x-compor-reference-consent'],undefined);assert.equal(image.headers['x-compor-reference-consent'],'synthetic-visual-consent');assert.equal(image.body.requestId,requestId);assert.equal(image.body.artworkInput.visualInput.entries[0].id,refId);assert.deepEqual(image.body.artworkInput.images.filter(item=>item.role==='reference').map(item=>item.id),[refId]);assert.equal(JSON.stringify(image.body).includes('synthetic-visual-consent'),false);const scopes=await page.evaluate(()=>window.authorityScopes);assert.equal(scopes[0].requestId,requestId);assert.equal(scopes[0].purpose,'artwork');assert.equal(scopes[0].conversationId,pieceId);
 });
 
@@ -230,7 +230,7 @@ test('chat conserva relato de capa iniciada e mostra proposta de arte integral p
     });
 
     await page.goto(`http://127.0.0.1:${server.address().port}/?carousel=1`);
-    await page.getByRole('button', {name: 'Consultar esta tentativa', exact: true}).click();
+    await page.getByRole('button', {name: 'Continuar solicitação', exact: true}).click();
     await page.getByText(statedProgress, {exact: true}).waitFor();
     assert.deepEqual(calls.map(call => call.path), ['/api/studio/chat']);
     assert.equal(await page.getByText(/Imagem gerada e adicionada a este post/).count(), 0);
@@ -317,7 +317,7 @@ for (const [query, summary] of [['?story=1', 'Story 9:16'], ['', 'Post único 4:
     });
 
     await page.goto(`http://127.0.0.1:${server.address().port}/${query}`);
-    await page.getByRole('button', {name: 'Consultar esta tentativa', exact: true}).click();
+    await page.getByRole('button', {name: 'Continuar solicitação', exact: true}).click();
     const card = page.locator('.studio-image-consent');
     await card.getByText(`0 referências visuais. Formato ${summary}.`, {exact: true}).waitFor();
     assert.equal(await card.getByText(/retrato 4:5/).count(), 0);

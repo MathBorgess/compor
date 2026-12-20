@@ -61,7 +61,7 @@ export default function Fixture(){const[ready,setReady]=useState(false);useEffec
  await page.getByText('A IA do Compor está indisponível. Você pode usar sua chave OpenAI ou continuar editando.',{exact:true}).waitFor();
  let stored=JSON.parse(await page.evaluate(marker=>sessionStorage.getItem(marker),marker));
  assert.equal(calls.length,2);assert.equal(stored.requestId,null,'somente a nova tentativa comprovadamente não enviada é encerrada');assert.equal(stored.previousAttemptKey,firstRequest,'a prova não apaga uma sessão anterior');
- assert.deepEqual(JSON.parse(await page.getByTestId('snapshot').innerText()).drafts,drafts);assert.equal(await page.getByRole('button',{name:'Consultar esta tentativa',exact:true}).count(),0);
+ assert.deepEqual(JSON.parse(await page.getByTestId('snapshot').innerText()).drafts,drafts);assert.equal(await page.getByRole('button',{name:'Continuar solicitação',exact:true}).count(),0);
  outcome='completed';
  await page.getByRole('button',{name:'Usar fonte própria',exact:true}).click();await send('Outra ação com minha chave');
  await page.getByLabel('Sua mensagem').waitFor();await page.waitForFunction(()=>document.querySelectorAll('.studio-message[data-role="assistant"]').length===2);
@@ -72,26 +72,26 @@ export default function Fixture(){const[ready,setReady]=useState(false);useEffec
  const ownPending=calls.at(-1).body.requestId;
  await page.getByRole('button',{name:'Usar fonte padrão',exact:true}).click();
  await page.getByText('Esta tentativa começou com sua chave OpenAI. Reconecte a chave original para consultá-la; ela não será reenviada.',{exact:true}).waitFor();
- assert.equal(await page.getByRole('button',{name:'Consultar esta tentativa',exact:true}).isDisabled(),true);assert.equal(calls.length,rejectedCount);
+ assert.equal(await page.getByRole('button',{name:'Continuar solicitação',exact:true}).isDisabled(),true);assert.equal(calls.length,rejectedCount);
  stored=JSON.parse(await page.evaluate(marker=>sessionStorage.getItem(marker),marker));assert.equal(stored.requestId,ownPending);assert.equal(stored.credentialSource,'byok');
- await page.getByRole('button',{name:'Usar fonte própria',exact:true}).click();outcome='action';const beforeInactivePoll=calls.length;await page.getByRole('button',{name:'Consultar esta tentativa',exact:true}).click();
+ await page.getByRole('button',{name:'Usar fonte própria',exact:true}).click();outcome='action';const beforeInactivePoll=calls.length;await page.getByRole('button',{name:'Continuar solicitação',exact:true}).click();
  await page.getByText('Comece a criar com IA para continuar esta solicitação. Nenhuma nova ação foi executada.',{exact:true}).waitFor();assert.equal(calls.length,beforeInactivePoll+1,'consulta com fonte disponível e IA pausada não executa ferramenta nem ACK');
- outcome='completed';await page.getByRole('button',{name:'Consultar esta tentativa',exact:true}).click();
- await page.getByRole('button',{name:'Consultar esta tentativa',exact:true}).waitFor({state:'detached'});
+ outcome='completed';await page.getByRole('button',{name:'Continuar solicitação',exact:true}).click();
+ await page.getByRole('button',{name:'Continuar solicitação',exact:true}).waitFor({state:'detached'});
  assert.equal(calls.at(-1).body.requestId,ownPending);assert.equal(calls.at(-1).body.op,'poll');assert.equal(calls.at(-1).key,ownKey);
  await page.getByRole('button',{name:'Usar fonte padrão',exact:true}).click();outcome='rejected';await send('Uma tentativa padrão ficou incerta');
  await page.getByText('Não foi possível confirmar o resultado desta solicitação. Consulte seu estado antes de iniciar outra. Você pode continuar editando.',{exact:true}).waitFor();
- await page.getByRole('button',{name:'Consultar esta tentativa',exact:true}).waitFor();const uncertain=calls.at(-1).body.requestId;
+ await page.getByRole('button',{name:'Continuar solicitação',exact:true}).waitFor();const uncertain=calls.at(-1).body.requestId;
  stored=JSON.parse(await page.evaluate(marker=>sessionStorage.getItem(marker),marker));assert.equal(stored.requestId,uncertain);assert.equal(stored.credentialSource,'default','o 401 mantém a tentativa na fonte original, sem fallback');
  await page.getByLabel('Sua mensagem').fill('Rascunho preservado enquanto consulto a tentativa');
  assert.equal(await page.getByLabel('Sua mensagem').inputValue(),'Rascunho preservado enquanto consulto a tentativa');
  assert.equal(await page.getByRole('button',{name:'Enviar →',exact:true}).isDisabled(),true,'editar continua disponível, mas uma tentativa incerta impede um novo envio');
  for(const failure of ['not_submitted','unavailable']){
-  outcome=failure;const before=calls.length,responded=page.waitForResponse(response=>new URL(response.url()).pathname==='/api/studio/chat'&&response.status()===503);await page.getByRole('button',{name:'Consultar esta tentativa',exact:true}).click();await responded;
+  outcome=failure;const before=calls.length,responded=page.waitForResponse(response=>new URL(response.url()).pathname==='/api/studio/chat'&&response.status()===503);await page.getByRole('button',{name:'Continuar solicitação',exact:true}).click();await responded;
   await page.getByText('A IA do Compor está indisponível. A tentativa anterior continua preservada para consulta.',{exact:true}).waitFor();
   stored=JSON.parse(await page.evaluate(marker=>sessionStorage.getItem(marker),marker));assert.equal(stored.requestId,uncertain,'falha ao consultar uma tentativa incerta nunca a encerra');assert.equal(calls.length,before+1);assert.equal(calls.at(-1).body.op,'poll');
  }
- outcome='completed';await page.getByRole('button',{name:'Consultar esta tentativa',exact:true}).click();await page.getByRole('button',{name:'Consultar esta tentativa',exact:true}).waitFor({state:'detached'});
+ outcome='completed';await page.getByRole('button',{name:'Continuar solicitação',exact:true}).click();await page.getByRole('button',{name:'Continuar solicitação',exact:true}).waitFor({state:'detached'});
  outcome='held';await send('Resposta em trânsito');
  await page.waitForFunction(marker=>Boolean(JSON.parse(sessionStorage.getItem(marker)||'null')?.requestId),marker);
  const heldDeadline=Date.now()+6000;while(!held){if(Date.now()>heldDeadline)throw Error('requisição em trânsito não observada');await new Promise(resolve=>setTimeout(resolve,20));}
@@ -181,7 +181,7 @@ export default function Fixture() {
 
  await page.goto(url);
  const receipt = page.getByText('Imagem gerada e adicionada a este post · versão 11.', {exact: true});
- const ask = page.getByRole('button', {name: 'Consultar esta tentativa', exact: true});
+ const ask = page.getByRole('button', {name: 'Continuar solicitação', exact: true});
  const submit = page.getByRole('button', {name: 'Enviar →', exact: true});
  await receipt.waitFor();
  assert.equal(await page.getByTestId('active').innerText(), 'false');
