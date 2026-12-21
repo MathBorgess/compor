@@ -20,9 +20,15 @@ Tempos de cada operação, sem preparação e revisão. A estimativa aplica os p
 
 ## Leitura visual preliminar
 
-O fechado enfatiza contato e textura. O médio mostra o prato inteiro, mas a ponta parece se curvar e se confundir com o sulco. O aberto dá contexto ao ateliê e reduz a leitura da mão em miniatura. Nos três resultados o motivo ganhou várias folhas. O formato da borda, a luz e os objetos também variaram. Controlar um único eixo do prompt não garantiu constância dos outros detalhes. A escolha de uso para feed e a avaliação das mãos dependem do parecer de Matheus.
+O fechado enfatiza contato e textura. O médio mostra o prato inteiro, mas a ponta parece se curvar e se confundir com o sulco. O aberto dá contexto ao ateliê e reduz a leitura da mão em miniatura. Nos três resultados o motivo ganhou várias folhas. O formato da borda, a luz e os objetos também variaram. Controlar um único eixo do prompt não garantiu constância dos outros detalhes. Na data do ensaio, a escolha de uso para feed e a avaliação das mãos estavam em aberto.
 
 Após o ensaio, a instrução do planejador passou a pedir composição e contraste mais específicos para que as próximas escolhas tenham pistas de material, marcas e ação. A instrução também pede limites para o número e a geometria das marcas e diferencia a ponta rígida da ferramenta do material deslocado. Conferimos essas instruções em teste, sem repetir a rodada paga.
+
+## Escolha de Matheus em 21/12/2026
+
+Matheus escolheu **D03, plano aberto**, no retorno do ensaio privado. A bancada azul e a oficina situam o prato e a esteca em uso. A decisão vale para esta exploração. Continuam em aberto a avaliação específica das mãos, a aprovação para publicar e a qualificação de novos executores.
+
+Um teste de continuidade usa a descrição do plano aberto como composição escolhida, com o pedido de variar a luz como exemplo simulado. O V3 orienta a manter a escala do assunto, o primeiro plano e a relação com o ambiente quando o novo eixo permitir. O teste verifica três prompts distintos para criação, sem identificador externo ou imagem de entrada. Não houve nova geração paga.
 
 ## Verificação técnica
 

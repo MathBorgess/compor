@@ -1,6 +1,6 @@
 # ADR 0109 — Exploração por texto e roteamento do lote V3
 
-**20/12/2026 · [SCRUM-89](https://compor-mathai.atlassian.net/browse/SCRUM-89) · Primeira etapa local.** Matheus escolheu o prato da B e a naturalidade da E01. Pediu três distâncias com o Flare 2.6, sem reutilizar imagens geradas como referência. O [ensaio privado](../quality/scrum-89-distancia.md) aguarda parecer humano.
+**20/12/2026 · [SCRUM-89](https://compor-mathai.atlassian.net/browse/SCRUM-89) · Primeira etapa local.** Matheus escolheu o prato da B e a naturalidade da E01. Pediu três distâncias com o Flare 2.6, sem reutilizar imagens geradas como referência. O [ensaio privado](../quality/scrum-89-distancia.md) aguardava parecer humano. Em 21/12/2026, Matheus escolheu o plano aberto D03. O [ADR 0110](0110-provas-por-versao-e-escolha-visual.md) registra a continuidade.
 
 ## Decisão
 

@@ -123,6 +123,21 @@ test('B e E01 orientam três gerações do Flare por texto, sem anexos nem ident
  }
 });
 
+test('a composição aberta de D03 orienta outra escolha por texto e varia apenas a luz', {timeout:15000}, async()=>{
+ const context=visualContext(['composition']);
+ context.visualChoice.vary='light';
+ const [chosen]=context.visualChoice.sources;
+ chosen.description='Plano aberto que inclui mais da bancada e da oficina ao redor do prato e da mão. · O enquadramento dá mais presença ao ambiente enquanto mantém o gesto identificável.';
+ const scene='Plano aberto. A bancada azul ocupa o primeiro plano e o ateliê aparece ao fundo. A mão traça um sulco no prato com uma esteca.';
+ const prompts=await dispatchExploration(context,[],{scene});
+ for(const [index,light] of ['frontal','lateral','contraluz'].entries()){
+  assert.ok(prompts[index].startsWith(scene));
+  assert.ok(prompts[index].includes('Luz: '+light+'.'));
+  assert.doesNotMatch(prompts[index],/D03|Distância:|data:image|https?:\/\//iu);
+  assert.ok(!prompts[index].includes(chosen.id));
+ }
+});
+
 async function dispatchExploration(context,ordinals,{expectRejectedPlan=false,scene}={}){
  const v=scene?{visualInput:{version:2,policy:'optimized-v1',externalConsent:false,entries:[]},referenceImages:[]}:visual();
  const selected=ordinals.map(n=>v.referenceImages[n-1]);
@@ -172,6 +187,7 @@ async function dispatchExploration(context,ordinals,{expectRejectedPlan=false,sc
  const planned=await planRoute(request({op:'submit',...scope,requestId,context,...v,apiKey:key},visualHeaders));assert.equal(planned.status,202);
  assert.equal(plannerCreates,1);const blocks=agentCalls[0].input[0].content.filter(item=>item.type==='input_image');assert.deepEqual(blocks.map(item=>item.image_url),v.referenceImages.map(image=>`data:${image.mime};base64,${image.data}`));
  const externalChoice=structuredClone(context.visualChoice);
+ if(scene&&context.visualChoice.vary==='light')assert.match(agentCalls[0].agent.instructions,/escala do assunto no quadro/);
  if(scene)for(const source of externalChoice.sources){
   assert.ok(!JSON.stringify(agentCalls[0]).includes(source.id));
   delete source.id;
@@ -217,7 +233,7 @@ async function dispatchExploration(context,ordinals,{expectRejectedPlan=false,sc
   const modified=structuredClone(batch);
   modified.plan.items[1].prompt=modified.plan.items[2].prompt;
   assert.equal((await batchRoute.post(request(modified,headers))).status,403);
-  const sources=choice.sources.map(source=>source.aspect==='gesture'?{...source,aspect:'light'}:source);
+  const sources=choice.sources.map(source=>source.aspect==='gesture'?{...source,aspect:'light'}:source.aspect==='composition'?{...source,aspect:'subject'}:source);
   const changes=[{sources},{vary:'angle'},{intent:'invite'}];
   if(scene)changes.push({sources:choice.sources.map(source=>({...source,description:'Outro prato.'}))});
   if(choice.textMode==='approved')changes.push({approvedText:'Outro texto'});
