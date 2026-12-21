@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createStudioState,createPost,parseStudioState,editDraft,recordSavedVersion} from '../lib/studio-state.ts';
-import {confirmedExploration,recordCompletedExploration,prepareExplorationDraft} from '../lib/exploration-draft.ts';
+import {createStudioState,createPost,parseStudioState,editDraft,recordSavedVersion,setPostFormat} from '../lib/studio-state.ts';
+import {confirmedExploration,recordCompletedExploration,prepareExplorationDraft,preferExploration} from '../lib/exploration-draft.ts';
 import {selectScopedReference,updatePostContext} from '../lib/studio-post-context.ts';
 import {prepareReferenceWorkspace,startPostPreparation,updatePostPreparation,completePostPreparation,updateWorkflow} from '../lib/studio-workflow.ts';
 const id=n=>`00000000-0000-4000-8000-${String(n).padStart(12,'0')}`;
@@ -90,4 +90,80 @@ test('an internal reference workspace is never seeded; only the explicitly compl
  state=completePostPreparation(state);
  const confirmed=harness(state);assert.equal(await prepareExplorationDraft(confirmed.options),'retained');
  assert.equal(confirmed.getState().selection.pieceId,id(4));assert.equal(confirmed.getState().posts[id(4)].name,'Convite para colaborar');assert.equal(confirmed.getState().drafts.find(draft=>draft.pieceId===id(3)).creationContext,undefined);
+});
+
+const receipt=(n,state='completed')=>({id:id(n),project_id:scope.projectId,state,ordinal:n});
+test('a escolha explícita recupera B com a origem de B, inclusive se C chegou primeiro e D depois',async()=>{
+ const ref={id:id(40),name:'Produto',mime:'image/png',size:20,width:1,height:1,source:{kind:'local-upload'}};
+ const context={postContext:{objective:'',message:'B',action:''},references:[ref]};
+ let state=recordCompletedExploration(initial(),id(3),{...source(13),creationContext:{...context,postContext:{...context.postContext,message:'C'}}});
+ state=recordCompletedExploration(state,id(3),{...source(12),creationContext:context});
+ state=preferExploration(state,id(3),id(12),12);
+ state=recordCompletedExploration(state,id(3),source(14));
+ assert.deepEqual(state.workflow.latestExplorations[id(3)],source(14));
+ const h=harness(parseStudioState(JSON.parse(JSON.stringify(state))),{rows:[receipt(12)]});
+ const urls=[],original=h.options.fetcher;
+ h.options.fetcher=url=>{urls.push(url);return original(url);};
+ assert.equal(await prepareExplorationDraft({...h.options,conversationId:id(3)}),'retained');
+ assert.equal(urls.length,2);
+ assert.ok(urls[1].endsWith('imageId='+id(12)));
+ const draft=h.getState().drafts[0];
+ assert.deepEqual(draft.creationContext,{...context,explorationSource:{...source(12),projectId:id(2),conversationId:id(3)}});
+ assert.equal(draft.approval.status,'unapproved');
+ assert.equal(h.getState().references.length,0);
+});
+
+test('a candidata vinda da galeria sem histórico só entra na v0 após reconfirmação exata',async()=>{
+ const state=preferExploration(initial(),'references',id(12),12);
+ assert.deepEqual(state.workflow.latestExplorations.references,source(12));
+ for(const bad of [receipt(12,'running'),receipt(12,'unknown'),receipt(11),{...receipt(12),ordinal:11},{...receipt(12),project_id:id(90)}]){
+  const h=harness(state,{rows:[bad]});
+  await assert.rejects(prepareExplorationDraft(h.options),/exploration_unconfirmed/);
+  assert.equal(h.reads(),1);assert.equal(h.asset(),null);
+ }
+ const h=harness(state);
+ assert.equal(await prepareExplorationDraft(h.options),'retained');
+ assert.equal(h.getState().drafts[0].creationContext.explorationSource.imageId,id(12));
+ assert.throws(()=>preferExploration(initial(),id(89),id(12),12));
+ assert.throws(()=>preferExploration(initial(),'references',id(12),-1));
+});
+
+test('se a preferência muda durante o carregamento nenhuma das duas imagens é gravada',async()=>{
+ const h=harness(preferExploration(recordCompletedExploration(initial(),'references',source(13)),'references',id(12),12));
+ const original=h.options.fetcher;
+ h.options.fetcher=async url=>{
+   const response=await original(url);
+   if(url.includes('/image?'))h.options.change(state=>preferExploration(state,'references',id(13),13));
+   return response;
+ };
+ await assert.rejects(prepareExplorationDraft(h.options),/exploration_changed/);
+ assert.equal(h.asset(),null);
+});
+
+test('o formato Story sozinho admite o protótipo escolhido sem substituir texto, imagem ou origem',async()=>{
+ const state=preferExploration(setPostFormat(initial(),id(3),'story'),id(3),id(12),12);
+ const h=harness(state);
+ assert.equal(await prepareExplorationDraft({...h.options,conversationId:id(3)}),'retained');
+ assert.equal(h.getState().drafts[0].content.format,'story');
+ for(const guarded of [harness(state,{existing:true}),harness(editDraft(state,{field:'headline',value:'Preservar'})),harness(h.getState())]){
+   assert.equal(await prepareExplorationDraft({...guarded.options,conversationId:id(3)}),'preserved');
+   assert.equal(guarded.reads(),0);
+ }
+});
+
+test('a passagem legada da última imagem não atribui referências sem escolha explícita',async()=>{
+ const ref={id:id(44),name:'Detalhe',mime:'image/png',size:11,width:1,height:1,source:{kind:'local-upload'}};
+ const creationContext={postContext:{objective:'',message:'A',action:''},references:[ref]};
+ const h=harness(recordCompletedExploration(initial(),'references',{...source(12),creationContext}));
+ assert.equal(await prepareExplorationDraft(h.options),'retained');
+ const context=h.getState().drafts[0].creationContext;
+ assert.deepEqual(context.references,[]);
+ assert.deepEqual(context.postContext,creationContext.postContext);
+});
+
+test('trocar de projeto durante a gravação do estado impede copiar bytes para o post anterior',async()=>{
+ const h=harness(preferExploration(initial(),'references',id(12),12));
+ h.options.flush=async()=>{h.options.change(state=>({...state,projectId:id(45)}));};
+ await assert.rejects(prepareExplorationDraft(h.options),/exploration_changed/);
+ assert.equal(h.asset(),null);
 });

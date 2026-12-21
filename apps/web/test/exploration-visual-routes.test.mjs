@@ -22,6 +22,14 @@ function visual(bytes=png){
  const original={sha256:createHash('sha256').update(bytes).digest('hex'),mime:'image/png',byteLength:bytes.length};
  return {visualInput:{version:1,policy:'optimized-v1',entries:[{id:id(5),ordinal:1,role:'reference',inputOrigin:'local-upload',original,transport:{...original,width:1,height:1},transformation:'none'}]},referenceImages:[{id:id(5),mime:'image/png',data:bytes.toString('base64')}]};
 }
+function selectionStore(manifest){
+ const {entries}=manifest;
+ return {
+  read:async()=>({revision:1,state:{references:entries,projectReferenceIds:entries.map(entry=>entry.id),posts:[]}}),
+  readSnapshot:async(_actor,projectId,requestId)=>({projectId,requestId,conversationId:scope.conversationId,batchId:scope.batchId,
+   selectionRevision:1,purpose:'parallel',manifestDigest:visualInputDigest(manifest)}),
+ };
+}
 function paddedPng(){
  const data=Buffer.from(`Note\0${'synthetic '.repeat(8000)}`),type=Buffer.from('tEXt'),chunk=Buffer.alloc(data.length+12);chunk.writeUInt32BE(data.length);type.copy(chunk,4);data.copy(chunk,8);
  let crc=0xffffffff;for(const byte of Buffer.concat([type,data])){crc^=byte;for(let i=0;i<8;i++)crc=(crc>>>1)^((crc&1)?0xedb88320:0);}chunk.writeUInt32BE((crc^0xffffffff)>>>0,chunk.length-4);
@@ -29,8 +37,8 @@ function paddedPng(){
 }
 
 test('plan valida bytes completos antes do planner; poll exige só manifesto',async()=>{
- const calls=[],intents=[],route=createExplorationPlannerRoute({...auth,allowSubmit:true,prepareVisualAuthority,plannerFor:intent=>{intents.push(intent);return{submit:async input=>{calls.push(input);return{status:'running',retryAutomatically:false};},poll:async input=>{calls.push(input);return{status:'unknown',retryAutomatically:false};}};}});
  const v=visual(paddedPng()),body={...scope,requestId:id(6),op:'submit',apiKey:key,...v};assert.ok(JSON.stringify(body).length>65536);
+ const calls=[],intents=[],route=createExplorationPlannerRoute({...auth,allowSubmit:true,prepareVisualAuthority,selectionStore:selectionStore(v.visualInput),plannerFor:intent=>{intents.push(intent);return{submit:async input=>{calls.push(input);return{status:'running',retryAutomatically:false};},poll:async input=>{calls.push(input);return{status:'unknown',retryAutomatically:false};}};}});
  assert.equal((await route(request(body))).status,202);assert.deepEqual(calls[0].referenceImages,v.referenceImages);
  assert.equal(intents[0].intentSecret,deriveExplorationIntent(bindings,{...scope,actor,purpose:'batch',visualInput:v.visualInput}).intentSecret);
  const {intentId,referenceImages,...poll}=body;
@@ -109,7 +117,7 @@ test('capacidade visual impede planejar sem execução disponível e não bloque
  const body={...scope,op:'submit',requestId:id(7),apiKey:key},v=visual();
  const disabled=createExplorationPlannerRoute({...auth,allowSubmit:true,visualMode:'disabled',plannerFor});
  assert.equal((await disabled(request({...body,...v}))).status,503);
- const required=createExplorationPlannerRoute({...auth,allowSubmit:true,visualMode:'required',prepareVisualAuthority,plannerFor});
+ const required=createExplorationPlannerRoute({...auth,allowSubmit:true,visualMode:'required',prepareVisualAuthority,selectionStore:selectionStore(v.visualInput),plannerFor});
  assert.equal((await required(request(body))).status,503);assert.equal((await required(request({...body,...v}))).status,202);
  const {intentId,...legacyPoll}=body;assert.equal((await required(request({...legacyPoll,op:'poll'}))).status,202);
  assert.equal(submits,1);assert.equal(polls,1);

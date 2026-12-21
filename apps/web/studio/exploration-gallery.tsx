@@ -11,7 +11,11 @@ function mergeImages(incoming: ExplorationImageRecord[], previous: ExplorationIm
   return [...byId.values()].sort((a, b) => (b.ordinal ?? 0) - (a.ordinal ?? 0));
 }
 
-export default function ExplorationGallery({ projectId, completed, selectedIds, onUseReference, onRemoveReference, phase = "idle", countdown = null }: { projectId: string; completed: number; selectedIds: string[]; onUseReference: (imageId: string, file: File, ordinal?: number) => Promise<void>; onRemoveReference?:(imageId:string)=>Promise<void>; phase?: "idle" | "generating" | "waiting" | "blocked"; countdown?: number | null }) {
+export default function ExplorationGallery({ projectId, completed, selectedIds, onUseExact, onRefine, choiceLocked, onUseReference, onRemoveReference, phase = "idle", countdown = null }: { projectId: string; completed: number; selectedIds: string[];
+  onUseExact?:(imageId:string,ordinal:number)=>Promise<boolean>;
+  onRefine?:(imageId:string,file:File,ordinal:number)=>Promise<void>;
+  choiceLocked?:boolean;
+  onUseReference: (imageId: string, file: File, ordinal?: number) => Promise<void>; onRemoveReference?:(imageId:string)=>Promise<void>; phase?: "idle" | "generating" | "waiting" | "blocked"; countdown?: number | null }) {
   const [images, setImages] = useState<ExplorationImageRecord[] | null>(null);
   const [notice, setNotice] = useState("");
   const [loading, setLoading] = useState(false);
@@ -74,6 +78,19 @@ export default function ExplorationGallery({ projectId, completed, selectedIds, 
       setSelecting(null);
     }
   }
+  async function choose(item:ExplorationImageRecord,exact:boolean) {
+    if(selectionLock.current||choiceLocked||!item.ordinal)return;
+    selectionLock.current=true;setSelecting(item.id);setNotice('');
+    try {
+      if(exact){
+        if(!await onUseExact?.(item.id,item.ordinal))setNotice('Não foi possível abrir a proposta neste rascunho.');
+      }else if(onRefine){
+        await onRefine(item.id,await fetchExplorationImageFile(projectId,item.id),item.ordinal);
+        setNotice('Imagem adicionada à direção. Confira o que variar.');
+      }
+    }catch{setNotice('Não foi possível confirmar a alteração da seleção.');}
+    finally{selectionLock.current=false;setSelecting(null);}
+  }
   async function removeImage(imageId:string) {
     if(!onRemoveReference||selectionLock.current)return;
     selectionLock.current=true;setSelecting(imageId);setNotice('');
@@ -91,7 +108,11 @@ export default function ExplorationGallery({ projectId, completed, selectedIds, 
   function imageCard(item: ExplorationImageRecord) {
     const label = item.ordinal ? String(item.ordinal) : item.id, selected = selectedIds.includes(item.id);
     return <figure key={item.id} data-image-id={item.id} data-selected={selected ? "true" : undefined}>
-      {item.state === "completed" ? <><ReferencePreview src={explorationImageUrl(projectId,item.id)} title={`Imagem ${label}`}/><figcaption>Imagem {label}</figcaption><div className="reference-card-actions"><label className="reference-choice"><input type="checkbox" aria-label={`Escolher imagem ${label}`} checked={selected} disabled={selected&&!onRemoveReference} aria-disabled={Boolean(selecting)||undefined} onChange={()=>{if(selected)void removeImage(item.id);else void useImage(item.id,item.ordinal);}}/>{selecting===item.id?'Atualizando…':selected?'Escolhida':'Escolher'}</label><span className="reference-source" data-origin="generated">Gerada pelo Compor</span></div></> : <><p role="status">{item.state === "running" ? "Geração em andamento." : item.state === "rejected" ? "Chave recusada; nenhuma imagem foi gerada." : item.state === "quality_held" ? "Proposta retida pela revisão de qualidade." : item.state === "failed" ? "A imagem não chegou. Você pode tentar de novo." : "Resultado não confirmado."}</p><figcaption>Imagem {label}</figcaption></>}
+      {item.state === "completed" ? <><ReferencePreview src={explorationImageUrl(projectId,item.id)} title={`Imagem ${label}`}/><figcaption>Imagem {label}</figcaption><div className="reference-card-actions"><label className="reference-choice"><input type="checkbox" aria-label={`Escolher imagem ${label}`} checked={selected} disabled={selected&&!onRemoveReference} aria-disabled={Boolean(selecting)||undefined} onChange={()=>{if(selected)void removeImage(item.id);else void useImage(item.id,item.ordinal);}}/>{selecting===item.id?'Atualizando…':selected?'Escolhida':'Escolher'}</label><span className="reference-source" data-origin="generated">Gerada pelo Compor</span></div>
+        {item.ordinal&&(onUseExact||onRefine)&&<div className="reference-card-actions">
+          {onUseExact&&<button type="button" className="studio-button-secondary" disabled={choiceLocked||Boolean(selecting)} onClick={()=>void choose(item,true)}>Usar esta</button>}
+          {onRefine&&<button type="button" className="studio-button-secondary" disabled={choiceLocked||Boolean(selecting)} onClick={()=>void choose(item,false)}>Mais como esta</button>}
+        </div>}</> : <><p role="status">{item.state === "running" ? "Geração em andamento." : item.state === "rejected" ? "Chave recusada; nenhuma imagem foi gerada." : item.state === "quality_held" ? "Proposta retida pela revisão de qualidade." : item.state === "failed" ? "A imagem não chegou. Você pode tentar de novo." : "Resultado não confirmado."}</p><figcaption>Imagem {label}</figcaption></>}
 
     </figure>;
   }

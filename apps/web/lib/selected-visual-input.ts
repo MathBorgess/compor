@@ -9,6 +9,11 @@ const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const invalid=()=>Error('Não foi possível preparar as imagens selecionadas.');
 const hash=async(blob:Blob)=>sha256Hex(await blob.arrayBuffer());
 
+// Guard both new and previously saved attempts before accessing any files.
+export function assertOriginalFilesOnly(manifest?:VisualInputManifest){
+  if(manifest?.entries.some(entry=>entry.inputOrigin==='generated'))throw Error('generated_plan_unavailable');
+}
+
 export function hasExternalReferences(references:readonly StudioReference[]):boolean {
   return references.some(({source})=>source!==undefined&&'originUrl' in source);
 }

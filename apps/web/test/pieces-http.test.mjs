@@ -27,6 +27,19 @@ test('não lê nem grava projeto de outra pessoa', async () => {
   assert.equal(calls, 0);
 });
 
+test('HTTP 409 inclui o motivo quando faltam campos de um carrossel', async () => {
+  const {createProjectPieceStore}=await import('../lib/piece-store.ts');
+  const conflict={status:'conflict',currentVersion:2,reason:'carousel_fields_required'};
+  const store=createProjectPieceStore({url:'https://example.supabase.co',anonKey:'sb_publishable_test',fetchImpl:async url=>{
+    assert.equal(url.pathname,'/rest/v1/rpc/save_piece_version_v2');
+    return Response.json(conflict);
+  }});
+  const routes=createPieceRoutes({appOrigin:'https://compor.test',resolveActor:async()=>actor,ownsProject:async()=>true,pieceStore:store});
+  const result=await routes.POST(request({projectId,pieceId,expectedVersion:2,baseVersion:2,content}));
+  assert.equal(result.status,409);
+  assert.deepEqual(await result.json(),conflict);
+});
+
 test('lista versões com metadata pelo RPC autorizado e rejeita projeto divergente', async () => {
   const { createProjectPieceStore } = await import('../lib/piece-store.ts');
   let upstream;

@@ -15,3 +15,22 @@ npm test
 ```
 
 As rotas autenticadas do estúdio vinculam a operação ao usuário, ao projeto e à autorização antes de chamar o adaptador. Reservas, idempotência durável, armazenamento privado e recuperação pertencem aos chamadores. [Arquitetura do Compor](../../docs/architecture.md)
+
+## Avaliação privada de modelos
+
+O submódulo de servidor `@compor/images-api/evaluation` expõe `imageEvaluationSpec`, `validateImageEvaluationInput` e `evaluateImage`. O handler público e os perfis Flare continuam separados. O adaptador não procura chaves. O chamador autentica a pessoa, valida a propriedade e o consentimento, reserva a tentativa e seu orçamento e fornece a credencial exclusiva do provedor. A imagem e o uso retornam em memória para armazenamento privado. A presença de uma chave não habilita um modelo.
+
+Cada operação solicita um PNG em 1K e recebe as referências como bytes em linha, na ordem aprovada. Os quatro perfis aceitam 4:5 e 9:16. Os limites locais são 2 MiB no total de referências, 2048 px por eixo, 3 MiB no corpo enviado e 12 MiB na resposta. O pré-voo examina contêiner e dimensões. A entrada JPEG requer validação prévia pelo fluxo de ingestão, pois o adaptador não decodifica os pixels JPEG. Os PNGs passam pelo validador completo antes de envio ou entrega.
+
+| Perfil | Operador e modelo | Limites de referências |
+| --- | --- | --- |
+| `muse` | Meta, [Muse Image 2](https://openrouter.ai/api/v1/images/models/meta/muse-image-2/endpoints) | Até 10 |
+| `flux` | Black Forest Labs, [FLUX 3.1 Image](https://openrouter.ai/api/v1/images/models/black-forest-labs/flux-3-1-image/endpoints) com `quality: low` | Até 10 com pelo menos 256 px por eixo |
+| `seedream` | Seed, [Seedream 5.5](https://openrouter.ai/api/v1/images/models/bytedance-seed/seedream-5-5/endpoints) | Até 10, com cobrança por entrada |
+| `gemini` | Google, [Nano Banana 3](https://aistudio.google.com/docs/models/gemini-nano-banana-3) direto | Até 10 de objetos e 4 de personagens. Acima de 4, informar `kind` em cada entrada |
+
+O [OpenRouter Images](https://openrouter.ai/docs/guides/overview/multimodal/image-generation) recebe uma lista com um operador, sem fallback e com `data_collection: deny`. O adaptador verifica o operador informado na resposta, exige PNG em base64 e nunca busca URLs de saída. Como o gateway varia as dimensões concretas de 1K, adotamos para avaliação uma faixa de 0,5 a 2,1 megapixels e desvio relativo de até 2% na proporção. Preservamos os pixels recebidos.
+
+A [Gemini API](https://aistudio.google.com/docs/image-generation) recebe a chamada direta em Interactions, revisão `2026-05-20`, com PNG opaco solicitado. Exigimos uma imagem final de 895×1120 em 4:5 ou 756×1344 em 9:16. [Desligar a persistência da interação](https://aistudio.google.com/docs/interactions-overview) e bloquear treinamento no gateway não garantem retenção zero.
+
+Em falhas após o envio, o resultado fica desconhecido, salvo recusa de credencial em HTTP 401 ou 403. O adaptador não repete a chamada. Contadores e custo reportado pelo gateway podem ser nulos. A [contagem do Gemini](https://aistudio.google.com/docs/tokens) não informa aqui um valor faturado. O controle financeiro precisa acompanhar o perfil, as fontes e a tarifa aplicável antes de admitir qualquer envio. Os testes simulam o transporte e não comprovam acesso, qualidade visual, latência ou cobrança.

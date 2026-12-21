@@ -52,7 +52,7 @@ test('lista peças mais recentes, com cursor por peça e paginação mesmo com m
   } finally { await client.close(); }
 });
 
-test('listas MCP incluem versões com formatos do estúdio sem expor seus campos internos', async () => {
+test('listas MCP preservam carrosséis legados e governados sem expor campos desconhecidos', async () => {
   const piece = pieceId(1);
   const legacy = row(piece, 1);
   const story = row(piece, 2);
@@ -63,11 +63,18 @@ test('listas MCP incluem versões com formatos do estúdio sem expor seus campos
       ...carousel.content,
       format: 'carousel',
       visualInvariants: 'Fundo creme',
-      frames: [1, 2].map(position => ({
+      frames: [1, 2, 3].map(position => ({
         id: pieceId(position + 1), position, role: 'quadro', headline: 'Arte', body: '', visualCue: '', assetId: null,
       })),
     },
   }];
+  const governed = { ...rows[2], version: 4, content: {
+    ...rows[2].content,
+    carouselPlan: { mode: 'editorial_art', tokens: { light: '#FAF0E6' },
+      slides: rows[2].content.frames.map(({ id }) => ({ frameId: id, layout: 'framed_plate', alt: 'Arte', diagram: { type: 'flow', labels: ['Argila'] } })) },
+    carouselRender: { planSha256: 'a'.repeat(64), frames: rows[2].content.frames.map(({ id }) => ({ frameId: id, sha256: 'b'.repeat(64), alt: 'Arte' })) },
+  } };
+  rows.push(governed);
   const client = await clientFor(async request => {
     const sort = new URL(request).searchParams.get('order');
     return Response.json(sort === 'version.asc' ? rows : [...rows].reverse());
@@ -76,18 +83,34 @@ test('listas MCP incluem versões com formatos do estúdio sem expor seus campos
     const historyCall = { name: 'list_piece_versions', arguments: { projectId: project, pieceId: piece } };
     const summaryCall = { name: 'list_pieces', arguments: { projectId: project } };
     const history = await client.callTool(historyCall);
-    assert.deepEqual(history.structuredContent.versions.map(version => version.content), [legacy.content, story.content, carousel.content]);
+    assert.deepEqual(history.structuredContent.versions.map(version => version.content), rows.map(version => version.content));
     const summary = await client.callTool(summaryCall);
     assert.deepEqual(summary.structuredContent, {
-      pieces: [{ pieceId: piece, latestVersion: 3, headline: carousel.content.headline, createdAt: carousel.created_at }],
+      pieces: [{ pieceId: piece, latestVersion: 4, headline: carousel.content.headline, createdAt: carousel.created_at,
+        format: 'carousel', visualInvariants: governed.content.visualInvariants, frames: governed.content.frames,
+        carouselPlan: governed.content.carouselPlan, carouselRender: governed.content.carouselRender }],
       nextCursor: piece,
     });
+    rows.pop();
+    const legacySummary = await client.callTool(summaryCall);
+    assert.deepEqual(legacySummary.structuredContent.pieces[0], {
+      pieceId: piece, latestVersion: 3, headline: carousel.content.headline, createdAt: carousel.created_at,
+      format: 'carousel', visualInvariants: rows[2].content.visualInvariants, frames: rows[2].content.frames,
+    });
 
-    rows = [{ ...carousel, content: { ...rows[2].content, unexpected: 'não divulgar' } }];
-    for (const call of [historyCall, summaryCall]) {
-      const result = await client.callTool(call);
-      assert.equal(result.isError, true);
-      assert.doesNotMatch(JSON.stringify(result), /não divulgar/);
+    const { carouselPlan } = governed.content;
+    for (const content of [
+      { ...rows[2].content, unexpected: 'não divulgar' },
+      { ...governed.content, carouselPlan: { ...carouselPlan, slides: carouselPlan.slides.map(slide => ({
+        ...slide, diagram: { ...slide.diagram, unexpected: 'não divulgar' },
+      })) } },
+    ]) {
+      rows = [{ ...carousel, content }];
+      for (const call of [historyCall, summaryCall]) {
+        const result = await client.callTool(call);
+        assert.equal(result.isError, true);
+        assert.doesNotMatch(JSON.stringify(result), /não divulgar/);
+      }
     }
   } finally { await client.close(); }
 });

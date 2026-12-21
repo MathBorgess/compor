@@ -1,8 +1,8 @@
 import {createHash,createHmac,timingSafeEqual} from 'node:crypto';
-import {validateExplorationContext,validateExplorationPlan,validateCompletedExplorationPlan} from './exploration-plan-contract.mjs';
+import {validateExplorationContext,validateExplorationInput,validateExplorationPlan,validateCompletedExplorationPlan} from './exploration-plan-contract.mjs';
 import {parseVisualInputManifest,visualInputMatchesProject} from './visual-input-contract.mjs';
 import {parseVisualInput} from './visual-input.mjs';
-export {validateExplorationContext,validateExplorationPlan,validateCompletedExplorationPlan} from './exploration-plan-contract.mjs';
+export {validateExplorationContext,validateExplorationInput,validateExplorationPlan,validateCompletedExplorationPlan} from './exploration-plan-contract.mjs';
 
 const uuid=x=>typeof x==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(x);
 const identifier=(x,prefix)=>typeof x==='string'&&new RegExp(`^${prefix}_[A-Za-z0-9_-]{1,128}$`).test(x)&&!/sk-/i.test(x);
@@ -29,13 +29,15 @@ export function createExplorationPlannerBindings({secret,source,apiKey}={}){
 export function createExplorationPlanner({store,bindings,provider,authorize,authorizeVisualInput}={}){
  if(!['reserve','get','bind','finish'].every(k=>typeof store?.[k]==='function')||!['digest','issue','verify'].every(k=>typeof bindings?.[k]==='function')||!['create','get'].every(k=>typeof provider?.[k]==='function')||typeof authorize!=='function')throw Error('invalid configuration');
  async function prepare(input,dispatch=false){
-  if(!object(input)||![input.actor?.userId,input.projectId,input.batchId,input.requestId].every(uuid)||!(input.conversationId==='references'||uuid(input.conversationId))||typeof input.actor?.token!=='string'||!input.actor.token||!validateExplorationContext(input.context))return null;
+  if(!object(input)||![input.actor?.userId,input.projectId,input.batchId,input.requestId].every(uuid)||!(input.conversationId==='references'||uuid(input.conversationId))||typeof input.actor?.token!=='string'||!input.actor.token||!validateExplorationInput(input.context,input.visualInput))return null;
   // Freeze the request before authorization yields; later caller mutation must
   // not change bytes/context after the digest or reservation is established.
   const context=structuredClone(input.context),actor={userId:input.actor.userId,token:input.actor.token};
   const scope={userId:actor.userId,projectId:input.projectId,conversationId:input.conversationId,batchId:input.batchId,requestId:input.requestId};
   let visualInput,referenceImages;
   if(input.visualInput!==undefined){visualInput=parseVisualInputManifest(input.visualInput);if(dispatch)({visualInput,referenceImages}=parseVisualInput(visualInput,input.referenceImages));}
+  // Recovery remains readable. A legacy snapshot may never authorize a new upload.
+  if(dispatch&&visualInput?.entries.some(entry=>entry.inputOrigin==='generated'))return null;
   if(visualInput!==undefined&&!visualInputMatchesProject(visualInput,scope.projectId))return null;
   if(input.referenceImages!==undefined&&(!dispatch||visualInput===undefined))return null;
   const permitted=await authorize({actor,projectId:scope.projectId,conversationId:scope.conversationId});if(permitted!==true)return null;

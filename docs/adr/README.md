@@ -114,5 +114,11 @@ Para entender o código atual, comece pelo [mapa da arquitetura](../architecture
 | [0100](0100-autosalvamento-da-direcao-de-campanha.md) | implementação local | Digitação agrupada no salvamento local da direção de campanha |
 | [0102](0102-rotas-publicas-no-proxy.md) | implementação local | Resolução das URLs públicas pelo proxy do estúdio |
 | [0104](0104-recuperacao-de-tentativas-no-servidor.md) | implementação local | Inspeção autenticada, encerramento sem reserva e admissão após imagem salva |
+| [0105](0105-contrato-compartilhado-atelie-mare.md) | implementação local | Histórico e recibos do contrato Ateliê Maré para Web e MCP |
+| [0106](0106-artefato-portatil-de-prototipagem.md) | implementação local | SVG autocontido editável separado da arte integral de post |
+| [0107](0107-escolhas-visuais-e-avaliacao-de-imagens.md) | aplicação local e migração remota | Escolhas visuais, preferência de v0 e avaliação privada de modelos |
+| [0108](0108-refinamento-por-gesto.md) | implementação local | Gesto variável e correção de mãos no planejador V3 |
+| [0109](0109-exploracao-por-texto-e-roteamento.md) | implementação local | Escolhas geradas por texto e roteamento do lote visual V3 |
+| [0110](0110-provas-por-versao-e-escolha-visual.md) | implementação local | Provas do Ateliê por versão, aceite por peça e escolha de composição no V3 |
 
 Mudanças posteriores não apagam registros anteriores. Registre a parte substituída, sua razão, a fonte da decisão e a evidência disponível. Não promova um status por inferência a partir da existência de código. Em especial, o uso atual da Agents API está documentado no ADR 0016, enquanto o status histórico do ADR 0011 permanece inalterado.

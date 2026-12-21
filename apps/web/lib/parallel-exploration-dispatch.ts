@@ -1,15 +1,13 @@
-import {byokJsonHeaders} from './openai-byok-transport.ts';
 import * as z from './schema.ts';
 import {validateCompletedExplorationPlan,validateExplorationContext} from '@compor/agents-api/exploration-plan-contract';
 import {createParallelJournalStore,parseParallelPreparation,type ParallelPreparation,type ParallelJournal} from './parallel-exploration-journal.ts';
 import {createParallelIntentClient} from './parallel-exploration-intent-client.ts';
-import {createParallelExplorationClient,ParallelBatchAbsent,type BatchSnapshot} from './parallel-exploration-client.ts';
+import {createParallelExplorationClient,ParallelBatchAbsent,requestExplorationPlan,type BatchSnapshot} from './parallel-exploration-client.ts';
 import {observeParallelBatch,observeWithinDeadline,ParallelObservationError} from './parallel-exploration-observer.ts';
 import {parseVisualInputManifest,type VisualInputManifest} from '@compor/agents-api/visual-input-contract';
 import {assertReferenceVisualCapability,type VisualAuthorityScope} from './reference-visual-authority.ts';
-import {selectedVisualInputImages,visualInputImages,type SelectedVisualInput} from './selected-visual-input.ts';
+import {assertOriginalFilesOnly,selectedVisualInputImages,visualInputImages,type SelectedVisualInput} from './selected-visual-input.ts';
 
-const response=z.object({status:z.enum(['running','completed','failed','unknown','unavailable','busy','conflict']),retryAutomatically:z.literal(false),requestId:z.optional(z.uuid()),batchId:z.optional(z.uuid()),plan:z.optional(z.unknown()),planBinding:z.optional(z.string().check(z.minLength(1)).check(z.maxLength(8192)))});
 type Store=ReturnType<typeof createParallelJournalStore>;
 type Options={store:Store;createVisualAuthoritySnapshot?:(scope:VisualAuthorityScope,manifest:VisualInputManifest)=>Promise<void>;visualAuthorityHeaders?:(scope:VisualAuthorityScope,manifest:VisualInputManifest)=>Promise<Record<string,string>>;fetchApi?:typeof fetch;allowed:()=>boolean;canInspect:()=>boolean;visible:()=>boolean;beforePlan?:(preparation:ParallelPreparation,signal:AbortSignal)=>Promise<void>;onPlanning:(status:string)=>void;onSnapshot:(value:{snapshot:BatchSnapshot;journal:ParallelJournal})=>void|Promise<void>;onUnavailable:()=>void;sleep:(ms:number)=>Promise<void>;now:()=>number};
 
@@ -59,11 +57,11 @@ export function createParallelDispatcher(options:Options){
     const visualAuthority=op==='submit'?await authority(value):undefined;ensure();
     if(visualAuthority&&visual)assertReferenceVisualCapability(value.userId,visual,visualAuthority.headers);
     signal.throwIfAborted();
-    const result=await fetchApi('/api/studio/exploration-batches/plan',{method:'POST',headers:{...headers,...visualAuthority?.headers,...(value.credentialSource==='byok'?byokJsonHeaders(key):{})},signal:op==='submit'?commandAbort.signal:AbortSignal.any([signal,commandAbort.signal]),body:JSON.stringify({op,projectId:value.projectId,conversationId:value.conversationId,batchId:value.batchId,requestId:value.planRequestId,context:value.context,...(visual?{visualInput:visual}:{}),...(images?{referenceImages:images}:{}),...(op==='submit'?{intentId:value.intentId}:{})})});
-    const payload=response.parse(await result.json());
-    if(payload.requestId!==undefined&&payload.requestId!==value.planRequestId)throw Error('plan_mismatch');
-    if(payload.status==='completed'&&(!result.ok||payload.batchId!==value.batchId||payload.requestId!==value.planRequestId||!payload.planBinding||!validateExplorationContext(value.context)||!validateCompletedExplorationPlan(payload.plan,value.context,visual)))throw Error('plan_mismatch');
-    return payload;
+    const submit=op==='submit';
+    const {result}=await requestExplorationPlan(fetchApi,value,key,
+      submit?commandAbort.signal:AbortSignal.any([signal,commandAbort.signal]),
+      submit?{headers:visualAuthority?.headers,images}:undefined);
+    return result;
   }
   function confirmIntent(value:ParallelPreparation,key:string,snapshot?:SelectedVisualInput){
     return observeWithinDeadline(async(_signal,remaining)=>{
@@ -82,6 +80,7 @@ export function createParallelDispatcher(options:Options){
     const preparation=parseParallelPreparation(input);
     if(!preparation.intentId||preparation.expectedEpoch===undefined||preparation.stage!=='planning'||preparation.planSubmitted||preparation.revocationRequested||(preparation.credentialSource==='byok'&&!/^sk-[^\s]{20,300}$/.test(apiKey)))throw Error('parallel_invalid');
     if(Boolean(snapshot)!==(preparation.visualInput!==undefined))throw Error('visual_snapshot_unavailable');
+    assertOriginalFilesOnly(snapshot?.manifest);
     savingIntent=store.createBeforePlanning(preparation,snapshot);
     current=await savingIntent;savingIntent=null;ensure();
     current=await confirmIntent(current,apiKey,snapshot);ensure();
@@ -149,6 +148,7 @@ export function createParallelDispatcher(options:Options){
     if(started)throw Error('parallel_already_started');started=true;ensure();
     if(preparation.stage!=='planned'||!preparation.intentId||preparation.expectedEpoch===undefined||!preparation.planSubmitted||(preparation.credentialSource==='byok'&&!/^sk-[^\s]{20,300}$/.test(apiKey)))throw Error('parallel_invalid');
     const manifest=preparation.visualInput===undefined?undefined:parseVisualInputManifest(preparation.visualInput);
+    assertOriginalFilesOnly(manifest);
     if(manifest?.entries.some(entry=>entry.inputOrigin==='external')){
       const original=await observeWithinDeadline(()=>authority(preparation),now);ensure();
       if(!original)throw Error('reference_authority_unavailable');

@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
+import {visualInputDigest} from '@compor/agents-api/visual-input';
 import {existsSync} from 'node:fs';
 import {mkdtemp,writeFile,rm} from 'node:fs/promises';
 import {basename} from 'node:path';
@@ -114,7 +116,11 @@ test('o estúdio recupera um plano revogado e executa o mesmo lote por gesto com
 test('um único lote abre seleção fora de inert, pausa no timer sem segunda rodada e recupera resultado incerto pelo mesmo recibo',{skip:!existsSync(browserPath),timeout:90000},async t=>{
  const fixture=await mkdtemp(new URL('../pages/parallel-studio-pause-test-',import.meta.url));let child,browser;
  t.after(async()=>{try{await browser?.close();}finally{try{await stopApp(child);}finally{await rm(fixture,{recursive:true,force:true});}}});
- await writeFile(new URL('index.jsx',`file://${fixture}/`),`'use client';import StudioApp from '../../studio/studio-app';export default function Fixture(){return <StudioApp userId="${userId}" hasApiKey={true} canUseAI={true} credentialSource="default" credentialEpoch={0} defaultAvailable={true} parallelAvailable={true} getApiKey={()=>''} keyInput={<span>Conectada</span>} onRemoveKey={()=>{}} initialObjective="Oficina de cerâmica" isAuthenticated={()=>true}/>;}`);
+ await writeFile(new URL('index.jsx',`file://${fixture}/`),`'use client';import {useEffect,useState} from 'react';import StudioApp from '../../studio/studio-app';export default function Fixture(){
+  const [visual,setVisual]=useState(null);
+  useEffect(()=>setVisual(location.search==='?visual'),[]);
+  if(visual===null)return null;
+  return <StudioApp userId="${userId}" hasApiKey={true} canUseAI={true} credentialSource="default" credentialEpoch={0} defaultAvailable={true} parallelAvailable={true} selectedVisualsAvailable={visual} selectedVisualsRequired={visual} referenceAuthorityEnabled={visual} getApiKey={()=>''} keyInput={<span>Conectada</span>} onRemoveKey={()=>{}} initialObjective={visual?'':'Oficina de cerâmica'} isAuthenticated={()=>true}/>;}`);
  const socket=createServer();await new Promise(resolve=>socket.listen(0,'127.0.0.1',resolve));const port=socket.address().port;await new Promise(resolve=>socket.close(resolve));const origin=`http://127.0.0.1:${port}`;
  let startup='';child=spawn(process.execPath,['node_modules/next/dist/bin/next','dev','-p',String(port),'-H','127.0.0.1'],{stdio:['ignore','pipe','pipe'],env:{...process.env,APP_ORIGIN:origin}});for(const stream of [child.stdout,child.stderr])stream.on('data',chunk=>{startup=(startup+chunk).slice(-6000);});
  await waitForApp({url:`${origin}/${basename(fixture)}`,child,signal:t.signal,diagnostics:()=>startup});
@@ -122,9 +128,11 @@ test('um único lote abre seleção fora de inert, pausa no timer sem segunda ro
  const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC','base64');
 
  // A mesma fixture cobre a bancada legada e a seleção durante o lote no compositor.
- for(const entry of ['references','timeout','composer']){
-  const composerEntry=entry==='composer';
-  const context=await browser.newContext({viewport:{width:1440,height:1000}});
+ // An opaque blue pixel distinguishes proposal 2 from the red upload and its siblings.
+ const secondImage=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAACXBIWXMAAAPoAAAD6AG1e1JrAAAADElEQVQImWOQ9bsBAAHPAUQK73JsAAAAAElFTkSuQmCC','base64');
+ for(const entry of ['references','timeout','composer','visual','refine','distance']){
+  const visualEntry=entry==='visual'||entry==='refine'||entry==='distance',composerEntry=entry==='composer'||visualEntry;
+  const context=await browser.newContext({viewport:entry==='distance'?{width:390,height:844}:{width:1440,height:1000}});
   const page=await context.newPage();page.setDefaultTimeout(10000);
   await page.clock.install({time:new Date('2026-11-21T20:45:00Z')});
   const calls=[],batches=new Map(),errors=[];
@@ -132,6 +140,8 @@ test('um único lote abre seleção fora de inert, pausa no timer sem segunda ro
   const batchCompletion=Promise.withResolvers();
   t.after(()=>{revocation.resolve();batchCompletion.resolve();});
   let confirmedSlots=0,createdProject=false;
+  const receipts=new Map(),selectedSignals=[];
+  let revision=0,selection={version:1,references:[],projectReferenceIds:[],posts:[]};
   page.on('pageerror',error=>errors.push(error.message));
   await page.route('**/api/**',async route=>{
    const request=route.request(),path=new URL(request.url()).pathname,body=request.method()==='POST'?request.postDataJSON():null;
@@ -143,27 +153,63 @@ test('um único lote abre seleção fora de inert, pausa no timer sem segunda ro
    }
    if(path==='/api/pieces')return route.fulfill({json:{versions:[],posts:[...catalog.records.values()]}});
    if(path==='/api/agent/image/hold')return route.fulfill({json:{screen:'none'}});
-   if(path==='/api/studio/explorations/image')return route.fulfill({contentType:'image/png',body:png});
+   if(visualEntry&&path.endsWith('/reference-authority/selection')){
+    if(body.op==='read')return route.fulfill({json:{status:'ready',revision,state:selection}});
+    if(body.op==='receipt')return route.fulfill({json:receipts.get(body.commandId)??{status:'absent'}});
+    if(body.op==='write'&&body.expectedRevision===revision){
+     selection={...body.state,references:body.state.references.map(({id,inputOrigin,source})=>({
+      id,inputOrigin,sourceDigest:createHash('sha256').update('compor-reference-source-v1\0').update(JSON.stringify({inputOrigin,source})).digest('hex'),
+     }))};
+     const receipt={status:'applied',commandId:body.commandId,revision:++revision};
+     receipts.set(body.commandId,receipt);
+     return route.fulfill({json:receipt});
+    }
+   }
+   if(visualEntry&&path.endsWith('/reference-authority/snapshot')&&body.op==='create'&&body.selectionRevision===revision){
+    const {requestId,projectId,conversationId,batchId,purpose,selectionRevision,visualInput}=body;
+    const snapshot={requestId,projectId,conversationId,batchId,purpose,selectionRevision,manifestDigest:visualInputDigest(visualInput),consentId:null};
+    return route.fulfill({json:{status:'created',snapshot}});
+   }
+   if(path==='/api/studio/explorations/image'){
+    const imageId=new URL(request.url()).searchParams.get('imageId');
+    const second=visualEntry&&[...batches.values()].some(batch=>batch.imageIds[1]===imageId);
+    return route.fulfill({contentType:'image/png',body:second?secondImage:png});
+   }
    if(path==='/api/studio/explorations'&&request.method()==='GET'){
     const images=[...batches.values()].flatMap(batch=>batch.imageIds.slice(0,confirmedSlots).map((imageId,index)=>({id:imageId,project_id:projectId,state:'completed',created_at:'2026-11-21T20:45:27Z',ordinal:index+1,batch_id:batch.batchId,batch_position:index+1})));
-    return route.fulfill({json:{images}});
+    const before=new URL(request.url()).searchParams.get('beforeOrdinal');
+    return route.fulfill({json:{images:before?images.filter(item=>item.ordinal<Number(before)):images}});
    }
-   if(path.endsWith('/signals'))return body?.action==='selected'?route.fulfill({status:201,json:{signal:{...body,createdAt:'2026-11-21T20:45:27Z'}}}):route.fulfill({json:{signals:[]}});
+   if(path.endsWith('/explorations/signals')){
+    if(body.action==='selected'){
+     const source=[...batches.values()].find(batch=>batch.imageIds.includes(body.imageId));
+     const item=source?.plan.items[source.imageIds.indexOf(body.imageId)];
+     const signal={...body,createdAt:'2026-11-21T20:45:27Z',plan:item?{composition:item.composition,contrast:item.contrast}:null};
+     selectedSignals.push(signal);
+     return route.fulfill({status:201,json:{signal}});
+    }
+    return route.fulfill({json:{signals:selectedSignals.filter(item=>item.pieceId===body.pieceId)}});
+   }
+   if(path.endsWith('/signals'))return route.fulfill({json:{signals:[]}});
    if(path==='/api/studio/chat')return route.fulfill({status:202,json:{status:'completed',text:'Pedido recebido pelo chat de teste.'}});
    if(path==='/api/studio/explorations/status')return route.fulfill({json:{status:'active'}});
    if(path.endsWith('/intent/epoch'))return route.fulfill({json:{epoch:0}});
    if(path.endsWith('/intent'))return route.fulfill({json:{status:'created',epoch:body.expectedEpoch+1}});
    if(path.endsWith('/intent/revoke')){
-    if(composerEntry)await revocation.promise;
+    if(entry==='composer')await revocation.promise;
     return route.fulfill({json:{status:'revoked',epoch:2,revocationEpoch:2}});
    }
    if(path.endsWith('/plan')){
-    const plan=validateExplorationPlan({version:1,items:[1,2,3].map(position=>({position,creativePrompt:`caminho ${position}`,composition:`composição ${position}`,contrast:`contraste ${position}`,differenceFromOthers:`diferença ${position}`}))},body.context);
+    const envelope=visualEntry?{version:2,referenceIds:body.visualInput.entries.map(entry=>entry.id)}:{version:1};
+    const scenes=['Dedos marcam o barro','Oleira diante do torno','Borda da tigela'];
+    const gestures=['Pressionar a borda','Traçar um sulco','Alisar a superfície'];
+    const plan=validateExplorationPlan({...envelope,items:[1,2,3].map(position=>({position,creativePrompt:`caminho ${position}`,composition:scenes[position-1],contrast:`contraste ${position}`,differenceFromOthers:gestures[position-1]}))},body.context,body.visualInput);
     return route.fulfill({json:{status:'completed',retryAutomatically:false,requestId:body.requestId,batchId:body.batchId,plan,planBinding:'synthetic-proof'}});
    }
    if(path.endsWith('/execute')){
     batches.set(body.batchId,body);
     if(entry==='timeout'){await batchCompletion.promise;return route.abort().catch(()=>{});}
+    if(visualEntry&&batches.size===2)confirmedSlots=0;
     return route.fulfill({json:{status:'running',batchId:body.batchId,retryAutomatically:false}});
    }
    if(path==='/api/studio/exploration-batches/status'){
@@ -178,7 +224,18 @@ test('um único lote abre seleção fora de inert, pausa no timer sem segunda ro
   });
   const catalog=await mockPostCatalog(page);
 
-  await page.goto(`${origin}/${basename(fixture)}`);
+  await page.goto(origin+'/'+basename(fixture)+(visualEntry?'?visual':''));
+  if(visualEntry){
+   const refine=entry==='refine'||entry==='distance';
+   await t.test(entry==='distance'?'combina duas propostas e varia só a distância sem reenviar as imagens':refine?'mantém o assunto da segunda proposta e pede gestos diferentes com correção das mãos sem digitar':
+    'começa só com uma imagem, envia o gesto e a distância e usa a segunda proposta confirmada',async()=>{
+    confirmedSlots=3;
+    await visualPost(page,calls,png,secondImage,refine,entry==='distance');
+    assert.deepEqual(errors,[]);
+   });
+   await context.close();
+   continue;
+  }
   if(composerEntry){
    await page.getByLabel('Nome do projeto',{exact:true}).fill('Teste de propostas 21-11');
    await page.getByRole('button',{name:'Criar projeto e continuar',exact:true}).click();
@@ -387,3 +444,190 @@ test('um único lote abre seleção fora de inert, pausa no timer sem segunda ro
   await context.close();
  }
 });
+
+async function visualPost(page,calls,upload,secondImage,refine,onlyGenerated){
+ await page.getByRole('button',{name:'Começar com imagens',exact:true}).click();
+ const composer=page.getByRole('dialog',{name:'Referências deste post',exact:true});
+ const [picker]=await Promise.all([
+  page.waitForEvent('filechooser'),
+  composer.getByRole('button',{name:'Enviar imagem',exact:true}).click(),
+ ]);
+ await picker.setFiles({name:'gesto.png',mimeType:'image/png',buffer:upload});
+ await composer.getByRole('button',{name:'Mostrar o processo',exact:true}).click();
+ await composer.getByRole('combobox',{name:'Manter da referência 1',exact:true}).selectOption('gesture');
+ const distance=composer.getByRole('button',{name:'Distância',exact:true});
+ await distance.click();
+ await composer.getByRole('button',{name:'Ângulo',exact:true}).press('Enter');
+ assert.equal(await distance.getAttribute('aria-pressed'),'false');
+ await composer.getByRole('button',{name:'Desfazer escolha',exact:true}).press('Space');
+ assert.equal(await distance.getAttribute('aria-pressed'),'true');
+ assert.equal(await composer.getByRole('button',{name:'Pedir 3 propostas',exact:true}).isVisible(),true);
+ const sentTo=endpoint=>calls.filter(call=>call.path.endsWith(endpoint)&&call.method==='POST');
+ for(const endpoint of ['/intent','/plan','/execute','/chat'])assert.equal(sentTo(endpoint).length,0);
+ await page.getByRole('button',{name:'Pedir 3 propostas',exact:true}).click();
+ const use=page.getByRole('button',{name:/^Usar esta/});
+ try{await use.nth(2).waitFor();}
+ catch(error){
+  throw Error(JSON.stringify({status:await page.getByRole('status').allTextContents(),calls:calls.map(({path,body})=>[path,body?.op])}),{cause:error});
+ }
+ const plan=sentTo('/plan').find(call=>call.body.op==='submit').body;
+ const batch=sentTo('/execute')[0].body;
+ const origin=plan.visualInput.entries[0];
+ assert.equal(plan.visualInput.version,2);
+ assert.equal(origin.inputOrigin,'local-upload');
+ assert.equal(origin.original.sha256,createHash('sha256').update(upload).digest('hex'));
+ assert.equal(sentTo('/intent')[0].body.authorityRequestId,plan.requestId);
+ assert.deepEqual([plan.context.idea,plan.context.offer,plan.context.direction],['','','']);
+ assert.deepEqual(plan.context.visualChoice,{version:3,intent:'process',textMode:'none',vary:'distance',sources:[{id:origin.id,aspect:'gesture'}]});
+ assert.deepEqual(batch.context,plan.context);
+ assert.deepEqual(batch.referenceImages,plan.referenceImages);
+ assert.deepEqual(batch.plan.referenceIds,[origin.id]);
+ assert.equal(new Set(batch.plan.items.map(item=>item.prompt)).size,3);
+ if(refine)await page.clock.pauseAt(new Date(await page.evaluate(()=>Date.now()+1000)));
+ const second=page.locator('figure').filter({has:page.getByRole('checkbox',{name:'Escolher imagem 2',exact:true})});
+ await second.getByRole('button',{name:'Mais como esta',exact:true}).click();
+ const chosenSource=composer.getByRole('combobox',{name:'Manter da referência 2',exact:true});
+ await chosenSource.waitFor();
+ await page.waitForFunction(()=>document.querySelector('[aria-label="Manter da referência 2"]')?.value==='composition');
+ assert.equal(await distance.getAttribute('aria-pressed'),'true');
+ await chosenSource.selectOption('colors');
+ assert.equal(await chosenSource.inputValue(),'colors');
+ assert.equal(await composer.getByRole('combobox',{name:'Manter da referência 1'}).inputValue(),'gesture');
+ await composer.getByRole('button',{name:'Desfazer escolha',exact:true}).click();
+ assert.equal(await chosenSource.inputValue(),'composition');
+ assert.equal(sentTo('/signals').filter(call=>call.body.action==='selected'&&call.body.imageId===batch.imageIds[1]).length,1);
+ assert.equal(sentTo('/execute').length,1,'refinar a direção não inicia outro lote');
+ if(onlyGenerated)return distancePost(page,composer,chosenSource,sentTo,batch,origin,secondImage);
+ if(refine)return refinePost(page,composer,chosenSource,sentTo,batch,origin,secondImage);
+ await second.getByRole('button',{name:'Usar esta',exact:true}).click();
+ await composer.waitFor({state:'hidden'});
+ const artwork=page.getByRole('img',{name:'Arte integral da versão selecionada',exact:true});
+ await artwork.waitFor({state:'visible'});
+ assert.equal(await page.getByRole('region',{name:'Conversa do post',exact:true}).isVisible(),false);
+ const pixel=await artwork.evaluate(async image=>{
+  await image.decode();
+  const canvas=document.createElement('canvas');
+  canvas.width=canvas.height=1;
+  const context=canvas.getContext('2d');
+  context.drawImage(image,0,0);
+  return Array.from(context.getImageData(0,0,1,1).data);
+ });
+ assert.deepEqual(pixel,[29,78,216,255]);
+ const {creation,bytes}=await page.evaluate(async({scope,pieceId})=>{
+  const read=request=>new Promise((resolve,reject)=>{request.onsuccess=()=>resolve(request.result);request.onerror=()=>reject(request.error);});
+  const db=await read(indexedDB.open('compor-studio-v1'));
+  try{
+   const {state}=await read(db.transaction('states').objectStore('states').get(scope));
+   const creation=state.drafts.find(draft=>draft.pieceId===pieceId)?.creationContext;
+   if(!creation?.explorationSource)throw Error('draft provenance missing');
+   const key=JSON.stringify([scope,pieceId,0,'base']);
+   const asset=await read(db.transaction('draftAssets').objectStore('draftAssets').get(key));
+   return {creation,bytes:Array.from(new Uint8Array(await asset.file.arrayBuffer()))};
+  }finally{db.close();}
+ },{scope:JSON.stringify([userId,projectId]),pieceId:batch.conversationId});
+ assert.deepEqual(creation.explorationSource,{projectId,conversationId:batch.conversationId,imageId:batch.imageIds[1],ordinal:2});
+ assert.deepEqual(creation.references.map(reference=>reference.id),[origin.id]);
+ assert.deepEqual(Buffer.from(bytes),secondImage);
+ assert.equal(sentTo('/intent').length,1);
+ assert.equal(sentTo('/plan').filter(call=>call.body.op==='submit').length,1);
+ assert.equal(sentTo('/execute').length,1);
+ assert.equal(sentTo('/chat').length,0);
+}
+
+async function refinePost(page,composer,chosenSource,sentTo,batch,origin,secondImage){
+ const gesture=composer.getByRole('button',{name:'Gesto',exact:true});
+ const hands=composer.getByRole('checkbox',{name:'Corrigir as mãos',exact:true});
+ const undo=composer.getByRole('button',{name:'Desfazer escolha',exact:true});
+ const firstSource=composer.getByRole('combobox',{name:'Manter da referência 1',exact:true});
+ await chosenSource.selectOption('subject');
+ assert.equal(await gesture.isDisabled(),true,'a primeira imagem ainda fixa o gesto');
+ await firstSource.selectOption('colors');
+ await gesture.click();
+ await hands.check();
+ await hands.uncheck();
+ await undo.click();
+ assert.equal(await hands.isChecked(),true);
+ await chosenSource.selectOption('inspiration');
+ assert.equal(await hands.isChecked(),false,'a correção não segue só com a paleta ao soltar a segunda fonte');
+ await undo.click();
+ assert.equal(await chosenSource.inputValue(),'subject');
+ assert.equal(await hands.isChecked(),true);
+ await chosenSource.selectOption('gesture');
+ assert.equal(await gesture.isDisabled(),true);
+ assert.equal(await gesture.getAttribute('aria-pressed'),'false');
+ await undo.click();
+ assert.equal(await gesture.getAttribute('aria-pressed'),'true');
+ await composer.getByText(/Produto ou pessoa da referência 2\. Três gestos na mesma cena\. Corrigir as mãos\. Sem texto/).waitFor();
+ const {next,plan}=await requestRefinement(page,composer,sentTo,batch,secondImage);
+ const source=plan.context.visualChoice.sources[1];
+ assert.deepEqual(plan.visualInput.entries,[origin]);
+ assert.deepEqual(plan.referenceImages,batch.referenceImages);
+ assert.deepEqual(plan.context.visualChoice,{version:3,intent:'process',textMode:'none',vary:'gesture',repair:'hands',
+  sources:[{id:origin.id,aspect:'colors'},{id:source.id,aspect:'subject',description:'Oleira diante do torno · contraste 2'}]});
+ assert.deepEqual(next.plan.referenceIds,[origin.id]);
+ assert.equal(new Set(next.plan.items.map(item=>item.creativePrompt)).size,1);
+ assert.equal(new Set(next.plan.items.map(item=>item.prompt)).size,3);
+ for(const item of next.plan.items){
+  assert.match(item.prompt,/Mãos com anatomia natural/);
+  assert.ok(item.prompt.includes('Varie apenas o gesto: '+item.differenceFromOthers));
+ }
+ assert.equal(sentTo('/chat').length,0);
+ assert.equal(sentTo('/execute').length,2);
+}
+
+async function distancePost(page,composer,chosenSource,sentTo,batch,origin,secondImage){
+ await chosenSource.selectOption('subject');
+ const first=page.locator('figure').filter({has:page.getByRole('checkbox',{name:'Escolher imagem 1',exact:true})});
+ await first.getByRole('button',{name:'Mais como esta',exact:true}).press('Enter');
+ const third=composer.getByRole('combobox',{name:'Manter da referência 3',exact:true});
+ await third.selectOption('gesture');
+ const remove=composer.getByRole('button',{name:'Remover da seleção: gesto.png',exact:true});
+ if(!await remove.isVisible())await composer.getByText('Revisar seleção e alcance',{exact:true}).click();
+ await remove.click();
+ await third.waitFor({state:'detached'});
+ assert.equal(await chosenSource.inputValue(),'gesture');
+ assert.equal(await composer.getByRole('combobox',{name:'Manter da referência 1',exact:true}).inputValue(),'subject');
+ assert.equal(await composer.getByRole('button',{name:'Distância',exact:true}).getAttribute('aria-pressed'),'true');
+ const {next,plan}=await requestRefinement(page,composer,sentTo,batch,secondImage);
+ assert.deepEqual(plan.visualInput.entries,[]);
+ assert.deepEqual(plan.referenceImages,[]);
+ assert.deepEqual(next.plan.referenceIds,[]);
+ const choice=plan.context.visualChoice;
+ assert.equal(choice.vary,'distance');
+ assert.deepEqual(choice.sources.map(({aspect,description})=>({aspect,description})),[
+   {aspect:'subject',description:'Oleira diante do torno · contraste 2'},
+   {aspect:'gesture',description:'Dedos marcam o barro · contraste 1'},
+ ]);
+ assert.equal(JSON.stringify(plan).includes(origin.original.sha256),false);
+ for(const [index,level] of ['fechado','médio','aberto'].entries()){
+   assert.ok(next.plan.items[index].prompt.includes('Distância: plano '+level+'.'));
+ }
+}
+
+async function requestRefinement(page,composer,sentTo,batch,secondImage){
+ const request=composer.getByRole('button',{name:'Pedir 3 propostas',exact:true});
+ assert.equal(await request.isDisabled(),true);
+ assert.equal(await composer.locator('.reference-exploration-status [role="timer"]').isVisible(),true,'selecionar uma origem mantém a espera visível');
+ await page.clock.fastForward(60000);
+ await composer.getByText('Lote concluído. Peça mais propostas para gerar outro.',{exact:true}).waitFor();
+ assert.equal(sentTo('/plan').filter(call=>call.body.op==='submit').length,1);
+ assert.equal(sentTo('/execute').length,1);
+ const [response]=await Promise.all([
+  page.waitForResponse(response=>response.url().endsWith('/execute')&&response.ok()),
+  request.click(),
+ ]);
+ const next=response.request().postDataJSON();
+ const plan=sentTo('/plan').filter(call=>call.body.op==='submit')[1].body;
+ assert.notEqual(next.batchId,batch.batchId);
+ assert.deepEqual([plan.context.idea,plan.context.offer,plan.context.direction],['','','']);
+ assert.deepEqual(next.context,plan.context);
+ assert.deepEqual(next.referenceImages,plan.referenceImages);
+ assert.deepEqual(next.visualInput,plan.visualInput);
+ const payload=JSON.stringify([plan,next]);
+ for(const id of batch.imageIds)assert.equal(payload.includes(id),false);
+ assert.equal(payload.includes(secondImage.toString('base64')),false);
+ assert.equal(payload.includes(createHash('sha256').update(secondImage).digest('hex')),false);
+ assert.equal(sentTo('/chat').length,0);
+ assert.equal(sentTo('/execute').length,2);
+ return {next,plan};
+}

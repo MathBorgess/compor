@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { mkdtemp, mkdir, copyFile, appendFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -10,7 +10,7 @@ import { FIXTURE_USERS, FIXTURE_OPENAI_KEY } from './stack.mjs';
 
 test('manifest refuses a changed migration instead of reporting the pinned schema', async t => {
   const expected = await verifyMigrations();
-  assert.equal(expected.migrations.length, 58);
+  assert.equal(expected.migrations.length, 64);
   const root = await mkdtemp(join(tmpdir(), 'compor-infra-migration-negative-'));
   t.after(() => rm(root, { recursive: true, force: true }));
   await mkdir(join(root, 'supabase/migrations'), { recursive: true });
@@ -22,6 +22,30 @@ test('manifest refuses a changed migration instead of reporting the pinned schem
 test('network precondition rejects an interface able to leave loopback', () => {
   assert.equal(onlyLoopback({ lo: [{ internal: true }] }), true);
   assert.equal(onlyLoopback({ lo: [{ internal: true }], eth0: [{ internal: false }] }), false);
+});
+
+test('legacy piece saves reject omissions from a governed carousel without appending a version', async t => {
+  const db = await createSyntheticDatabase(t);
+  const owner = FIXTURE_USERS.alice;
+  await db.query('insert into auth.users(id) values ($1)', [owner]);
+  const project = (await db.query("insert into public.projects(owner_id,title) values ($1,'Carousel') returning id", [owner])).rows[0].id;
+  const piece = '33333333-3333-4333-8333-333333333333';
+  const legacy = {headline:'Old client',price:'',date:'',caption:'',captionOrigin:'user'};
+  const governed = {...legacy,format:'carousel',visualInvariants:'Keep the rim',frames:[],carouselPlan:{},carouselRender:{}};
+  await db.query('insert into public.piece_versions(project_id,piece_id,version,content) values ($1,$2,1,$3),($1,$2,2,$4)',
+    [project,piece,legacy,governed]);
+  await db.exec('set role authenticated');
+  await db.query("select set_config('request.jwt.claims',$1,false)", [JSON.stringify({role:'authenticated',sub:owner})]);
+  const save = async (content, base = 2) => (await db.query('select public.save_piece_version_v2($1,$2,2,$3,$4) as value',
+    [project,piece,base,content])).rows[0].value;
+  const conflict = {status:'conflict',currentVersion:2,reason:'carousel_fields_required'};
+  assert.deepEqual(await save(legacy),conflict);
+  assert.deepEqual(await save(legacy,1),conflict);
+  assert.deepEqual((await db.query('select content from public.piece_versions where piece_id=$1 order by version',[piece])).rows,
+    [{content:legacy},{content:governed}]);
+  const converted=await save({...legacy,format:'single'});
+  assert.equal(converted.status,'saved');
+  assert.equal(converted.version.content.format,'single');
 });
 
 test('all unchanged migrations run on the declared fixture and preserve roles, RLS and the fixed Vault RPC', { timeout: 30_000 }, async t => {
@@ -54,6 +78,64 @@ test('all unchanged migrations run on the declared fixture and preserve roles, R
   assert.equal((await db.query('select public.compor_default_openai_key() as key')).rows[0].key, FIXTURE_OPENAI_KEY);
   await assert.rejects(db.query('select * from vault.decrypted_secrets'), error => error.code === '42501');
   await assert.rejects(db.query('select * from public.projects'), error => error.code === '42501');
+});
+
+test('exploration projects only originals while authorizing the entire selection at its exact revision', { timeout: 30_000 }, async t => {
+  const db = await createSyntheticDatabase(t);
+  const owner = FIXTURE_USERS.alice, session = randomUUID(), project = randomUUID(), batch = randomUUID();
+  const value = async (sql, args) => (await db.query(sql, args)).rows[0].value;
+  // The offline Auth fixture has no sessions. Provide one live synthetic session.
+  await db.exec('create table auth.sessions(id uuid primary key,user_id uuid,not_after timestamptz)');
+  await db.query('insert into auth.users(id) values ($1)', [owner]);
+  await db.query('insert into auth.sessions(id,user_id) values ($1,$2)', [session, owner]);
+  await db.query("insert into public.projects(id,owner_id,title) values ($1,$2,'Selection')", [project, owner]);
+  const image = randomUUID();
+  await db.query("insert into public.exploration_images(id,owner_id,project_id,prompt_digest,state) values ($1,$2,$3,$4,'completed')",
+    [image, owner, project, 'a'.repeat(64)]);
+  await db.exec('set role authenticated');
+  await db.query("select set_config('request.jwt.claims',$1,false)", [JSON.stringify({
+    role: 'authenticated', sub: owner, session_id: session, exp: Math.floor(Date.now() / 1000) + 3600,
+  })]);
+  await assert.rejects(db.query('select public.reference_snapshot_matches_selection(null,null,null,null,null,null)'), error => error.code === '42501');
+  const upload = () => ({ id: randomUUID(), inputOrigin: 'local-upload', source: null });
+  const a = upload(), b = upload();
+  const generated = { id: randomUUID(), inputOrigin: 'generated', source: { projectId: project, imageId: image } };
+  const references = [a, generated, b];
+  const write = (revision, ids) => value('select public.write_reference_selection($1,$2,$3,$4) as value',
+    [project, randomUUID(), revision, JSON.stringify({ version: 1, references, projectReferenceIds: ids, posts: [] })]);
+  const snapshot = (purpose, entries, revision = 1) => value(
+    'select public.create_reference_snapshot($1,null,$2,$3,$4,$5,$6,null,null) as value',
+    [project, randomUUID(), purpose === 'artwork' ? null : batch, purpose, revision, JSON.stringify({ version: 2, entries })]);
+  const check = current => value('select public.check_reference_authority($1,null,$2,$3,$4,$5,null) as value',
+    [project, current.requestId, current.batchId, current.purpose, current.manifestDigest]);
+  assert.equal((await write(0, references.map(ref => ref.id))).status, 'applied');
+  for (const invalid of [[b, a], [a], [], references]) {
+    assert.equal((await snapshot('parallel', invalid)).status, 'conflict');
+  }
+  const { snapshot: mixed } = await snapshot('parallel', [a, b]);
+  assert.equal(await check(mixed), true);
+  const { snapshot: artwork } = await snapshot('artwork', references);
+  assert.equal(await check(artwork), true);
+
+  // Seed the shape of a pre-upgrade exploration receipt with generated pixels.
+  // Its identity remains recoverable but it no longer grants dispatch.
+  await db.exec('reset role');
+  await db.query("update public.reference_authority_snapshots set purpose='parallel',batch_id=$1 where request_id=$2", [batch, artwork.requestId]);
+  await db.exec('set role authenticated');
+  const legacy = await value('select public.get_reference_snapshot($1,$2) as value', [project, artwork.requestId]);
+  assert.equal(legacy.manifestDigest, artwork.manifestDigest);
+  assert.equal(await check(legacy), false);
+
+  assert.equal((await write(1, [a.id, b.id])).status, 'applied');
+  assert.equal(await check(mixed), false, 'same transport after a selection change');
+  assert.equal((await write(2, [generated.id])).status, 'applied');
+  const { snapshot: text } = await snapshot('replacement', [], 3);
+  assert.equal(await check(text), true);
+  await db.exec('reset role');
+  await db.query('delete from public.exploration_images where id=$1', [image]);
+  await db.exec('set role authenticated');
+  assert.equal(await check(text), false, 'generated source must remain valid even without attachments');
+  assert.equal((await snapshot('parallel', [], 3)).status, 'conflict');
 });
 
 test('image reconciliation keeps the original reservation and fences only unclaimed actions', { timeout: 30_000 }, async t => {
@@ -355,4 +437,88 @@ test('exploration quality holds preserve receipts and admit only a proven explic
   assert.equal(after.images[1].quality_reason, 'image_quality_rejected');
   assert.equal((await receipt(id(8))).quality_reason, 'image_quality_inconclusive');
   assert.deepEqual(after.images[0], partial.images[0]);
+});
+
+test('campaign proofs outlive the history window and variant approvals belong to one immutable revision', { timeout: 30_000 }, async t => {
+  const db = await createSyntheticDatabase(t);
+  const owner = FIXTURE_USERS.alice, other = FIXTURE_USERS.bob, projectId = randomUUID();
+  const session = randomUUID(), otherSession = randomUUID();
+  await db.exec('create table auth.sessions(id uuid primary key,user_id uuid,not_after timestamptz)');
+  await db.query('insert into auth.users(id) values ($1),($2)', [owner, other]);
+  await db.query('insert into auth.sessions(id,user_id) values ($1,$2),($3,$4)', [session, owner, otherSession, other]);
+  await db.query("insert into public.projects(id,owner_id,title) values ($1,$2,'Proofs')", [projectId, owner]);
+  await db.exec('set role authenticated');
+  const as = (sub, sessionId) => db.query("select set_config('request.jwt.claims',$1,false)", [JSON.stringify({
+    role: 'authenticated', sub, session_id: sessionId, exp: Math.floor(Date.now() / 1000) + 3600,
+  })]);
+  const execute = async command => (await db.query(
+    'select public.execute_campaign_direction($1,$2) as result', [projectId, JSON.stringify(command)])).rows[0].result;
+  const proof = version => execute({ op: 'proof', version });
+  const approvals = version => execute({ op: 'approvals', version });
+  const approve = (expectedVersion, variant) => execute({ op: 'approve_variant', expectedVersion, proof: variant });
+  let current = 0;
+  const review = async (review, choice) => {
+    const result = await execute({
+      op: 'review_contract', commandId: randomUUID(), expectedVersion: current, review,
+      facts: { brand: 'Ateliê Maré', offer: 'Oficina para iniciantes', price: 'R$ 180' },
+      action: choice ? { kind: 'choose', choice } : undefined,
+    });
+    assert.equal(result.status, 'applied');
+    assert.equal(result.version, ++current);
+    return result;
+  };
+  const absent = { status: 'absent' }, invalid = { status: 'invalid' };
+  await as(owner, session);
+  assert.deepEqual(await proof(), absent);
+  await review('approved');
+  assert.deepEqual(await proof(1), absent);
+  assert.deepEqual(await approve(1, 'banner'), invalid);
+  const first = await review('approved', 'A');
+  const original = { status: 'found', projectId, version: 2, contract: first.contract };
+  assert.deepEqual(await proof(), original);
+  assert.deepEqual(await approvals(2), { status: 'approvals', projectId, version: 2, proofs: [] });
+  for (const variant of ['poster1', 'poster1', 'poster2']) {
+    assert.deepEqual(await approve(2, variant), { status: 'approved_variant', projectId, version: 2, proof: variant });
+  }
+  const accepted = { status: 'approvals', projectId, version: 2, proofs: ['poster1', 'poster2'] };
+  assert.deepEqual(await approvals(2), accepted);
+  assert.deepEqual(await execute({ op: 'receipt', commandId: first.commandId }), first);
+  assert.deepEqual(await execute({ op: 'read' }), original);
+  await assert.rejects(db.query('select * from public.campaign_variant_approvals'), error => error.code === '42501');
+  await as(other, otherSession);
+  assert.deepEqual(await proof(2), { status: 'not_found' });
+  assert.deepEqual(await approvals(2), { status: 'not_found' });
+  assert.deepEqual(await approve(2, 'banner'), { status: 'not_found' });
+  await as(owner, session);
+  for (let i = 0; i < 31; i++) await review('draft');
+  const { revisions } = await execute({ op: 'history' });
+  assert.equal(revisions.length, 30);
+  assert.ok(revisions.every(entry => entry.contract.review === 'draft'));
+  assert.deepEqual(await proof(), original);
+  assert.deepEqual(await proof(33), absent);
+  assert.deepEqual(await approvals(33), absent);
+  assert.deepEqual(await approve(33, 'banner'), invalid);
+  assert.deepEqual(await approve(2, 'banner'), { status: 'conflict', currentVersion: 33 });
+  await review('approved');
+  await review('approved', 'C');
+  assert.deepEqual(await proof(35), absent);
+  assert.deepEqual(await approve(35, 'poster1'), invalid);
+  const newer = await review('approved', 'B');
+  assert.deepEqual(await proof(), { status: 'found', projectId, version: 36, contract: newer.contract });
+  assert.deepEqual(await proof(2), original);
+  assert.deepEqual(await approvals(2), accepted);
+  assert.deepEqual(await approvals(36), { status: 'approvals', projectId, version: 36, proofs: [] });
+  assert.deepEqual(await approve(36, 'banner'), { status: 'approved_variant', projectId, version: 36, proof: 'banner' });
+  assert.deepEqual(await approvals(36), { status: 'approvals', projectId, version: 36, proofs: ['banner'] });
+  assert.deepEqual(await proof(37), absent);
+  for (const version of ['2', -1, 0, 1.5, 2147483648, null]) {
+    assert.deepEqual(await proof(version), invalid);
+    assert.deepEqual(await approvals(version), invalid);
+    assert.deepEqual(await approve(version, 'poster1'), invalid);
+  }
+  assert.deepEqual(await approvals(), invalid);
+  assert.deepEqual(await approve(undefined, 'banner'), invalid);
+  assert.deepEqual(await approve(36, 'invalid'), invalid);
+  assert.deepEqual(await execute({ op: 'proof', extra: true }), invalid);
+  assert.deepEqual(await execute({ op: 'approve_variant', expectedVersion: 36, proof: 'poster1', extra: true }), invalid);
 });

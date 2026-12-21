@@ -40,3 +40,42 @@ export function validatePostSettings(state:StudioState) {
   const validIds=(values:string[])=>new Set(values).size===values.length&&values.every(id=>ids.has(id));
   return validIds(state.projectReferenceIds)&&Object.entries(state.posts).every(([id,post])=>state.drafts.some(draft=>draft.pieceId===id)&&Boolean(parseDirection(post.direction))&&Boolean(parseDirection(conversationDirection(state,id)))&&validIds(post.referenceIds)&&validIds(post.excludedReferenceIds)&&[post.objective,post.message,post.action].every(value=>!/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]|sk-[^\s]+/i.test(value)));
 }
+
+/** Same selection and ordering as prepareSelectedVisualCandidates. A legacy
+ * attachment without provenance isn't an eligible visual input. */
+export function visualSourceIds(state:StudioState,scope:string) {
+  return effectiveReferences(state,scope).filter(item=>item.source).map(item=>item.id.toLowerCase());
+}
+
+/** Called on a freshly parsed copy only. Apply changes to every undo entry so
+ * reattaching a source or restoring old copy cannot revive a prior instruction. */
+export function reconcileVisualChoices(state:StudioState) {
+  const choices=state.workflow.visualChoices;
+  if(!choices)return;
+  for(const [scope,history] of Object.entries(choices)){
+    const ids=visualSourceIds(state,scope);
+    if(!ids.length||state.posts[scope]?.deleted){
+      delete choices[scope];
+      continue;
+    }
+    const message=postContext(state,scope).message.trim();
+    const next:typeof history=[];
+    for(const entry of history){
+      if(entry){
+        // A correction belongs to the selected anchors, including in undo history.
+        if(entry.sources.some(source=>source.aspect!=='inspiration'&&!ids.includes(source.id.toLowerCase())))delete entry.repair;
+        const aspects=new Map(entry.sources.map(source=>[source.id.toLowerCase(),source.aspect]));
+        entry.sources=ids.map(id=>({id,aspect:aspects.get(id)??'inspiration'}));
+        if(entry.sources.every(source=>source.aspect==='inspiration'))entry.vary='explore';
+        if(entry.textMode==='approved'&&entry.approvedText!==message){
+          entry.textMode='none';
+          delete entry.approvedText;
+        }
+      }
+      if(!next.length||JSON.stringify(next.at(-1))!==JSON.stringify(entry))next.push(entry);
+    }
+    if(next.length===1&&next[0]===null)delete choices[scope];
+    else choices[scope]=next;
+  }
+  if(!Object.keys(choices).length)delete state.workflow.visualChoices;
+}

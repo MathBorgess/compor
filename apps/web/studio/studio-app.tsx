@@ -1,4 +1,6 @@
 "use client";
+import VisualChoicePanel from './visual-choice-panel';
+import {canUndoVisualChoice,setVisualChoice,undoVisualChoice,visualChoiceOf,type VisualChoice} from '../lib/visual-choice';
 import StudioIcon from "./studio-icon";
 import { useCallback, useEffect, useEffectEvent, useRef, useState, type ReactNode, type FormEvent } from "react";
 import {StudioAppShell, StudioPanel } from "./studio-shell";
@@ -49,13 +51,13 @@ import ReferenceSelectionTray from "./reference-selection-tray";
 import { useExplorationLoop } from "./use-exploration-loop";
 import {useParallelExploration} from './use-parallel-exploration';
 import {releaseObjectUrl} from './release-object-url.ts';
-import {parallelExplorationContext} from '../lib/parallel-exploration-context';
+import {parallelExplorationContext,parallelVisualReferences} from '../lib/parallel-exploration-context';
 import {ParallelExplorationProgress} from './parallel-exploration-progress';
 import ParallelExplorationRecovery from './parallel-exploration-recovery';
 import type { CredentialSource } from "./use-ai-credentials";
 import {inspectSerialPending,readSerialPendingState} from '../lib/exploration-pending';
 import { selectedExplorationKey } from "../lib/exploration-batch";
-import {confirmedExploration,recordCompletedExploration,prepareExplorationDraft} from "../lib/exploration-draft";
+import {preferExploration,confirmedExploration,recordCompletedExploration,prepareExplorationDraft} from "../lib/exploration-draft";
 import { recordVisualFeedback,recordGeneratedComment } from "../lib/studio-visual-feedback";
 import { recordReferenceRound } from "../lib/studio-reference-round";
 import { referenceDiscoverySubject, studioProjectIdea } from "../lib/studio-project-idea";
@@ -302,14 +304,15 @@ export default function StudioApp({
       if(n===seq.current)setDeleteError('Não foi possível confirmar a exclusão. Atualize a lista antes de tentar novamente.');
     }finally{if(n===seq.current){deleteLock.current=false;setState('ready');}}
   }
-  async function create(event:FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (state !== "ready" || uncertain || !projectName.trim()) return;
+  async function create(event?:FormEvent<HTMLFormElement>,fromImages=false) {
+    event?.preventDefault();
+    const title=projectName.trim()||(fromImages?'Projeto visual '+(projects.length+1):'');
+    if (state !== "ready" || uncertain || !title) return;
     setState("creating");
     try {
-      const project = await createStudioProject(projectName.trim());
+      const project = await createStudioProject(title);
       setProjects((items) => [...items, project]);
-      setCollectionProject(collectionRequested.current ? project.id : null);
+      setCollectionProject(fromImages||collectionRequested.current ? project.id : null);
       collectionRequested.current = false;
       openProject(project, true);
       setProjectName("");
@@ -415,6 +418,7 @@ export default function StudioApp({
       <section className="studio-starter" aria-labelledby="starter-title">
         <h2 id="starter-title">{hasProjects?'Novo projeto':'Comece um projeto'}</h2>
         <p>Você prepara o projeto uma vez e cada post nasce dele. Nenhuma imagem é gerada até você pedir.</p>
+        {parallelAvailable&&selectedVisualsAvailable&&<button type="button" className="studio-button" disabled={state!=='ready'||uncertain} onClick={()=>void create(undefined,true)}>Começar com imagens</button>}
         <button type="button" className="studio-button-secondary" onClick={() => {
           collectionRequested.current = true;
           document.getElementById("studio-project-name")?.focus();
@@ -639,7 +643,7 @@ function ProjectStudio({
   const {chatTarget:composerChatTarget,composerReferences,addComposerLink}=firstPostComposer;
   const {isBusy:composerGenerationInProgress}=firstPostComposer.generation;
   const composerView=Boolean(s&&draft&&stage==='studio'&&s.workflow.phase==='ready'&&s.workflow.view==='compose');
-  const inFirstComposer=composerView&&Boolean(s&&draft&&
+  const inFirstComposer=composerView&&Boolean(s&&draft&&!(base&&draft.creationContext?.explorationSource)&&
     (onReturnToDraft||s.posts[draft.pieceId]?.composer||draft.baseVersion===0&&!base&&!conversationMessages(s,draft.pieceId).some(message=>message.role==='user')));
   const referencesOpen=s?.workflow.phase==='references'||currentSettings==='references';
   const composerPanelOpen=inFirstComposer&&referencesModalKind==='composer'&&currentSettings==='references';
@@ -659,7 +663,9 @@ function ProjectStudio({
     }
     await local.flush();
   }
-  const parallel=useParallelExploration({userId,projectId:project.id,conversationId:referenceScope,state:s?conversationContext(s,referenceScope):null,getState:()=>{const value=session.get();return value?conversationContext(value,referenceScope):null;},source:credentialSource,credentialEpoch,hasApiKey,getApiKey,isAuthenticated,available:parallelAvailable&&!visualUnavailable&&(!referenceAuthorityEnabled||authorityStatus==='ready'),selectedVisualsAvailable,selectedVisualsRequired,...(referenceAuthorityEnabled?{checkReferenceAuthority,createVisualAuthoritySnapshot,visualAuthorityHeaders}:{}),loadReference:id=>local.storage.current?.getReference({userId,projectId:project.id},id)??Promise.resolve(null),visible:stageRestored&&(stage==='studio'||currentSettings==='references')&&explorationVisible,idea:referenceScope==='references'?idea:s?postContext(s,referenceScope).message||idea:idea,onCompleted:onExplorationCompleted});
+  const parallel=useParallelExploration({userId,projectId:project.id,conversationId:referenceScope,state:s?conversationContext(s,referenceScope):null,getState:()=>{const value=session.get();return value?conversationContext(value,referenceScope):null;},source:credentialSource,credentialEpoch,hasApiKey,getApiKey,isAuthenticated,available:parallelAvailable&&!visualUnavailable&&(!referenceAuthorityEnabled||authorityStatus==='ready'),
+    selectionPending:parallelAvailable&&!visualUnavailable&&referenceAuthorityEnabled&&authorityStatus==='pending',
+    selectedVisualsAvailable,selectedVisualsRequired,...(referenceAuthorityEnabled?{checkReferenceAuthority,createVisualAuthoritySnapshot,visualAuthorityHeaders}:{}),loadReference:id=>local.storage.current?.getReference({userId,projectId:project.id},id)??Promise.resolve(null),visible:stageRestored&&(stage==='studio'||currentSettings==='references')&&explorationVisible,idea:referenceScope==='references'?idea:s?postContext(s,referenceScope).message||idea:idea,onCompleted:onExplorationCompleted});
   const usingParallel=parallelAvailable&&!parallel.legacyPending;
   const proposalScope=JSON.stringify([userId,project.id,credentialSource,credentialEpoch,referenceScope,explorationVisible,usingParallel,selectedVisualsAvailable,selectedVisualsRequired]);
   if(proposalRequest.current.scope!==proposalScope)proposalRequest.current={scope:proposalScope,sequence:proposalRequest.current.sequence+1,pending:false};
@@ -704,7 +710,7 @@ function ProjectStudio({
   }
   async function getReplacementReferences(){
     const scope=referenceScope,value=session.get();if(!value)throw Error('context_unavailable');
-    const selected=conversationContext(value,scope).references.filter(reference=>reference.source!==undefined);
+    const selected=parallelVisualReferences(conversationContext(value,scope).references);
     const storage=local.storage.current;if(!storage)throw Error('visual_storage_unavailable');
     const references=await Promise.all(selected.map(async reference=>{
       const stored=await storage.getReference({userId,projectId:project.id},reference.id);
@@ -1000,7 +1006,7 @@ function ProjectStudio({
     if(!active.current)return;
     if(result.status==='superseded')setNotice(`O post “${result.post.name}” foi criado. Sua preparação mais recente foi preservada.`);
     else if(result.status==='unknown')setNotice('Não foi possível confirmar a criação do post. Sua preparação foi mantida. Tente novamente para verificar o mesmo pedido.');
-    else if(result.status==='created'&&result.retained.result==='retained')setNotice('A última proposta do Compor está preservada como v0 deste post.');
+    else if(result.status==='created'&&result.retained.result==='retained')setNotice('A proposta do Compor está preservada como v0 deste post.');
     setCreatingPost(false);
   }
   async function confirmPostDeletion(){
@@ -1527,6 +1533,9 @@ function ProjectStudio({
     return <StudioLoading>Abrindo seu espaço de criação…</StudioLoading>;
   const scopedPendingReference=s.posts[referenceScope]?.composer?.pendingReference;
   const scopedReferences=effectiveReferences(s,referenceScope);
+  const visualMode=usingParallel&&selectedVisualsAvailable;
+  const visualChoice=visualChoiceOf(s,referenceScope);
+  const visualReferences=scopedReferences.filter(reference=>reference.source);
   const selectedGeneratedIds = scopedReferences.flatMap(reference => reference.source && 'kind' in reference.source && reference.source.kind === 'generated' ? [reference.source.imageId] : []);
   const selectedOrigins = [...scopedReferences,...(scopedPendingReference?[scopedPendingReference]:[])].flatMap(reference => reference.source && 'originUrl' in reference.source ? [reference.source.originUrl] : []);
   const activeFormat = draft ? postFormatOf(s, draft.pieceId) : 'single';
@@ -1694,7 +1703,7 @@ function ProjectStudio({
   const parallelRecovery=referencesOpen&&(!usingParallel||!explorationRequested||parallel.phase==='blocked'||parallel.paused||parallel.awaitingFeedback)&&<ParallelExplorationRecovery onArchived={parallel.onArchived} {...(referenceAuthorityEnabled?{createVisualAuthoritySnapshot,visualAuthorityHeaders}:{})} userId={userId} projectId={project.id} conversationId={referenceScope} credentialSource={credentialSource} credentialEpoch={credentialEpoch} replacementAvailable={usingParallel&&!visualUnavailable} allowReplacement={!referenceUploading&&usingParallel&&!visualUnavailable&&(!referenceAuthorityEnabled||authorityStatus==='ready')&&canUseProjectAI&&parallel.ready&&Boolean(s&&!s.adjustments.some(item=>!['completed','failed'].includes(item.status)))} getReplacementReferences={getReplacementReferences} generationFingerprint={s?JSON.stringify({idea,post:referenceScope==='references'?null:postContext(s,referenceScope),brief:s.brief,persona:s.persona,direction:s.direction,offerFacts:s.offerFacts,references:s.references}):undefined} getReplacementContext={async()=>{const value=session.get();if(!value)throw Error('context_unavailable');const state=conversationContext(value,referenceScope);const currentIdea=referenceScope==='references'?idea:postContext(state,referenceScope).message||idea;return parallelExplorationContext(state,project.id,referenceScope,currentIdea);}} getApiKey={getApiKey} isAuthenticated={isAuthenticated} onCompleted={async (...args)=>{await onExplorationCompleted(...args);if(active.current)setRecoveredCompletions(value=>value+1);}} onContinuePlan={!pendingTurn&&!referenceUploading&&canUseProjectAI&&usingParallel&&!parallel.running&&!visualUnavailable&&(!referenceAuthorityEnabled||authorityStatus==='ready')&&parallel.ready&&parallel.epochReady?runProposalRequest:undefined}/>;
   const explorationRecovery=<>{!exploration.parallelBlocked&&(exploration.awaitingFeedback ? <div className="studio-message studio-exploration-recovery" data-role="assistant"><p>Mostrei duas rodadas de propostas. Você já está satisfeito com alguma delas? Conte o que achou ou peça mais opções.</p>{exploration.resumeError && <p role="alert">{exploration.resumeError}</p>}{canUseProjectAI && <button type="button" className="studio-button-secondary" disabled={exploration.resuming} onClick={requestProposals}>{exploration.resuming?'Retomando…':'Gerar mais propostas'}</button>}</div> : exploration.blocked ? <div className="studio-exploration-recovery"><p role="status">{exploration.status}</p>{canUseProjectAI && <button type="button" onClick={requestProposals}>Consultar e retomar</button>}</div> : exploration.awaitingAnswer && <div className="studio-exploration-recovery"><p role="status">{exploration.status}</p>{canUseProjectAI && <button type="button" className="studio-button-secondary" onClick={requestProposals}>Gerar mais propostas</button>}</div>)}</>;
   const renderChat = (conversationId:string|undefined,intro=false,readOnly=false,referenceWorkbench=false) => (
-    <StudioChat key={`${userId}:${project.id}:${conversationId??"legacy"}`} conversationId={conversationId} selectedVisualsAvailable={selectedVisualsAvailable} selectedVisualsRequired={selectedVisualsRequired} referenceAuthorityBlocked={referenceAuthorityEnabled&&authorityStatus!=='ready'} {...(referenceAuthorityEnabled?{checkReferenceAuthority,createVisualAuthoritySnapshot,visualAuthorityHeaders}:{})} portalTarget={conversationId===referenceScope&&referencesOpen?referenceChatTarget:inFirstComposer&&conversationId===draft?.pieceId?composerChatTarget:null} intro={intro&&!inFirstComposer&&!(conversationId===referenceScope&&referenceChatTarget)} readOnly={readOnly} referenceWorkbench={referenceWorkbench||Boolean(conversationId===referenceScope&&referencesOpen)} allowReferenceAnalysis={!inFirstComposer&&referencesOpen&&(explorationRequested||Boolean(s?.references.length))&&!proposalsLocked&&conversationId===referenceScope} onReferenceWait={reportReferenceWait} onRevealArt={conversationId&&conversationId!=='references'?()=>setChatMinimized(true):undefined}
+    <StudioChat key={`${userId}:${project.id}:${conversationId??"legacy"}`} conversationId={conversationId} selectedVisualsAvailable={selectedVisualsAvailable} selectedVisualsRequired={selectedVisualsRequired} referenceAuthorityBlocked={referenceAuthorityEnabled&&authorityStatus!=='ready'} {...(referenceAuthorityEnabled?{checkReferenceAuthority,createVisualAuthoritySnapshot,visualAuthorityHeaders}:{})} portalTarget={conversationId===referenceScope&&referencesOpen?referenceChatTarget:inFirstComposer&&conversationId===draft?.pieceId?composerChatTarget:null} intro={intro&&!inFirstComposer&&!(conversationId===referenceScope&&referenceChatTarget)} readOnly={readOnly} referenceWorkbench={referenceWorkbench||Boolean(conversationId===referenceScope&&referencesOpen)} allowReferenceAnalysis={!selectedGeneratedIds.length&&!visualChoice&&!(visualMode&&visualReferences.length&&!idea.trim())&&!inFirstComposer&&referencesOpen&&(explorationRequested||Boolean(s?.references.length))&&!proposalsLocked&&conversationId===referenceScope} onReferenceWait={reportReferenceWait} onRevealArt={conversationId&&conversationId!=='references'?()=>setChatMinimized(true):undefined}
       recoveryRef={conversationId===draft?.pieceId?attempt.recoveryRef:undefined}
       checkImageMarker={attempt.recovery.checkMarker}
       retiredImage={attempt.recovery.retired}
@@ -1857,21 +1866,27 @@ function ProjectStudio({
   async function retainReferenceProposal(conversationId:string) {
     const storage=local.storage.current;
     if(!storage&&local.get().workflow.latestExplorations?.[conversationId])throw Error('studio_storage_unavailable');
-    const result=storage?await prepareExplorationDraft({conversationId,getState:local.get,change:local.change,flush:local.flush,storage}):'none';
+    const result=storage?await prepareExplorationDraft({conversationId,getState:local.get,change:local.change,flush:local.flush,storage,fetcher:authenticatedFetch}):'none';
     if(!active.current||!isAuthenticated())throw Error('studio_unavailable');
     const selected=getCurrentDraft(local.get());
     let image=selected?.pieceId===draft?.pieceId?base:null;
     if(selected&&storage&&result!=='none'){image=(await storage.getDraftAsset({userId,projectId:project.id},{pieceId:selected.pieceId,baseVersion:selected.baseVersion,kind:'base'}))?.file??null;invalidateBaseLoad();setBase(image);}
     return {result,hasImage:Boolean(image)};
   }
-  async function finishReferences(close=true) {
+  async function finishReferences(close=true,chosen?:{imageId:string;ordinal:number}) {
     if(referenceTransitionLock.current||referenceUploadLock.current)return false;
     referenceTransitionLock.current=true;setReferenceTransition(true);exploration.pause();
     try {
+      if(chosen){
+        const receipt=await confirmedExploration(project.id,chosen.imageId,authenticatedFetch,chosen.ordinal);
+        if(!isStudioActive()||currentReferenceScope.current!==referenceScope||local.get().selection?.pieceId!==draft?.pieceId)throw Error('studio_scope_changed');
+        local.change(state=>preferExploration(state,referenceScope,receipt.imageId,receipt.ordinal));
+        await local.flush();
+      }
       const value=local.get(),selected=getCurrentDraft(value);
       const defer=preparing||!selected||selected.pieceId===value.workflow.referencePieceId||value.workflow.view==='posts'||value.workflow.view==='prepare-post';
       if(defer){
-        if(value.workflow.latestExplorations?.[referenceScope])local.change(state=>updateWorkflow(state,{referenceHandoff:referenceScope}));
+        if(value.workflow.latestExplorations?.[referenceScope]||visualChoiceOf(value,referenceScope))local.change(state=>updateWorkflow(state,{referenceHandoff:referenceScope}));
         if(preparing){
           setSettings('references');
           journey.updateWorkflow({phase:'ready'});
@@ -1881,7 +1896,9 @@ function ProjectStudio({
         await local.flush();
       } else {
         const retained=await retainReferenceProposal(referenceScope);
-        if(retained.result==='retained')setNotice('A última proposta do Compor está preservada como v0 deste post.');
+        if(chosen&&(retained.result!=='retained'||!retained.hasImage))return false;
+        if(chosen)setChatMinimized(true);
+        if(retained.result==='retained')setNotice('A proposta do Compor está preservada como v0 deste post.');
       }
       if(!active.current||!isAuthenticated())return false;
       if(close){
@@ -1914,6 +1931,8 @@ function ProjectStudio({
       message:'Escolha uma IA para pedir propostas.',
       action:{label:'Escolher IA',run:()=>{if(preparing)local.change(value=>updateWorkflow(value,{phase:'ai'}));else setSettings('ai');}},
     };
+    if(visualChoice&&!visualMode)return {message:'Direção visual indisponível.'};
+    if(visualMode&&!parallel.ready&&!parallel.audienceConflict&&visualReferences.length)return {message:'Escolha o que a imagem deve fazer.'};
     if(usingParallel&&!parallel.ready)return {
       message:parallel.audienceConflict?'Resolva a divergência de público para pedir propostas.':'Informe a ideia ou oferta do projeto para pedir propostas.',
       action:{label:'Revisar contexto',run:()=>{if(preparing)local.change(value=>updateWorkflow(value,{phase:'context'}));else setSettings('context');}},
@@ -1926,20 +1945,57 @@ function ProjectStudio({
     if(usingParallel&&parallel.running&&parallel.paused)return {message:'Concluindo a pausa da tentativa anterior…'};
     return undefined;
   })();
+  const choiceLocked=proposalsLocked||referenceTransition||referenceUploading||selectionBlocked||Boolean(pendingTurn);
+  function changeChoice(choice?:VisualChoice,undo=false){
+    if(choiceLocked||!isStudioActive()||currentReferenceScope.current!==referenceScope)return;
+    local.change(state=>undo?undoVisualChoice(state,referenceScope):setVisualChoice(state,referenceScope,choice));
+    void local.flush().catch(()=>setNotice('Não foi possível salvar a direção visual.'));
+  }
+  async function refineProposal(imageId:string,file:File,ordinal:number){
+    if(choiceLocked||composerGenerationInProgress())throw Error('studio_busy');
+    if(!selectedGeneratedIds.includes(imageId))await useGeneratedReference(imageId,file,ordinal);
+    if(!isStudioActive()||currentReferenceScope.current!==referenceScope)throw Error('studio_scope_changed');
+    const state=local.get(),current=visualChoiceOf(state,referenceScope);
+    const refs=effectiveReferences(state,referenceScope).filter(ref=>ref.source);
+    const anchor=refs.find(ref=>ref.source&&'kind' in ref.source&&ref.source.kind==='generated'&&ref.source.imageId===imageId);
+    if(!anchor)throw Error('selection_not_confirmed');
+    const sources:VisualChoice['sources']=refs.map(ref=>{
+      const id=ref.id.toLowerCase(),aspect=current?.sources.find(item=>item.id===id)?.aspect??'inspiration';
+      return {id,aspect:ref.id===anchor.id&&aspect==='inspiration'?'composition':aspect};
+    });
+    local.change(next=>setVisualChoice(next,referenceScope,{
+      ...(current??{version:3,intent:'show',textMode:'none'}),sources,
+      vary:current&&current.vary!=='explore'?current.vary:'distance',
+    }));
+    await local.flush();
+    if(composerReferences.picked?.imageId===imageId)composerReferences.clear();
+  }
+  const choicePanel=visualMode&&visualReferences.length>0&&<VisualChoicePanel
+    images={visualReferences.map(ref=>({id:ref.id.toLowerCase(),name:ref.name,url:references.find(item=>item.id===ref.id)?.url,product:s.posts[referenceScope]?.productPhotoId===ref.id}))}
+    message={postContext(s,referenceScope).message} choice={visualChoice} disabled={choiceLocked}
+    canUndo={canUndoVisualChoice(s,referenceScope)} onChange={changeChoice} onUndo={()=>changeChoice(undefined,true)}/>;
   const confirmedProposals=parallel.progress?.children.filter(item=>item.status==='completed').length??0;
-  const proposalDisclosure=usingParallel&&selectedVisualsAvailable&&scopedReferences.some(reference=>reference.source)
+  const proposalDisclosure=visualMode&&visualReferences.length
     ? <>
-        <p>{`As imagens selecionadas, ou cópias otimizadas, são enviadas à OpenAI no planejamento. Os uploads escolhidos são usados nas três imagens. ${referenceAuthorityEnabled?'O agente pode escolher quais referências externas autorizadas e imagens geradas selecionadas também usará. ':''}A sessão do agente mantém estado e não usa retenção zero.`}</p>
+        <p>{visualReferences.length>selectedGeneratedIds.length&&'As imagens originais selecionadas, ou cópias otimizadas, são enviadas à OpenAI no planejamento. Os uploads escolhidos são usados nas três imagens. '}
+          {referenceAuthorityEnabled&&selectedOrigins.length>0&&'O agente pode escolher quais referências externas autorizadas usar. '}
+          {selectedGeneratedIds.length>0&&'As propostas geradas orientam as novas imagens apenas pelo texto do plano. '}
+          A sessão do agente mantém estado e não usa retenção zero.</p>
         <ReviewDisclosureBadge compact />
       </>
     : <ReviewDisclosureBadge compact />;
   const renderReferencePanel=(embedded=false)=><ReferencePanel embedded={embedded} entry={preparing?'preparation':draft&&referenceScope!=='references'?'post':'project'} projectTitle={projectDetails.title} selectionCount={scopedReferences.length+(embedded&&composerReferences.picked?1:0)} selectionWaiting={Boolean(referenceWaits[referenceScope])} needsResponse={exploration.awaitingAnswer||exploration.awaitingFeedback} projectWide={referenceScope==='references'} continueDisabled={referenceTransition||referenceUploading}
-    onAddLink={embedded?addComposerLink:undefined}
-    onUpload={files=>{void addFiles(files);}} uploadDisabled={referenceTransition||referenceUploading||selectionBlocked} uploadStatus={referenceUploading?'Adicionando imagens à seleção…':referenceUploadFeedback?.scope===referenceScope?referenceUploadFeedback.message:undefined} selectionStatus={authorityPanel} recovery={parallelRecovery}
+    visualReady={Boolean(visualChoice)} onAddLink={embedded?addComposerLink:undefined}
+    onUpload={files=>{void addFiles(files);}} uploadDisabled={referenceTransition||referenceUploading||selectionBlocked} uploadStatus={referenceUploading?'Adicionando imagens à seleção…':referenceUploadFeedback?.scope===referenceScope?referenceUploadFeedback.message:undefined} selectionStatus={<>{authorityPanel}{choicePanel}</>} recovery={parallelRecovery}
     onRequestProposals={requestProposals} proposalsDisabled={referenceTransition||referenceUploading||selectionBlocked||Boolean(proposalBlock)||proposalsRunning} proposalBlock={proposalBlock} proposalDisclosure={proposalDisclosure} proposalsRunning={proposalsRunning} proposalsLocked={proposalsLocked} onPauseProposals={()=>{proposalRequest.current.sequence++;proposalRequest.current.pending=false;setProposalCheck(null);setParallelGesture(null);exploration.pause();}} proposalPhase={exploration.phase} proposalProgress={exploration.progress} proposalStatus={referenceTransition?'Preservando a proposta para o post…':serialInspection?.scope===referenceScope&&proposalBlock?serialInspection.message:checkingProposal||parallelGesture!==null?'Verificando as condições para gerar propostas…':proposalsLocked&&usingParallel&&confirmedProposals>0?`${confirmedProposals} de 3 imagens confirmadas.`:explorationRequested?exploration.status:undefined} onScope={!embedded&&!preparing&&draft?wide=>{if(referenceUploadLock.current)return;exploration.pause();setExplorationRequested(false);setReferenceScope(wide?'references':draft.pieceId);}:undefined}
     selection={<>{referenceAuthorityEnabled&&!selectionBlocked&&<p>Seleção de referências confirmada.</p>}<ReferenceSelectionTray items={scopedReferences.map(reference=>({...reference,url:references.find(item=>item.id===reference.id)?.url,scopeLabel:s.projectReferenceIds.includes(reference.id)?'Do projeto':'Deste post',removeLabel:referenceScope==='references'?'Remover do projeto':s.projectReferenceIds.includes(reference.id)?'Deixar de usar neste post':'Remover deste post',...(referenceScope!=='references'&&!s.projectReferenceIds.includes(reference.id)?{onShare:()=>{void selectExistingReference(reference,'references').catch(()=>setNotice('Não foi possível confirmar o compartilhamento.'));}}:{})}))} availableShared={referenceScope==='references'?[]:s.references.filter(reference=>s.projectReferenceIds.includes(reference.id)&&!scopedReferences.some(item=>item.id===reference.id)).map(reference=>({...reference,url:references.find(item=>item.id===reference.id)?.url}))} onUseShared={referenceScope==='references'?undefined:useSharedReference} limit={STUDIO_LIMITS.references} onRemove={async id=>{await removeFile(id);}}/></>}
     search={sourceControl=><ReferenceExploration active={!embedded||composerPanelOpen} initialLimit={embedded?3:undefined} sourceControl={sourceControl} key={referenceScope} userId={userId} projectId={project.id} idea={referenceDiscoverySubject(s,referenceScope==='references'?idea:postContext(s,referenceScope).message||idea)} postFormat={referenceScope==='references'?undefined:activeFormat} selectedOrigins={selectedOrigins} onUseReference={useExploredReference} onRemoveReference={async originUrl=>{const reference=effectiveReferences(local.get(),referenceScope).find(item=>item.source&&'originUrl' in item.source&&item.source.originUrl===originUrl);if(!reference||!await removeFile(reference.id))throw Error('reference_removal_not_confirmed');}}/>}
-    proposals={<section className="reference-workbench-proposals">{usingParallel&&parallel.progress&&<ParallelExplorationProgress progress={parallel.progress}/>}<ExplorationGallery projectId={project.id} completed={exploration.completed+recoveredCompletions} phase={exploration.phase} countdown={exploration.countdown} onUseReference={async (imageId,file,ordinal)=>{
+    proposals={<section className="reference-workbench-proposals">{usingParallel&&parallel.progress&&<ParallelExplorationProgress progress={parallel.progress}/>}<ExplorationGallery projectId={project.id} completed={exploration.completed+recoveredCompletions} phase={exploration.phase} countdown={exploration.countdown}
+      choiceLocked={choiceLocked}
+      onUseExact={visualMode&&draft&&referenceScope===draft.pieceId&&!base&&draft.baseVersion===0&&!draft.creationContext&&!activeFormatOption.multiFrame
+        ?(imageId,ordinal)=>finishReferences(true,{imageId,ordinal}):undefined}
+      onRefine={visualMode&&referenceAuthorityEnabled?refineProposal:undefined}
+      onUseReference={async (imageId,file,ordinal)=>{
       if(embedded&&composerGenerationInProgress())throw Error('post_preparing');
       if(!embedded||!draft||!proposalsRunning){await useGeneratedReference(imageId,file,ordinal);return;}
       composerReferences.pick({pieceId:draft.pieceId,imageId,file,ordinal});

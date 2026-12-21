@@ -8,6 +8,10 @@
       "types": "./src/index.d.ts",
       "import": "./src/index.js"
     },
+    "./campaign-direction": {
+      "types": "./src/campaign-direction.d.ts",
+      "import": "./src/campaign-direction.js"
+    },
     "./agent-scope": {
       "types": "./src/agent-scope.d.ts",
       "import": "./src/agent-scope.js",

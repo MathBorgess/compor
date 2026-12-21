@@ -19,7 +19,7 @@ export const approvedReferenceSchema=z.discriminatedUnion('kind',[
 ]);
 export type ApprovedReference=z.infer<typeof approvedReferenceSchema>;
 export interface ApprovePieceInput {projectId:string;pieceId:string;version:number;expectedRevision:number;references?:ApprovedReference[]}
-export type PieceMutation = {status:'not_found'}|{status:'conflict';currentVersion?:number;currentRevision?:number}|{status:'saved'|'approved';version:PersistedVersion};
+export type PieceMutation = {status:'not_found'}|{status:'conflict';currentVersion?:number;currentRevision?:number;reason?:'carousel_fields_required'}|{status:'saved'|'approved';version:PersistedVersion};
 export type ProjectMutation={status:'not_found'}|{status:'conflict';currentRevision:number}|{status:'renamed';project:WebProject};
 export const savePieceSchema=z.strictObject({projectId:z.string(),pieceId:z.string(),expectedVersion:z.number(),baseVersion:z.number().optional(),content:pieceContentSchema,changedDimension:changedDimensionSchema.optional(),operation:imageOperationSchema.optional()}).refine(value=>(!value.operation||value.baseVersion!==undefined)&&(!value.changedDimension||Boolean(value.operation)));
 export const approvePieceSchema=z.strictObject({projectId:z.string(),pieceId:z.string(),version:z.number(),expectedRevision:z.number(),operation:z.literal('approve'),references:z.array(approvedReferenceSchema).max(100).optional()});

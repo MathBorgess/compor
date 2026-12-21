@@ -131,3 +131,32 @@
   grid-template-columns: minmax(0, 1fr);
   gap: 12px;
 }
+
+.embedded :global(.reference-workbench-actions) > label:has(input[type="text"]) {
+  display: grid;
+  gap: 4px;
+  flex: 3 1 220px;
+  min-width: 0;
+}
+.embedded :global(.reference-workbench-actions) > label > input[type="text"] {
+  min-height: 44px;
+  min-width: 0;
+  width: 100%;
+  border: 1px solid var(--studio-line);
+  border-radius: 8px;
+  padding-inline: 10px;
+}
+.embedded :global(.reference-workbench-actions):has(> label) { align-items: end; }
+.embedded :global(.reference-workbench-explore) > button:enabled {
+  color: white;
+  background: var(--studio-cobalt);
+}
+
+/* Keep a complete batch in view where each card still has 148px. */
+@container (width >= 468px) {
+  .embedded :global(.studio-exploration-grid) { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .embedded :global(.studio-exploration-grid) :global(.reference-card-actions) > button {
+    width: 100%;
+    padding-inline: 6px;
+  }
+}

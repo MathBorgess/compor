@@ -45,6 +45,10 @@ test('reposição visual reenvia apenas bytes congelados do subset do plano assi
  await client.dispatch({...visual,visualInput:localManifest,plan:localPlan},claim,'proof-in-memory',key,signal,localSnapshot);
  assert.deepEqual(calls.at(-1).body.referenceImages.map(image=>image.id),[id(10),id(12)],'protocolo v1 mantém todas as referências locais');
  const before=calls.length;
+ const legacy=structuredClone(visual);
+ Object.assign(legacy.visualInput.entries[0],{inputOrigin:'generated',source:{projectId:legacy.projectId,imageId:id(20)}});
+ await assert.rejects(client.create(legacy,claim,key,signal),/generated_plan_unavailable/);
+ await assert.rejects(client.dispatch(legacy,claim,'proof-in-memory',key,signal,{...snapshot,manifest:legacy.visualInput}),/generated_plan_unavailable/);
  await assert.rejects(client.dispatch(visual,claim,'proof-in-memory',key,signal));
  await assert.rejects(client.dispatch(visual,claim,'proof-in-memory',key,signal,{...snapshot,blobs:[snapshot.blobs[1],...snapshot.blobs.slice(1)]}));
  await assert.rejects(client.dispatch({...visual,plan:{...plan,referenceIds:[id(12)]}},claim,'proof-in-memory',key,signal,snapshot));

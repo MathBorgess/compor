@@ -25,7 +25,7 @@ import { parseVisualInputManifest } from '../../../packages/agents-api/src/visua
 
 // Valid 9x16 RGB fixtures with distinct pixels for each post and proposal.
 // A swapped file must fail even when the numbers of calls and objects match.
-function fixturePng(color) {
+export function fixturePng(color) {
   function chunk(name, bytes) {
     const result = Buffer.alloc(12 + bytes.length);
     result.writeUInt32BE(bytes.length);
