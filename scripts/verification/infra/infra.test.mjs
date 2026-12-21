@@ -10,7 +10,7 @@ import { FIXTURE_USERS, FIXTURE_OPENAI_KEY } from './stack.mjs';
 
 test('manifest refuses a changed migration instead of reporting the pinned schema', async t => {
   const expected = await verifyMigrations();
-  assert.equal(expected.migrations.length, 63);
+  assert.equal(expected.migrations.length, 64);
   const root = await mkdtemp(join(tmpdir(), 'compor-infra-migration-negative-'));
   t.after(() => rm(root, { recursive: true, force: true }));
   await mkdir(join(root, 'supabase/migrations'), { recursive: true });
@@ -437,4 +437,88 @@ test('exploration quality holds preserve receipts and admit only a proven explic
   assert.equal(after.images[1].quality_reason, 'image_quality_rejected');
   assert.equal((await receipt(id(8))).quality_reason, 'image_quality_inconclusive');
   assert.deepEqual(after.images[0], partial.images[0]);
+});
+
+test('campaign proofs outlive the history window and variant approvals belong to one immutable revision', { timeout: 30_000 }, async t => {
+  const db = await createSyntheticDatabase(t);
+  const owner = FIXTURE_USERS.alice, other = FIXTURE_USERS.bob, projectId = randomUUID();
+  const session = randomUUID(), otherSession = randomUUID();
+  await db.exec('create table auth.sessions(id uuid primary key,user_id uuid,not_after timestamptz)');
+  await db.query('insert into auth.users(id) values ($1),($2)', [owner, other]);
+  await db.query('insert into auth.sessions(id,user_id) values ($1,$2),($3,$4)', [session, owner, otherSession, other]);
+  await db.query("insert into public.projects(id,owner_id,title) values ($1,$2,'Proofs')", [projectId, owner]);
+  await db.exec('set role authenticated');
+  const as = (sub, sessionId) => db.query("select set_config('request.jwt.claims',$1,false)", [JSON.stringify({
+    role: 'authenticated', sub, session_id: sessionId, exp: Math.floor(Date.now() / 1000) + 3600,
+  })]);
+  const execute = async command => (await db.query(
+    'select public.execute_campaign_direction($1,$2) as result', [projectId, JSON.stringify(command)])).rows[0].result;
+  const proof = version => execute({ op: 'proof', version });
+  const approvals = version => execute({ op: 'approvals', version });
+  const approve = (expectedVersion, variant) => execute({ op: 'approve_variant', expectedVersion, proof: variant });
+  let current = 0;
+  const review = async (review, choice) => {
+    const result = await execute({
+      op: 'review_contract', commandId: randomUUID(), expectedVersion: current, review,
+      facts: { brand: 'Ateliê Maré', offer: 'Oficina para iniciantes', price: 'R$ 180' },
+      action: choice ? { kind: 'choose', choice } : undefined,
+    });
+    assert.equal(result.status, 'applied');
+    assert.equal(result.version, ++current);
+    return result;
+  };
+  const absent = { status: 'absent' }, invalid = { status: 'invalid' };
+  await as(owner, session);
+  assert.deepEqual(await proof(), absent);
+  await review('approved');
+  assert.deepEqual(await proof(1), absent);
+  assert.deepEqual(await approve(1, 'banner'), invalid);
+  const first = await review('approved', 'A');
+  const original = { status: 'found', projectId, version: 2, contract: first.contract };
+  assert.deepEqual(await proof(), original);
+  assert.deepEqual(await approvals(2), { status: 'approvals', projectId, version: 2, proofs: [] });
+  for (const variant of ['poster1', 'poster1', 'poster2']) {
+    assert.deepEqual(await approve(2, variant), { status: 'approved_variant', projectId, version: 2, proof: variant });
+  }
+  const accepted = { status: 'approvals', projectId, version: 2, proofs: ['poster1', 'poster2'] };
+  assert.deepEqual(await approvals(2), accepted);
+  assert.deepEqual(await execute({ op: 'receipt', commandId: first.commandId }), first);
+  assert.deepEqual(await execute({ op: 'read' }), original);
+  await assert.rejects(db.query('select * from public.campaign_variant_approvals'), error => error.code === '42501');
+  await as(other, otherSession);
+  assert.deepEqual(await proof(2), { status: 'not_found' });
+  assert.deepEqual(await approvals(2), { status: 'not_found' });
+  assert.deepEqual(await approve(2, 'banner'), { status: 'not_found' });
+  await as(owner, session);
+  for (let i = 0; i < 31; i++) await review('draft');
+  const { revisions } = await execute({ op: 'history' });
+  assert.equal(revisions.length, 30);
+  assert.ok(revisions.every(entry => entry.contract.review === 'draft'));
+  assert.deepEqual(await proof(), original);
+  assert.deepEqual(await proof(33), absent);
+  assert.deepEqual(await approvals(33), absent);
+  assert.deepEqual(await approve(33, 'banner'), invalid);
+  assert.deepEqual(await approve(2, 'banner'), { status: 'conflict', currentVersion: 33 });
+  await review('approved');
+  await review('approved', 'C');
+  assert.deepEqual(await proof(35), absent);
+  assert.deepEqual(await approve(35, 'poster1'), invalid);
+  const newer = await review('approved', 'B');
+  assert.deepEqual(await proof(), { status: 'found', projectId, version: 36, contract: newer.contract });
+  assert.deepEqual(await proof(2), original);
+  assert.deepEqual(await approvals(2), accepted);
+  assert.deepEqual(await approvals(36), { status: 'approvals', projectId, version: 36, proofs: [] });
+  assert.deepEqual(await approve(36, 'banner'), { status: 'approved_variant', projectId, version: 36, proof: 'banner' });
+  assert.deepEqual(await approvals(36), { status: 'approvals', projectId, version: 36, proofs: ['banner'] });
+  assert.deepEqual(await proof(37), absent);
+  for (const version of ['2', -1, 0, 1.5, 2147483648, null]) {
+    assert.deepEqual(await proof(version), invalid);
+    assert.deepEqual(await approvals(version), invalid);
+    assert.deepEqual(await approve(version, 'poster1'), invalid);
+  }
+  assert.deepEqual(await approvals(), invalid);
+  assert.deepEqual(await approve(undefined, 'banner'), invalid);
+  assert.deepEqual(await approve(36, 'invalid'), invalid);
+  assert.deepEqual(await execute({ op: 'proof', extra: true }), invalid);
+  assert.deepEqual(await execute({ op: 'approve_variant', expectedVersion: 36, proof: 'poster1', extra: true }), invalid);
 });

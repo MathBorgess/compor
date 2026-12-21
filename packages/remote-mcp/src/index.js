@@ -2,7 +2,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js';
 import { z } from 'zod';
 import { registerDeliberationTools } from '@compor/agile-deliberation';
-import { campaignRequestSchema } from './campaign-direction.js';
+import { campaignMcpRequestSchema } from './campaign-direction.js';
 
 const unauthorized = () => new Response('Autenticação necessária.', { status: 401, headers: { 'WWW-Authenticate': 'Bearer', 'Cache-Control': 'no-store' } });
 const unavailable = () => new Response('Serviço indisponível.', { status: 503, headers: { 'Cache-Control': 'no-store' } });
@@ -265,8 +265,8 @@ export function createRemoteMcpHandler({ authenticate, projectStore, pieceStore,
     registerDeliberationTools(server);
     if (onboarding) registerOnboardingTools(server,onboarding,{actor,token:match[1]});
     if (campaignStore) server.registerTool('campaign_direction', {
-      description: 'Consulta a direção Ateliê Maré, revisa seu contrato preservando fatos ou consulta o recibo de um comando.',
-      inputSchema: z.strictObject({ command: campaignRequestSchema }),
+      description: 'Revisa o contrato do Ateliê Maré preservando fatos e consulta histórico ou recibo. proof recupera a última revisão aprovada com rota A/B ou a versão solicitada. approvals lista variantes aceitas pela pessoa nessa versão. Só a pessoa pode aceitar variantes no estúdio.',
+      inputSchema: z.strictObject({ command: campaignMcpRequestSchema }),
       annotations: { destructiveHint: false, openWorldHint: false, idempotentHint: true },
     }, async ({ command }) => {
       try {

@@ -254,6 +254,10 @@
     {
       "name": "20261220205233_exploration_prompt_only.sql",
       "sha256": "a8cf6a16388979298c601e0ac2794202c96f53e5ae7f7412c45a2fbf8fc158b6"
+    },
+    {
+      "name": "20261220205234_campaign_direction_proof.sql",
+      "sha256": "d877bd592c8c1ef4fd1cfcbc3c3083d13afd7297e8e2a8d970fb4d610c704c8c"
     }
   ]
 }

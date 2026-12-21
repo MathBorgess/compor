@@ -1,4 +1,4 @@
-import {campaignRequestSchema, type CampaignStore} from '@compor/remote-mcp/campaign-direction';
+import {campaignMcpRequestSchema, type CampaignStore} from '@compor/remote-mcp/campaign-direction';
 import type {Actor} from './agent-auth.ts';
 
 const reply=(value:unknown,status=200)=>Response.json(value,{status,headers:{'Cache-Control':'no-store'}});
@@ -15,7 +15,7 @@ async function readCommand(request:Request) {
       if(length>4096)throw Error('invalid_request');
       chunks.push(value);
     }
-    return campaignRequestSchema.parse(JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(Buffer.concat(chunks))));
+    return campaignMcpRequestSchema.parse(JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(Buffer.concat(chunks))));
   } finally { await reader.cancel().catch(()=>{}); }
 }
 

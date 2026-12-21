@@ -14,16 +14,23 @@ export type CampaignContract = {
   conflicts: { hierarchyDate: 'omit_date'; counterexampleCrop: 'preserve_rim' };
   workspace?: CampaignWorkspace;
 };
-export type CampaignRequest = { projectId: string } & (
+export type CampaignProof = 'poster1' | 'poster2' | 'banner';
+export type CampaignMcpRequest = { projectId: string } & (
   { op: 'read' } | { op: 'history' } | { op: 'receipt'; commandId: string } |
+  { op: 'proof'; version?: number } | { op: 'approvals'; version: number } |
   { op: 'review_contract'; commandId: string; expectedVersion: number; facts: CampaignFacts; review: CampaignContract['review']; action?: CampaignAction }
 );
+export type CampaignRequest = CampaignMcpRequest |
+  { projectId: string; op: 'approve_variant'; expectedVersion: number; proof: CampaignProof };
 export type CampaignResult =
+  | { status: 'approvals'; projectId: string; version: number; proofs: CampaignProof[] }
+  | { status: 'approved_variant'; projectId: string; version: number; proof: CampaignProof }
   | { status: 'found'; projectId: string; version: number; contract: CampaignContract }
   | { status: 'history'; projectId: string; revisions: {version: number; contract: CampaignContract}[] }
   | { status: 'applied'; projectId: string; commandId: string; version: number; contract: CampaignContract }
   | { status: 'conflict'; currentVersion: number }
   | { status: 'absent' | 'command_conflict' | 'invalid' | 'not_found' | 'revoked' };
+export const campaignMcpRequestSchema: z.ZodType<CampaignMcpRequest>;
 export const campaignRequestSchema: z.ZodType<CampaignRequest>;
 export interface CampaignStore { execute(context: ProjectContext, input: CampaignRequest): Promise<CampaignResult> }
 export function createSupabaseCampaignStore(options: { url: string; anonKey: string; fetchImpl?: typeof fetch }): CampaignStore;

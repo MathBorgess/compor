@@ -19,6 +19,7 @@ test('fronteira Web valida origem e fatos, mantém escopo autenticado e não rep
     facts:{brand:'Ateliê Maré',offer:'Oficina para iniciantes',price:'R$ 180'}};
   assert.equal((await send(command,'https://other.test')).status,403);
   assert.equal((await send({...command,facts:{...command.facts,price:'R$ 190'}})).status,400);
+  assert.equal((await send({op:'approve_variant',projectId,expectedVersion:1,proof:'banner'})).status,400);
   assert.equal(calls.length,0);
   const unknown=await send(command);
   assert.equal(unknown.status,503);
