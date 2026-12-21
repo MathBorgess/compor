@@ -1,5 +1,6 @@
 import {explorationQualityReasons} from '../../../lib/exploration-image-outcome.ts';
 import { createRemoteMcpHandler, createSupabaseAuthenticator, createSupabaseProjectStore, createSupabasePieceStore } from '@compor/remote-mcp';
+import {createSupabaseCampaignStore} from '@compor/remote-mcp/campaign-direction';
 import { authConfig } from '../../../lib/supabase';
 import { explorationRuntime } from '../../../lib/exploration-image-runtime.ts';
 import { z } from 'zod';
@@ -34,6 +35,7 @@ async function handle(request:Request) {
         authenticate: createSupabaseAuthenticator({ url, anonKey }),
         projectStore: createSupabaseProjectStore({ url, anonKey }),
         pieceStore: createSupabasePieceStore({ url, anonKey }),
+        campaignStore: createSupabaseCampaignStore({ url, anonKey }),
         ...(onboarding ? {onboarding:{
           getStatus:async ({actor,token})=>summary(await onboarding.getReferenceOnboardingStatus({...actor,token})),
           startDraft:async ({actor,token})=>summary(await onboarding.startSoulDraft({...actor,token})),

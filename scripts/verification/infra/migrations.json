@@ -240,6 +240,18 @@
       "sha256": "7a3162b9285ba4a0f6119233ed6dfae474433e510a826e221e98868f5bc4319d"
     },
     {
+      "name": "20261220100000_campaign_direction.sql",
+      "sha256": "8765b2e8eb4468712b6c922be50b8348d3cca393bb8e4388315cf25963c11953"
+    },
+    {
+      "name": "20261220100100_atelie_mare_workspace.sql",
+      "sha256": "4ed844647d504058f986e7387c0e63d91707faa12af0bbdb531f2856f8175302"
+    },
+    {
+      "name": "20261220100200_preserve_carousel_versions.sql",
+      "sha256": "847869115811517b7915965e4f6498e6fdfeab6fc2e750a734a8a0d0a206437e"
+    },
+    {
       "name": "20261220205233_exploration_prompt_only.sql",
       "sha256": "a8cf6a16388979298c601e0ac2794202c96f53e5ae7f7412c45a2fbf8fc158b6"
     }
