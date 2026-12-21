@@ -41,6 +41,7 @@ function embeddedTypography(){
 }
 
 type Line={text:string;x:number;y:number;size:number;bold?:boolean;color?:string;spacing?:number};
+const brand:Line={text:'ATELIÊ MARÉ',x:70,y:99,size:37,spacing:5};
 function layout(choice:RouteChoice,title:CampaignTitle,proof:Proof){
   const banner=proof==='banner', frontal=choice==='A', w=banner?1440:1080,h=banner?640:1350;
   const [x,y,width,height]=banner?[685,0,755,640]:[58,frontal?308:154,964,674];
@@ -49,7 +50,6 @@ function layout(choice:RouteChoice,title:CampaignTitle,proof:Proof){
   const titleLines=[titleWords.slice(0,middle).join(' '),titleWords.slice(middle).join(' ')].filter(Boolean);
   const titleY=banner?249:frontal?177:933, lineHeight=banner?65:62;
   const headings:Line[]=titleLines.map((text,i)=>({text,x:banner?62:70,y:titleY+i*lineHeight,size:banner?53:57,bold:true}));
-  const brand:Line={text:'ATELIÊ MARÉ',x:70,y:99,size:37,spacing:5};
   const footer:Line[]=[
     {text:'Para iniciantes',x:70,y:banner?427:1148,size:30},
     {text:'R$ 180',x:70,y:banner?493:1224,size:47,bold:true,color},
@@ -80,11 +80,22 @@ async function rasterLine({text,x,y,size,bold=false,color='#30231e',spacing=0}:L
   return {input:data,left:x,top:y-Math.min(capHeight,info.height)};
 }
 
+// All prototypes use a single fixed brand line. Preparing just this glyph
+// layer alongside the first preview amortizes cold font loading for PNG.
+// Export works independently on another worker or after a cold start.
+let brandLayer:ReturnType<typeof rasterLine>|undefined;
+function brandGlyphs(){
+  brandLayer??=rasterLine(brand).catch(error=>{brandLayer=undefined;throw error;});
+  return brandLayer;
+}
+export function prepareAtelieTypography(){
+  void brandGlyphs().catch(()=>{ /* A later, explicit PNG export still checks the font. */ });
+}
+
 async function renderPng(choice:RouteChoice,title:CampaignTitle,proof:Proof){
   const design=layout(choice,title,proof);
   const background=Buffer.from(`${root(design.w,design.h)}${design.frame}${await image(design.image)}</svg>`);
-  const glyphs=[];
-  for(const line of [design.brand,...design.headings,...design.footer])glyphs.push(await rasterLine(line));
+  const glyphs=await Promise.all([brandGlyphs(),...[...design.headings,...design.footer].map(rasterLine)]);
   return sharp(background).composite(glyphs).png().toBuffer();
 }
 

@@ -174,6 +174,12 @@ test('Ateliê Maré · Chromium, Supabase local completo e MCP autenticado',{ski
       const panel=page.locator(selector);
       await panel.scrollIntoViewIfNeeded();
       await decoded(panel.locator('img'));
+      // O main tem rolagem própria. Amplie só a altura da captura para incluir o painel inteiro.
+      const extra=await panel.evaluate(async element=>{
+        await document.fonts.ready;
+        return Math.ceil(element.getBoundingClientRect().height)+32-element.closest('main').clientHeight;
+      });
+      if(extra>0)await page.setViewportSize({...viewport,height:viewport.height+extra});
       await panel.screenshot({path:join(directory,name+'.png')});
     }
     await page.setViewportSize(desktop);
@@ -252,7 +258,7 @@ test('Ateliê Maré · Chromium, Supabase local completo e MCP autenticado',{ski
     const legacy={headline:'Argila',price:'R$ 180',date:'',caption:'Ateliê Maré',captionOrigin:'user',format:'carousel',visualInvariants:'Aro inteiro',frames};
     const governed={...legacy,carouselPlan:{mode:'editorial_art',tokens:{light:'#FAF0E6'},slides:frames.map(({id})=>({frameId:id,layout:'framed_plate',alt:'Argila'}))},
       carouselRender:{planSha256:'a'.repeat(64),frames:frames.map(({id})=>({frameId:id,sha256:'b'.repeat(64),alt:'Argila'}))}};
-    psql(`insert into public.piece_versions(project_id,piece_id,version,content) values ('${projectId}','${pieceId}',1,\$seed\$${JSON.stringify(legacy)}\$seed\$),('${projectId}','${pieceId}',2,\$seed\$${JSON.stringify(governed)}\$seed\$)`);
+    psql(`insert into public.piece_versions(project_id,piece_id,version,content) values ('${projectId}','${pieceId}',1,$seed$${JSON.stringify(legacy)}$seed$),('${projectId}','${pieceId}',2,$seed$${JSON.stringify(governed)}$seed$)`);
     const result=await tool(client,'list_piece_versions',{projectId,pieceId});
     assert.deepEqual(result.structuredContent?.versions?.map(row=>row.content),[legacy,governed]);
     const oldContent={headline:'Argila',price:'R$ 180',date:'',caption:'Ateliê Maré',captionOrigin:'user'};
@@ -328,6 +334,7 @@ test('Ateliê Maré · Chromium, Supabase local completo e MCP autenticado',{ski
     assert.equal(dispatched,1);
     await page.unroute(workspaceRequest,fail);
     await click(page,'Consultar versão');
+    await notice(page,'Sem recibo para essa alteração. Confira a versão atual antes de decidir.');
     assert.equal(await select.inputValue(),selected);
     assert.deepEqual(await scoped(client,{op:'read'}),version);
     const [download]=await Promise.all([
@@ -345,6 +352,53 @@ test('Ateliê Maré · Chromium, Supabase local completo e MCP autenticado',{ski
     assert.deepEqual(updated.contract,{
       ...version.contract,workspace:{...version.contract.workspace,title:selected,undoTitle:title},
     });
+  });
+  await t.test('aceite humano por variante fica na revisão aprovada e o MCP apenas o lê',async()=>{
+    const {version}=await scoped(client,{op:'read'});
+    const approvals=version=>scoped(client,{op:'approvals',version});
+    const label='Aprovar cartaz 01';
+    const poster=page.getByRole('button',{name:label,exact:true});
+    assert.equal(await poster.getAttribute('aria-pressed'),'false');
+    const forbidden=await tool(client,'campaign_direction',{command:{
+      projectId,op:'approve_variant',expectedVersion:version,proof:'poster1',
+    }});
+    assert.equal(forbidden.isError,true);
+    assert.deepEqual((await approvals(version)).proofs,[]);
+    await click(page,label);
+    assert.equal(await poster.getAttribute('aria-pressed'),'true');
+    assert.deepEqual(await approvals(version),{status:'approvals',projectId,version,proofs:['poster1']});
+    assert.equal((await scoped(otherClient,{op:'approvals',version})).status,'not_found');
+    await click(page,'B · Ofício frontal');
+    assert.equal(await poster.getAttribute('aria-pressed'),'false');
+    assert.deepEqual((await approvals(version+1)).proofs,[]);
+    assert.deepEqual((await approvals(version)).proofs,['poster1']);
+  });
+  await t.test('resposta perdida após gravação recupera o recibo sem reenviar o comando',async()=>{
+    const {version}=await scoped(client,{op:'read'});
+    const workspaceRequest=url=>url.pathname===appPath;
+    const sent=[];
+    const loseAfterCommit=async route=>{
+      const request=route.request();
+      if(request.method()!=='POST')return route.continue();
+      const body=new URLSearchParams(request.postData());
+      if(body.get('task')!=='A')return route.continue();
+      sent.push(body.get('commandId'));
+      if(sent.length===1)await route.fetch({maxRedirects:0});
+      await route.abort('failed');
+    };
+    await page.route(workspaceRequest,loseAfterCommit);
+    try{
+      await click(page,'A · Acolhimento frontal');
+      await page.getByRole('button',{name:'Consultar versão'}).waitFor();
+      assert.equal(await page.locator('main').getAttribute('data-mare-version'),String(version));
+      const receipt=await scoped(client,{op:'receipt',commandId:sent[0]});
+      assert.equal(receipt.version,version+1);
+      assert.equal(receipt.contract.workspace.choice,'A');
+      await click(page,'Consultar versão');
+      await notice(page,'Comando confirmado na v'+receipt.version+'.');
+      assert.equal(await page.locator('main').getAttribute('data-mare-version'),String(receipt.version));
+      assert.equal(sent.length,1);
+    }finally{await page.unroute(workspaceRequest,loseAfterCommit);}
   });
   await t.test('troca de conta e revogação do token antigo',async()=>{
     assert.ok((await signOut(context)).ok());

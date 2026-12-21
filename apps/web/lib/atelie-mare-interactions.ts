@@ -2,16 +2,28 @@ export const atelieMareInteractions=String.raw`
 (() => {
   const status = document.querySelector('#mare-feedback');
   const review = document.querySelector('#mare-recover');
-  let busy = false, uncertain = false;
+  let busy = false, uncertain = null;
   const show = text => { status.firstElementChild.textContent = text; };
   const controls = () => document.querySelectorAll(
     'main select[name="title"], main textarea[name="soul"], main input[type="file"]'
   );
-  const field = control => control.labels?.[0]?.firstChild?.textContent.trim();
-  async function visit(url, init, label, mutates, submitted) {
+  const field = control => control.form.querySelector('button[name=task]')?.value + '/' + control.name;
+  function verification(form, task, data) {
+    if (['preview', 'reopen', 'portable'].includes(task)) return null;
+    const check = new URL(form.action);
+    if (task.startsWith('soul-')) check.searchParams.set('soul', 'check');
+    else if (task === 'approve_variant') {
+      check.searchParams.set('variant', data.get('proof'));
+      check.searchParams.set('version', data.get('version'));
+    } else check.searchParams.set('receipt', data.get('commandId'));
+    return check.href;
+  }
+  async function visit(url, init, label, lookup, submitted) {
     if (busy || uncertain && submitted) return;
     busy = true;
+    delete status.dataset.error;
     status.dataset.pending = '';
+    const before = new Map([...controls()].map(control => [control, control.value]));
     review.hidden = true;
     show(label + '… Aguarde a confirmação.');
     try {
@@ -37,7 +49,8 @@ export const atelieMareInteractions=String.raw`
       if (!next || !current) throw Error();
       const focus = document.activeElement;
       const notice = next.querySelector('[data-mare-notice]');
-      const drafts = new Map([...controls()].filter(control => control.form !== submitted || notice).map(control => [
+      const saved = next.querySelector('#soul-text')?.value;
+      const drafts = new Map([...controls()].filter(control => control.form !== submitted || notice || before.get(control) !== control.value).map(control => [
         field(control), control.type === 'file' ? control.files : control.value,
       ]));
       const previews = new Map([...current.querySelectorAll('img[data-mare-proof]')].map(image => [
@@ -51,7 +64,9 @@ export const atelieMareInteractions=String.raw`
           previews.delete(key);
         }
       }
+      const scroll = current.scrollTop;
       current.replaceWith(next);
+      next.scrollTop = scroll;
       let nextFocus;
       for (const control of controls()) {
         const value = drafts.get(field(control));
@@ -60,7 +75,17 @@ export const atelieMareInteractions=String.raw`
           [...control.options].some(option => option.value === value))) control.value = value;
         if (focus?.name === control.name && field(focus) === field(control)) nextFocus = control;
       }
-      uncertain = false;
+      const preferences = next.querySelector('#soul-text');
+      if (preferences && preferences.value !== saved) {
+        const detail = document.createElement('details');
+        const summary = document.createElement('summary');
+        summary.textContent = 'Rascunho local diferente do SOUL salvo. Conferir versão salva';
+        const snapshot = document.createElement('p');
+        snapshot.textContent = saved || 'Sem texto salvo.';
+        detail.append(summary, snapshot);
+        preferences.form.before(detail);
+      }
+      uncertain = null;
       const target = new URL(url).hash;
       if (target) history.replaceState(history.state, '', target);
       const section = target ? document.getElementById(target.slice(1)) : null;
@@ -68,11 +93,13 @@ export const atelieMareInteractions=String.raw`
       if (focusTarget) {
         if (!nextFocus) focusTarget.tabIndex = -1;
         focusTarget.focus({preventScroll: true});
+        focusTarget.scrollIntoView({block: 'nearest'});
       }
       show(notice?.textContent || ('Versão ' + next.dataset.mareVersion + ' confirmada.'));
       notice?.remove();
     } catch {
-      uncertain ||= mutates;
+      status.dataset.error = '';
+      uncertain ||= lookup;
       show(uncertain ? 'Resultado pendente. Sua seleção e texto foram mantidos. Consulte a versão antes de reenviar.' :
         'Não foi possível concluir. Sua seleção foi mantida. Tente novamente quando quiser.');
     } finally {
@@ -90,10 +117,9 @@ export const atelieMareInteractions=String.raw`
       return;
     }
     const data = new FormData(form, button);
-    const reads = ['preview', 'reopen', 'portable'];
     const target = new URL(form.action);
     void visit(target.href, {method: 'POST', body: form.enctype === 'multipart/form-data' ? data : new URLSearchParams(data)},
-      button.textContent.trim(), !reads.includes(button.value), form);
+      button.textContent.trim(), verification(form, button.value, data), form);
   });
   document.addEventListener('click', event => {
     const link = event.target.closest('a[data-mare-export]');
@@ -102,9 +128,7 @@ export const atelieMareInteractions=String.raw`
     void visit(link.href, {}, link.textContent.trim(), false);
   });
   review.addEventListener('click', () => {
-    const url = new URL(location.href);
-    url.searchParams.delete('asset');
-    void visit(url.href, {}, 'Consultar versão', false);
+    if (uncertain) void visit(uncertain, {}, 'Consultar versão', null);
   });
 })();
 `;
