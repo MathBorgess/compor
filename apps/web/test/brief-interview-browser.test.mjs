@@ -51,18 +51,14 @@ async function app(t, {withReferences = false} = {}) {
     if (url.pathname === '/api/agent/image/hold' && request.method() === 'POST') return route.fulfill({json:{screen:'none'}});
     if (url.pathname === '/api/projects') return route.fulfill({json: {projects: [{id: projectId, title: 'Direção opcional'}]}});
     if (url.pathname === '/api/pieces' && request.method() === 'GET') return route.fulfill({json: {versions:[],posts:[...catalog.records.values()]}});
-    if (url.pathname === '/api/studio/references/history')return route.fulfill({json:{references:[]}});
+    if (url.pathname === '/api/studio/pinterest/status')return route.fulfill({json:withReferences?
+      {available:true,connected:true,sessionId:projectId,expiresAt:Date.now()+3600000}:{available:true,connected:false}});
+    if (withReferences && url.pathname === '/api/studio/pinterest/pins')return route.fulfill({json:{references:[
+      {id:'101',title:'Tipografia',originUrl:'https://www.pinterest.com/pin/101/',previewUrl:'https://i.pinimg.com/236x/image.png'}
+    ]}});
     if (url.pathname === '/api/studio/references/signals' && request.postDataJSON().action === 'selected') {
       const body=request.postDataJSON();referenceSelectionSignals.push(body);
       return route.fulfill({status:201,json:{signal:{...body,createdAt:'2026-11-09T12:00:00.000Z'}}});
-    }
-    if (withReferences && url.pathname === '/api/studio/references/search') {
-      calls.push({path:url.pathname,body:request.postDataJSON()});
-      return route.fulfill({json:{status:'ok',references:[{id:'e1_example',title:'Tipografia',board:'behance/typography',originUrl:'https://www.pinterest.com/pin/e1_example/',previewUrl:'https://i.pinimg.com/236x/image.png'}]}});
-    }
-    if (withReferences && url.pathname === '/api/studio/references/preview') {
-      calls.push({path:url.pathname,body:request.postDataJSON()});
-      return route.fulfill({contentType:'image/png',body:Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC','base64')});
     }
     if (url.pathname === '/api/studio/chat') {
       const body = request.postDataJSON(); calls.push({path: url.pathname, body});
@@ -334,28 +330,32 @@ test('chat mostra trabalho recente e respeita leitura anterior durante processam
 });
 
 
-test('referência escolhida preserva origem e acompanha o próximo turno da conversa', {skip: !existsSync(browserPath), timeout: 90000}, async t => {
-  const {page, origin, calls, errors} = await app(t, {withReferences:true});
+async function uploadReference(page) {
+  const buffer=Buffer.from(await page.evaluate(()=>{
+    const c=document.createElement('canvas'); c.width=64; c.height=64;
+    return c.toDataURL('image/png').split(',')[1];
+  }),'base64');
+  await page.locator('.reference-step input[type=file]').setInputFiles({name:'Leitura.png',mimeType:'image/png',buffer});
+  await page.getByText('Imagem adicionada à seleção.',{exact:true}).waitFor();
+}
+
+test('apenas o upload acompanha o próximo turno, mesmo com um pin selecionado', {skip: !existsSync(browserPath), timeout: 90000}, async t => {
+  const {page, origin, calls, errors, referenceSelectionSignals} = await app(t, {withReferences:true});
   await openProject(page, origin);
-  await page.getByRole('combobox',{name:'Fonte',exact:true}).selectOption('search');
   const panel=page.getByRole('region',{name:'Buscar referências visuais'});
-  await panel.getByLabel('O que você quer explorar?').fill('tipografia para aula');
-  await panel.getByRole('button',{name:'Buscar referências',exact:true}).click();
-  await panel.getByRole('link',{name:'Ver origem'}).waitFor();
-  assert.equal(await panel.getByRole('button',{name:'Me interessa'}).count(),0);
-  assert.equal(await panel.getByRole('button',{name:'Não combina'}).count(),0);
-  await panel.getByRole('checkbox',{name:'Escolher referência: Tipografia'}).click();
-  await panel.getByRole('status').waitFor();
-  assert.equal(await panel.getByRole('status').textContent(), 'Referência adicionada à conversa e à Direção neste navegador.');
+  await panel.getByRole('link',{name:'Ver no Pinterest'}).waitFor();
+  await panel.getByLabel('Selecionar pin: Tipografia').check();
+  await uploadReference(page);
   await connectKey(page);
   await activeChat(page).getByRole('textbox',{name:'Sua mensagem',exact:true}).fill('Outra ideia: compare essa referência.');
   await page.getByRole('button',{name:'Enviar →',exact:true}).click();
   await page.getByText('Resposta Outra ideia: compare essa referência.',{exact:false}).waitFor();
   const call=calls.find(call=>call.path==='/api/studio/chat');
   assert.equal(call.body.referenceImages.length,1);
-  assert.equal(call.body.context.references[0].source.originUrl,'https://www.pinterest.com/pin/e1_example/');
-  assert.equal(call.body.context.references[0].source.board,'behance/typography');
-  assert.equal(call.body.context.references[0].source.title,'Tipografia');
+  assert.equal(call.body.context.references[0].source.kind,'local-upload');
+  assert.equal(call.body.context.references[0].name,'Leitura.png');
+  assert.doesNotMatch(JSON.stringify(call.body),/Tipografia|pinterest|pinimg/i);
+  assert.deepEqual(referenceSelectionSignals,[]);
   assert.deepEqual(errors,[]);
 });
 
@@ -373,10 +373,7 @@ test('pergunta do turno de seleção pausa a exploração até a pessoa responde
   await openSettings(page,'Referências');await page.getByRole('combobox',{name:'Fonte',exact:true}).selectOption('compor');await page.getByRole('button',{name:'Pedir 3 propostas',exact:true}).click();
   await page.getByRole('timer',{name:/Próximo lote em/}).waitFor({timeout:15000});
   await page.getByRole('combobox',{name:'Fonte',exact:true}).selectOption('search');
-  const panel=page.getByRole('region',{name:'Buscar referências visuais'});
-  await panel.getByLabel('O que você quer explorar?').fill('tipografia para aula');
-  await panel.getByRole('button',{name:'Buscar referências',exact:true}).click();
-  await panel.getByRole('checkbox',{name:'Escolher referência: Tipografia'}).click();
+  await uploadReference(page);
   await openConversation(page);const recovery=page.locator('.studio-exploration-recovery');
   try{await recovery.getByText('A exploração aguarda sua resposta no chat.').waitFor({timeout:15000});}catch(error){throw Error(`${error.message}\nFluxo: ${JSON.stringify({generations,selections,errors,text:await page.locator('body').innerText()})}`,{cause:error});}
   await page.getByText('Posso seguir pela serifada?',{exact:true}).waitFor();

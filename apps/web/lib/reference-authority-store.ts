@@ -33,8 +33,11 @@ export function createReferenceAuthorityStore(config:Pick<AuthConfig,'service'|'
   async consentState(actor:Actor,consentId:string){return z.strictObject({state:z.enum(['active','revoked','absent']),consentId:id}).parse(await rpc(actor,'get_reference_consent',{p_consent_id:consentId}));},
   async snapshot(actor:Actor,value:Omit<ReferenceSnapshotScope,'manifestDigest'>&{selectionRevision:number;manifestJson:string;consentId:string|null}){return created.parse(await rpc(actor,'create_reference_snapshot',{p_project_id:value.projectId,p_piece_id:value.conversationId==='references'?null:value.conversationId,p_request_id:value.requestId,p_batch_id:value.batchId,p_purpose:value.purpose,p_selection_revision:value.selectionRevision,p_manifest_json:value.manifestJson,p_consent_id:value.consentId,p_consent_secret:value.consentSecret}));},
   async readSnapshot(actor:Actor,projectId:string,requestId:string){return referenceAuthoritySnapshotSchema.nullable().parse(await rpc(actor,'get_reference_snapshot',{p_project_id:projectId,p_request_id:requestId}));},
-  async check(actor:Actor,scope:ReferenceSnapshotScope){return z.boolean().parse(await rpc(actor,'check_reference_authority',checkArgs(scope)));},
-  async checkDispatch(actor:Actor,scope:ReferenceSnapshotScope&{intentId:string;intentEpoch:number;intentState:'active'|'consumed'}){return z.boolean().parse(await rpc(actor,'check_reference_exploration_dispatch',{...checkArgs(scope),p_intent_id:scope.intentId,p_intent_epoch:scope.intentEpoch,p_intent_state:scope.intentState}));},
+  // A legacy Pinterest snapshot requires a consent proof. Keep receipts readable,
+  // but never admit an operation backed by that proof. Without a proof, the RPC
+  // itself rejects all external snapshots, including those from older sessions.
+  async check(actor:Actor,scope:ReferenceSnapshotScope){return scope.consentSecret===null&&z.boolean().parse(await rpc(actor,'check_reference_authority',checkArgs(scope)));},
+  async checkDispatch(actor:Actor,scope:ReferenceSnapshotScope&{intentId:string;intentEpoch:number;intentState:'active'|'consumed'}){return scope.consentSecret===null&&z.boolean().parse(await rpc(actor,'check_reference_exploration_dispatch',{...checkArgs(scope),p_intent_id:scope.intentId,p_intent_epoch:scope.intentEpoch,p_intent_state:scope.intentState}));},
  };
 }
 export type ReferenceAuthorityStore=ReturnType<typeof createReferenceAuthorityStore>;

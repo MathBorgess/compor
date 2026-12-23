@@ -39,3 +39,52 @@ test('adapter uses verified person JWT and rejects malformed response; dispatch 
  const malformed=createReferenceAuthorityStore(config,async()=>Response.json({status:'granted'}));await assert.rejects(malformed.grant(actor,consentId,'a'.repeat(64)));
  const unavailable=createReferenceAuthorityStore(config,async()=>new Response('unavailable',{status:503}));await assert.rejects(unavailable.read(actor,projectId));
 });
+
+const pin={id:id(31),inputOrigin:'external',source:{originUrl:'https://www.pinterest.com/pin/123/',board:'behance/typography'}};
+const upload={id:id(32),inputOrigin:'local-upload',source:null};
+const previous={...empty,references:[pin],projectReferenceIds:[pin.id],posts:[{pieceId:id(33),referenceIds:[],excludedReferenceIds:[pin.id]}]};
+test('seleção do estúdio conserva dados históricos, mas bloqueia entrada ou reativação de pins',async()=>{
+ const {referenceSelectionPublic}=await import('../lib/reference-selection-projection.ts');
+ const writes=[];
+ const store={
+  read:async()=>({status:'ready',revision:4,state:await referenceSelectionPublic(previous)}),
+  write:async(_,data)=>{writes.push(data);return {status:'applied',commandId:data.commandId,revision:5};},
+ };
+ const {route}=fixture({store});
+ const write=state=>route('selection',request({op:'write',projectId,commandId,expectedRevision:4,state}));
+ for(const state of [
+  {...previous,references:[pin,{...pin,id:id(34)}]},
+  {...previous,references:[{...pin,source:{...pin.source,originUrl:'https://www.pinterest.com/pin/456/'}}]},
+  {...previous,posts:[]},
+  {...previous,posts:[...previous.posts,{pieceId:id(34),referenceIds:[pin.id],excludedReferenceIds:[]}]},
+ ]){
+  assert.equal((await write(state)).status,410);
+ }
+ const stale=await route('selection',request({op:'write',projectId,commandId,expectedRevision:3,state:previous}));
+ assert.equal(stale.status,409);
+ assert.deepEqual(await stale.json(),{status:'conflict',revision:4});
+ assert.equal(writes.length,0);
+ assert.equal((await write({...previous,references:[pin,upload],projectReferenceIds:[pin.id,upload.id]})).status,200);
+ assert.equal((await write({...previous,projectReferenceIds:[],posts:[]})).status,200);
+ assert.equal((await write({...empty,references:[upload],projectReferenceIds:[upload.id]})).status,200);
+ assert.equal(writes.length,3);
+});
+test('comprovante antigo não autoriza criar snapshot nem despachar pin, mas a consulta permanece',async()=>{
+ const file={sha256:'a'.repeat(64),mime:'image/png',byteLength:42};
+ const entry={...pin,ordinal:1,role:'reference',original:file,transport:{...file,width:1,height:1},transformation:'none'};
+ const visualInput={version:2,policy:'optimized-v1',externalConsent:true,entries:[entry]};
+ const f=fixture();
+ for(const purpose of ['parallel','replacement','artwork']){
+  const body={op:'create',projectId,conversationId:'references',requestId,batchId:purpose==='artwork'?null:batchId,purpose,selectionRevision:4,visualInput,consentId};
+  assert.equal((await f.route('snapshot',request(body,{'x-compor-reference-consent':'A'.repeat(43)}))).status,410);
+ }
+ assert.deepEqual(f.calls,[]);
+ assert.equal((await f.route('snapshot',request({op:'read',projectId,requestId}))).status,200);
+ assert.deepEqual(f.calls.map(x=>x.method),['readSnapshot']);
+ let calls=0;
+ const store=createReferenceAuthorityStore(config,async()=>{calls++;return Response.json(true);});
+ const scope={projectId,conversationId:'references',requestId,batchId,purpose:'parallel',manifestDigest:'a'.repeat(64),consentSecret:'b'.repeat(64)};
+ assert.equal(await store.check(actor,scope),false);
+ assert.equal(await store.checkDispatch(actor,{...scope,intentId:id(8),intentEpoch:1,intentState:'active'}),false);
+ assert.equal(calls,0);
+});

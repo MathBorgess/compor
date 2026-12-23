@@ -124,7 +124,7 @@
 
 .embedded :global(.reference-exploration) :global(.reference-workbench-actions) > button {
   flex-basis: 136px;
-  overflow-wrap: normal;
+  overflow-wrap: anywhere;
 }
 .embedded :global(.reference-exploration) section:has(> :global(.reference-workbench-actions)) {
   display: grid;

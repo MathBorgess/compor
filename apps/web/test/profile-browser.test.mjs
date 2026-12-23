@@ -58,7 +58,7 @@ test('perfil fecha e reabre Fontes e SOUL sem fechar o diálogo',options,async t
   const dialog=page.getByRole('dialog',{name:'Seu perfil'});
   const summary=dialog.getByText('Fontes e SOUL',{exact:true});
   const disclosure=summary.locator('..');
-  const sourceButton=dialog.getByRole('button',{name:'Conectar Pinterest Business'});
+  const sourceButton=dialog.getByRole('button',{name:'Conectar extensão (Behance)'});
   assert.equal(await disclosure.evaluate(element=>element.open),false);
   await summary.click();
   await sourceButton.waitFor();

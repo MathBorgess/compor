@@ -160,11 +160,19 @@ function contextFramesValid(value){
   ids.add(frame.id.toLowerCase());positions.add(frame.position);return true;
  });
 }
+// Historical uploads may have no source. Legacy Pinterest selections are
+// read-only, including on installations that do not require a visual manifest.
+function chatReferenceAllowed(reference){
+ if(!reference||typeof reference!=='object'||Array.isArray(reference)||reference.inputOrigin==='external'||reference.originUrl!==undefined)return false;
+ const {source}=reference;
+ return source==null||source.originUrl===undefined&&['local-upload','generated'].includes(source.kind);
+}
 function contextValid(value){
  if(!value||typeof value!=='object'||Array.isArray(value)||!Number.isSafeInteger(value.revision)||value.revision<0)return false;
  if(value.projectTitleProvisional!==undefined&&typeof value.projectTitleProvisional!=='boolean')return false;
  if(value.postFormat!==undefined&&!isPostFormat(value.postFormat))return false;
  if(value.brandVoice!==undefined&&!brandVoiceValid(value.brandVoice))return false;
+ if(value.references!==undefined&&(!Array.isArray(value.references)||!value.references.every(chatReferenceAllowed)))return false;
  if(value.frames!==undefined&&!contextFramesValid(value.frames))return false;
  if(value.activeFrameId!==undefined&&value.activeFrameId!==null&&!uuid(value.activeFrameId))return false;
  if(value.anchorImageId!==undefined&&value.anchorImageId!==null&&!uuid(value.anchorImageId))return false;
@@ -469,6 +477,7 @@ export function createStudioChatHandlers({appOrigin,resolveActor,ownsProject,own
    if(typeof authorizeVisualInput!=='function'||typeof prepareVisualAuthority!=='function'||typeof checkVisualAuthority!=='function')return reply({error:'unavailable'},503);
    try{
     const validated=parseVisualInput(body.visualInput,body.visualImages);
+    if(validated.visualInput.entries.some(entry=>entry.inputOrigin==='external'))return reply({error:'invalid_visual_input'},400);
     if(!scope.conversationId&&body.context.pieceId)return reply({error:'invalid_visual_input'},400);
     if(!visualInputMatchesProject(validated.visualInput,scope.projectId)||await authorizeVisualInput({actor,projectId:scope.projectId,conversationId:scope.conversationId,context:body.context,visualInput:validated.visualInput})!==true)return reply({error:'invalid_visual_input'},400);
     body.visualInput=validated.visualInput;body.visualImages=validated.referenceImages;

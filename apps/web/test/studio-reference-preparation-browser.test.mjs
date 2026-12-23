@@ -14,7 +14,7 @@ const project='00000000-0000-4000-8000-000000000002';
 const user='00000000-0000-4000-8000-000000000001';
 const syntheticKey='sk-compor-browser-synthetic-key';
 const testOptions={skip:!existsSync(browserPath),timeout:90000};
-const pin=(id,title)=>({id,title,board:'behance/typography',originUrl:`https://www.pinterest.com/pin/${id}/`,previewUrl:`https://i.pinimg.com/236x/${id}.png`});
+const pin=(id,title)=>({id,title,originUrl:`https://www.pinterest.com/pin/${id}/`,previewUrl:`https://i.pinimg.com/236x/${id}.png`});
 const imageActionId='00000000-0000-4000-8000-000000000021';
 const imageAttemptId='00000000-0000-4000-8000-000000000022';
 const imageAssetId='00000000-0000-4000-8000-000000000023';
@@ -45,7 +45,7 @@ async function studio(t,{defaultAvailable=false,width=390,pins=[]}={}){
 
  let savedProject,savedPost,selectionAvailable=false,epochAvailable=false,revision=0;
  let state={version:1,references:[],projectReferenceIds:[],posts:[]};
- let sessionCheck,grantGate,rejectImageSnapshot=false,sessionUser=user;
+ let sessionCheck,sessionUser=user;
  const receipts=new Map(),snapshots=new Map(),requests=[],errors=[],grants=[],submissions=[],selectionSignals=[];
  const pollIds=[],imageRequests=[],versions=[];
  const pinImages=new Map(),versionImages=new Map();
@@ -99,9 +99,8 @@ async function studio(t,{defaultAvailable=false,width=390,pins=[]}={}){
   }
   if(path==='/api/studio/explorations'&&request.method()==='GET')return route.fulfill({json:{images:[]}});
   if(path==='/api/studio/explorations/status')return route.fulfill({json:{status:'active'}});
-  if(path==='/api/studio/references/history')return route.fulfill({json:{references:[]}});
-  if(path==='/api/studio/references/search')return route.fulfill({json:{status:'ok',references:pins}});
-  if(path==='/api/studio/references/preview'&&pinImages.has(body.previewUrl))return route.fulfill({contentType:'image/png',body:pinImages.get(body.previewUrl)});
+  if(path==='/api/studio/pinterest/status')return route.fulfill({json:{available:true,connected:true,sessionId:project,expiresAt:Date.now()+3600000}});
+  if(path==='/api/studio/pinterest/pins')return route.fulfill({json:{references:pins}});
   if(path==='/api/studio/references/signals'&&body.action==='selected'){
    selectionSignals.push(body);
    return route.fulfill({status:201,json:{signal:{...body,createdAt:'2026-12-02T12:00:00.000Z'}}});
@@ -125,12 +124,10 @@ async function studio(t,{defaultAvailable=false,width=390,pins=[]}={}){
   }
   if(path.endsWith('/reference-authority/consent')&&body.op==='grant'){
    grants.push(body.consentId);
-   if(grantGate)await grantGate;
    return route.fulfill({json:{status:'granted',consentId:body.consentId,capability}});
   }
   if(path.endsWith('/reference-authority/snapshot')){
    if(body.op==='read'){
-    if(rejectImageSnapshot&&pollIds.length)return route.fulfill({status:503,json:{error:'unavailable'}});
     const snapshot=snapshots.get(body.requestId);
     return route.fulfill({json:snapshot?{status:'found',snapshot}:{status:'absent'}});
    }
@@ -166,8 +163,7 @@ async function studio(t,{defaultAvailable=false,width=390,pins=[]}={}){
  const fixture={page,origin,requests,errors,grants,snapshots,submissions,selectionSignals,capability,pinImages,pollIds,imageRequests,versions,versionImages,
   get state(){return state;},get savedPost(){return savedPost;},
   set selectionAvailable(value){selectionAvailable=value;},set epochAvailable(value){epochAvailable=value;},
-  set sessionCheck(value){sessionCheck=value;},set sessionUser(value){sessionUser=value;},set grantGate(value){grantGate=value;},
-  set rejectImageSnapshot(value){rejectImageSnapshot=value;}};
+  set sessionCheck(value){sessionCheck=value;},set sessionUser(value){sessionUser=value;}};
  return fixture;
 }
 
@@ -293,9 +289,9 @@ test('referências no primeiro projeto recuperam seleção e intenção e aceita
 });
 
 for(const unavailable of [false,true])test(unavailable
- ?'Desktop: Pinterest retoma a mesma imagem após falha no snapshot sem marcar envio anterior'
- :'Mobile: Pinterest envia somente o pin escolhido após o pedido explícito do primeiro post',testOptions,async t=>{
- const pins=[pin('e1_selected','Cerâmica em luz natural'),pin('e1_unselected','Embalagens coloridas')];
+ ?'Desktop: retoma o upload após falha no snapshot sem incluir o pin consultado'
+ :'Mobile: envia somente o upload, sem o pin escolhido, após o pedido explícito do primeiro post',testOptions,async t=>{
+ const pins=[pin('101','Cerâmica em luz natural'),pin('102','Embalagens coloridas')];
  const fixture=await studio(t,{defaultAvailable:true,width:unavailable?1440:390,pins});
  const {page,origin,grants,snapshots,submissions,selectionSignals,capability,pinImages,requests,errors,pollIds,imageRequests,versions}=fixture;
  await page.goto(origin);
@@ -323,8 +319,8 @@ for(const unavailable of [false,true])test(unavailable
  await references.waitFor();
  assert.equal(await references.evaluate(dialog=>dialog.matches(':modal')),!unavailable);
  await references.getByRole('button',{name:'Pinterest',exact:true}).click();
- const selected=references.getByRole('checkbox',{name:`Escolher referência: ${pins[0].title}`,exact:true});
- const unselected=references.getByRole('checkbox',{name:`Escolher referência: ${pins[1].title}`,exact:true});
+ const selected=references.getByRole('checkbox',{name:`Selecionar pin: ${pins[0].title}`,exact:true});
+ const unselected=references.getByRole('checkbox',{name:`Selecionar pin: ${pins[1].title}`,exact:true});
  const permissionControls=references.getByRole('button',{name:/Permitir uso na geração|Retirar permissão de geração|Permitir nesta sessão/});
  const selectionReady=references.getByText('Seleção de referências confirmada.',{exact:true});
  await unselected.waitFor();
@@ -337,16 +333,17 @@ for(const unavailable of [false,true])test(unavailable
  assert.deepEqual(grants,[]);
  assert.deepEqual(selectionSignals,[]);
  assert.equal(fixture.savedPost,undefined,'sugestões visíveis ainda não exigem catálogo');
- const savedSelection=page.waitForResponse(response=>new URL(response.url()).pathname.endsWith('/reference-authority/selection')&&response.request().postDataJSON()?.op==='write');
  await selected.click();
- assert.equal((await savedSelection).ok(),true);
- await references.getByRole('checkbox',{name:`Escolher referência: ${pins[0].title}`,checked:true}).and(page.locator(':not([aria-disabled=true])')).waitFor();
- await selectionReady.waitFor({state:'attached'});
  assert.equal(await unselected.isChecked(),false);
+ assert.equal(fixture.savedPost,undefined,'um pin não se torna uma referência do post');
+ assert.deepEqual(selectionSignals,[]);
+ const savedSelection=page.waitForResponse(response=>new URL(response.url()).pathname.endsWith('/reference-authority/selection')&&response.request().postDataJSON()?.op==='write');
+ await references.locator('input[type=file]').setInputFiles({name:'Prato.png',mimeType:'image/png',buffer:Buffer.from(pixels[1],'base64')});
+ assert.equal((await savedSelection).ok(),true);
+ await selectionReady.waitFor({state:'attached'});
+ await references.getByText('Prato.png',{exact:true}).waitFor();
  assert.equal(await permissionControls.count(),0);
- assert.equal(selectionSignals.length,1);
- assert.equal(selectionSignals[0].originUrl,pins[0].originUrl);
- assert.equal(selectionSignals[0].pieceId,pieceId);
+ assert.deepEqual(selectionSignals,[]);
  assert.equal(fixture.savedPost.pieceId,pieceId);
  assert.equal(requests.filter(({path,method})=>path==='/api/posts'&&method==='POST').length,1);
  assert.deepEqual(grants,[]);
@@ -356,47 +353,38 @@ for(const unavailable of [false,true])test(unavailable
  await references.waitFor({state:'hidden'});
  assert.deepEqual(grants,[]);
 
- const gate=Promise.withResolvers();fixture.grantGate=gate.promise;
- fixture.rejectImageSnapshot=unavailable;
+ const gate=Promise.withResolvers();
+ let failNext=unavailable;
+ const snapshotsPath='**/reference-authority/snapshot';
+ await page.route(snapshotsPath,async route=>{
+  if(route.request().postDataJSON().op!=='create')return route.fallback();
+  await gate.promise;
+  if(failNext){failNext=false;return route.fulfill({status:503,json:{error:'unavailable'}});}
+  return route.fallback();
+ });
  const deniedImageSnapshot=unavailable?page.waitForResponse(response=>response.status()===503&&
-  new URL(response.url()).pathname.endsWith('/reference-authority/snapshot')&&response.request().postDataJSON()?.op==='read'):null;
- const granting=page.waitForRequest(request=>request.method()==='POST'&&new URL(request.url()).pathname.endsWith('/reference-authority/consent'));
- let grant;
+  new URL(response.url()).pathname.endsWith('/reference-authority/snapshot')):null;
+ const creating=page.waitForRequest(request=>request.method()==='POST'&&new URL(request.url()).pathname.endsWith('/reference-authority/snapshot'));
  try{
   await generate.click();
-  grant=(await granting).postDataJSON();
-  assert.equal(grant.op,'grant');
-  assert.equal(snapshots.size,0,'o pedido aguarda a confirmação da capacidade');
+  assert.equal((await creating).postDataJSON().op,'create');
+  assert.equal(snapshots.size,0,'o pedido aguarda a confirmação da seleção');
   assert.deepEqual(submissions,[]);
  }finally{gate.resolve();}
  if(unavailable){
   await deniedImageSnapshot;
-  // HTTP 503 arrives before the original poll releases the chat's recovery lock.
-  const chatConsult=composer.getByRole('button',{name:'Continuar solicitação',exact:true,includeHidden:true});
-  await chatConsult.and(page.locator(':enabled')).waitFor({state:'attached'});
-  assert.equal(await chatConsult.isVisible(),false,'a conversa segue recolhida ao consultar pelo compositor');
-  const consult=composer.getByRole('button',{name:'Consultar tentativa',exact:true});
-  await consult.and(page.locator(':enabled')).waitFor();
-  assert.equal(pollIds.length,1);
+  assert.deepEqual(submissions,[]);
   assert.deepEqual(imageRequests,[]);
   const marker=`compor-image-submission:${user}`;
   assert.equal(await page.evaluate(key=>localStorage.getItem(key),marker),null);
-  fixture.rejectImageSnapshot=false;
-  await consult.click();
-  await composer.getByRole('region',{name:'Resultado a confirmar',exact:true})
-   .filter({hasText:'Há uma decisão aguardando você. Veja os detalhes da conversa deste post.'}).waitFor();
-  assert.deepEqual(pollIds,Array(2).fill(submissions[0].body.requestId));
-  assert.deepEqual(imageRequests,[],'a consulta do compositor não encaminha a ação de geração');
-  assert.equal(await page.evaluate(key=>localStorage.getItem(key),marker),null);
-  await composer.locator('summary').filter({hasText:'Ver conversa'}).click();
-  await chatConsult.click();
+  await generate.and(page.locator(':enabled')).click();
  }
  await page.getByText('Pedido de arte recebido na simulação.',{exact:true}).waitFor({state:'attached'});
- assert.deepEqual(grants,[grant.consentId]);
+ assert.deepEqual(grants,[]);
  assert.equal(submissions.length,1);
  assert.equal(snapshots.size,1);
  const [{body,capability:usedCapability}]=submissions;
- assert.equal(usedCapability,capability);
+ assert.equal(usedCapability,undefined);
  assert.equal(body.projectId,project);
  assert.equal(body.conversationId,pieceId);
  assert.equal(body.context.pieceId,pieceId);
@@ -406,14 +394,15 @@ for(const unavailable of [false,true])test(unavailable
  const [entry]=body.visualInput.entries;
  assert.equal(body.visualInput.entries.length,1);
  assert.equal(entry.id,referenceId);
- assert.equal(entry.inputOrigin,'external');
- assert.deepEqual(entry.source,{originUrl:pins[0].originUrl,board:pins[0].board});
- assert.deepEqual(body.visualImages,[{id:referenceId,mime:'image/png',data:pixels[0]}]);
- assert.deepEqual(pollIds,Array(unavailable?4:2).fill(body.requestId));
+ assert.equal(entry.inputOrigin,'local-upload');
+ assert.equal(entry.source,null);
+ assert.doesNotMatch(JSON.stringify(submissions),/pinterest|pinimg|Cerâmica em luz natural/);
+ assert.deepEqual(body.visualImages,[{id:referenceId,mime:'image/png',data:pixels[1]}]);
+ assert.deepEqual(pollIds,Array(2).fill(body.requestId));
  assert.equal(versions.length,1);
  assert.equal(imageRequests.length,1);
  const [image]=imageRequests;
- assert.equal(image.capability,capability);
+ assert.equal(image.capability,undefined);
  assert.equal(image.body.requestId,body.requestId);
  assert.equal(image.body.pieceId,pieceId);
  assert.equal(image.body.version,versions[0].version);
@@ -421,11 +410,11 @@ for(const unavailable of [false,true])test(unavailable
  assert.equal(image.body.attemptId,imageAttemptId);
  assert.equal(image.body.explicitApproval,true);
  assert.deepEqual(image.body.artworkInput.visualInput,body.visualInput);
- assert.deepEqual(image.body.artworkInput.images,[{id:referenceId,role:'reference',mime:'image/png',data:pixels[0]}]);
+ assert.deepEqual(image.body.artworkInput.images,[{id:referenceId,role:'reference',mime:'image/png',data:pixels[1]}]);
  assert.equal(await page.locator('.studio-image-consent').count(),0);
- assert.equal(snapshots.get(body.requestId).consentId,grant.consentId);
+ assert.equal(snapshots.get(body.requestId).consentId,null);
  assert.equal(snapshots.get(body.requestId).manifestDigest,visualInputDigest(body.visualInput));
- assert.ok(requests.some(({path,op})=>path.endsWith('/reference-authority/snapshot')&&op==='read'));
+ assert.ok(requests.some(({path,op})=>path.endsWith('/reference-authority/snapshot')&&op==='create'));
  assert.equal(await page.evaluate(token=>(JSON.stringify(localStorage)+JSON.stringify(sessionStorage)).includes(token),capability),false);
  assert.deepEqual(errors,[]);
 });

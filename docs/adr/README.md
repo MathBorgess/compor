@@ -120,5 +120,6 @@ Para entender o código atual, comece pelo [mapa da arquitetura](../architecture
 | [0108](0108-refinamento-por-gesto.md) | implementação local | Gesto variável e correção de mãos no planejador V3 |
 | [0109](0109-exploracao-por-texto-e-roteamento.md) | implementação local | Escolhas geradas por texto e roteamento do lote visual V3 |
 | [0110](0110-provas-por-versao-e-escolha-visual.md) | implementação local | Provas do Ateliê por versão, aceite por peça e escolha de composição no V3 |
+| [0111](0111-pinterest-conectado-e-busca-isolada.md) | implementação local | Leitura da conta Pinterest e avaliação isolada da busca semântica |
 
 Mudanças posteriores não apagam registros anteriores. Registre a parte substituída, sua razão, a fonte da decisão e a evidência disponível. Não promova um status por inferência a partir da existência de código. Em especial, o uso atual da Agents API está documentado no ADR 0016, enquanto o status histórico do ADR 0011 permanece inalterado.

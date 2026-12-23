@@ -21,7 +21,7 @@ const requestText = 'Divulgar meu curso de encadernação para iniciantes.';
 const uploadName = 'Caderno de ensaio.png';
 const reply = 'Pedido de arte e legenda recebido na simulação.';
 const caption = 'Costure seu primeiro caderno durante a oficina de sábado.';
-const pin = { id: 'e1_stitch', title: 'Costura à mão', board: 'behance/typography', originUrl: 'https://www.pinterest.com/pin/e1_stitch/', previewUrl: 'https://i.pinimg.com/236x/e1_stitch.png' };
+const pin = { id: '123', title: 'Costura à mão', originUrl: 'https://www.pinterest.com/pin/123/', previewUrl: 'https://i.pinimg.com/236x/e1_stitch.png' };
 const stopping = new AbortController();
 let origin, child, browser;
 
@@ -98,20 +98,13 @@ async function fixture(t, viewport, { withPin = false, artwork = false } = {}) {
       const scope = url.searchParams.get('projectId');
       return route.fulfill({ json: { versions: versions.filter(version => version.project_id === scope), posts: [...catalog.records.values()].filter(post => post.projectId === scope) } });
     }
-    if (url.pathname === '/api/studio/references/history') {
-      referenceCalls.push('history');
-      return route.fulfill({ json: { references: [] } });
+    if (url.pathname === '/api/studio/pinterest/status') {
+      referenceCalls.push('status');
+      return route.fulfill({ json: { available: true, connected: true, sessionId: projectId, expiresAt: Date.now()+3600000 } });
     }
-    if (url.pathname === '/api/studio/references/search') {
-      referenceCalls.push('search');
-      return route.fulfill({ json: { status: withPin ? 'ok' : 'empty', references: withPin ? [pin] : [] } });
-    }
-    if (withPin && url.pathname === '/api/studio/references/preview') {
-      assert.equal(request.postDataJSON().previewUrl, pin.previewUrl);
-      return route.fulfill({ contentType: 'image/png', body: pixels });
-    }
-    if (withPin && url.pathname === '/api/studio/references/signals' && request.postDataJSON()?.action === 'selected') {
-      return route.fulfill({ status: 201, json: { signal: { ...request.postDataJSON(), createdAt: '2026-12-02T16:00:00.000Z' } } });
+    if (url.pathname === '/api/studio/pinterest/pins') {
+      referenceCalls.push('pins');
+      return route.fulfill({ json: { references: withPin ? [pin] : [] } });
     }
     if (url.pathname.endsWith('/signals')) return route.fulfill({ json: { signals: [] } });
     if (url.pathname === '/api/studio/chat') {
@@ -198,7 +191,7 @@ async function fixture(t, viewport, { withPin = false, artwork = false } = {}) {
     context.fillStyle = '#123eab'; context.fillRect(0, 0, 32, 40);
     return canvas.toDataURL('image/png').split(',')[1];
   }), 'base64');
-  return { page, creations, catalog, chats, referenceCalls, requests, imageRequests, actions, consults, versionWrites, versionImages,
+  return { page, creations, catalog, chats, referenceCalls, requests, pixels, imageRequests, actions, consults, versionWrites, versionImages,
     loseNextPostReply: () => { loseNextPostReply = true; }, offerActionOnConsult: () => { consultationExposesAction = true; } };
 }
 
@@ -219,7 +212,7 @@ async function openPinSelection(page) {
   await editor(page).getByRole('button', { name: 'Adicionar referências ao post', exact: true }).click();
   const panel = page.getByRole('dialog', { name: 'Referências deste post', exact: true });
   await button(panel, 'Pinterest').click();
-  await panel.getByRole('checkbox', { name: `Escolher referência: ${pin.title}`, exact: true }).waitFor();
+  await panel.getByRole('checkbox', { name: `Selecionar pin: ${pin.title}`, exact: true }).waitFor();
   return panel;
 }
 

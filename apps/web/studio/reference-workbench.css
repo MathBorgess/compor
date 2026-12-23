@@ -24,7 +24,9 @@
 .reference-step .reference-search-heading { order:0;margin:0 0 24px; }
 .reference-step .reference-search-heading > h2 { display:none; }
 .reference-step .reference-search-heading p { margin:0;color:var(--studio-muted);font-size:14px; }
-.reference-step .reference-exploration form { order:1;display:flex;flex-wrap:wrap;align-items:end;gap:16px;margin-bottom:24px; }
+.reference-step .pinterest-library { grid-template-columns:minmax(0,1fr);overflow-wrap:anywhere; }
+.reference-step .pinterest-library .reference-workbench-actions > button { white-space:normal;max-width:100%; }
+.reference-step .reference-exploration form { display:flex;flex-wrap:wrap;align-items:end;gap:16px; }
 .reference-step .reference-exploration form label { display:grid;gap:8px; }
 .reference-step .reference-exploration form label:not(.reference-source-control) { flex:1 1 280px; }
 .reference-step .reference-exploration form input { width:100%;min-height:48px;padding:10px 12px; }

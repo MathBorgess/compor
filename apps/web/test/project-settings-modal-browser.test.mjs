@@ -29,8 +29,7 @@ for(const width of [1440,390])test(`configurações usam janela modal com abas e
   if(path==='/api/ai/credential-status')return route.fulfill({json:{defaultAvailable:false}});
   if(path==='/api/agent/image/hold'&&request.method()==='POST')return route.fulfill({json:{screen:'none'}});
   if(path==='/api/pieces')return route.fulfill({json:{versions:[]}});
-  if(path==='/api/studio/references/history')return route.fulfill({json:{references:[]}});
-  if(path==='/api/studio/references/search')return route.fulfill({json:{status:'empty',references:[]}});
+  if(path==='/api/studio/pinterest/status')return route.fulfill({json:{available:true,connected:false}});
   return route.fulfill({status:503,json:{error:'unexpected'}});
  });
  const button=name=>page.getByRole('button',{name,exact:true});
@@ -90,7 +89,7 @@ for(const width of [1440,390])test(`configurações usam janela modal com abas e
    assert.equal(await (await openConversation(page)).inputValue(),'Rascunho não enviado do meu post');
   }
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
-  const allowedPosts=['/api/projects','/api/studio/references/history','/api/studio/references/search','/api/agent/image/hold'];
+  const allowedPosts=['/api/projects','/api/studio/pinterest/status','/api/agent/image/hold'];
   assert.deepEqual(calls.filter(call=>call.method==='POST'&&!allowedPosts.includes(call.path)),[]);
   assert.deepEqual(errors,[]);
  }finally{await page.close();}
