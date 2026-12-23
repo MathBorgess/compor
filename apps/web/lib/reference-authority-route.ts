@@ -4,6 +4,7 @@ import {parseVisualInputManifest,visualInputMatchesProject} from '@compor/agents
 import {visualInputDigest} from '@compor/agents-api/visual-input';
 import type {Actor} from './agent-auth.ts';
 import type {ReferenceAuthorityStore} from './reference-authority-store.ts';
+import type {createPostStore} from './post-store.ts';
 import {referenceSelectionPublic} from './reference-selection-projection.ts';
 const id=z.string().uuid().transform(value=>value.toLowerCase()),revision=z.number().int().nonnegative().safe();
 const originUrl=z.string().regex(/^https:\/\/www\.pinterest\.com\/pin\/[A-Za-z0-9_-]{1,160}\/$/).refine(value=>!/sk-/i.test(value));
@@ -25,10 +26,10 @@ export function referenceConsentSecret(value:string|null):string|null{
  if(value===null)return null;if(!/^[A-Za-z0-9_-]{43}$/.test(value))throw Error('invalid capability');
  const bytes=Buffer.from(value,'base64url');if(bytes.length!==32||bytes.toString('base64url')!==value)throw Error('invalid capability');return bytes.toString('hex');
 }
-type Dependencies={appOrigin:string;enabled:boolean;resolveActor:()=>Promise<Actor|null>;ownsProject:(actor:Actor,projectId:string)=>Promise<boolean>;store:ReferenceAuthorityStore};
+type Dependencies={appOrigin:string;enabled:boolean;resolveActor:()=>Promise<Actor|null>;ownsProject:(actor:Actor,projectId:string)=>Promise<boolean>;store:ReferenceAuthorityStore;postStore:Pick<ReturnType<typeof createPostStore>,'list'>};
 // Selection writes send the entire mirror. A user must still be able to
 // deselect historical pins and edit unrelated uploads in the same project.
-async function checkLegacyPins(store:ReferenceAuthorityStore,actor:Actor,data:Extract<z.infer<typeof selection>,{op:'write'}>){
+async function checkLegacyPins({store,postStore}:Dependencies,actor:Actor,data:Extract<z.infer<typeof selection>,{op:'write'}>){
  const pins=data.state.references.filter(item=>item.inputOrigin==='external');
  if(!pins.length)return null;
  const prior=await store.read(actor,data.projectId);
@@ -44,10 +45,15 @@ async function checkLegacyPins(store:ReferenceAuthorityStore,actor:Actor,data:Ex
  const previousPosts=new Map(prior.state.posts.map(post=>[post.pieceId,post]));
  const posts=new Map(data.state.posts.map(post=>[post.pieceId,post]));
  if(data.state.posts.some(post=>adds(post.referenceIds,previousPosts.get(post.pieceId)?.referenceIds??[])))return retired();
- // Removing a post-level exclusion would silently reactivate a shared pin.
- const reactivated=prior.state.posts.some(post=>post.excludedReferenceIds.some(value=>pinIds.has(value)
+ const changed=prior.state.posts.filter(post=>post.excludedReferenceIds.some(value=>pinIds.has(value)
    &&data.state.projectReferenceIds.includes(value)&&!posts.get(post.pieceId)?.excludedReferenceIds.includes(value)));
- return reactivated?retired():null;
+ if(!changed.length)return null;
+ // Only a server-confirmed deletion can explain an omitted exclusion.
+ // An empty or partial catalog cannot authorize reactivation.
+ if(changed.some(post=>posts.has(post.pieceId)))return retired();
+ const records=await postStore.list({actor:{userId:actor.userId},token:actor.token},data.projectId);
+ const deleted=new Set(records.filter(row=>row.projectId===data.projectId&&row.deleted).map(row=>row.pieceId));
+ return changed.every(post=>deleted.has(post.pieceId))?null:retired();
 }
 export function createReferenceAuthorityRoute(deps:Dependencies){
  async function read(request:Request){
@@ -70,7 +76,7 @@ export function createReferenceAuthorityRoute(deps:Dependencies){
     if(data.op==='read'){const value=await deps.store.read(actor,data.projectId);return value?reply(value):reply({error:'not_found'},404);}
     if(data.op==='receipt'){const value=await deps.store.receipt(actor,data.projectId,data.commandId);if(value&&value.commandId!==data.commandId)throw Error('wrong receipt');return reply(value??{status:'absent'});}
     if(data.op==='fence'){const value=await deps.store.fence(actor,data.projectId,data.commandId);if('commandId'in value&&value.commandId!==data.commandId)throw Error('wrong fence');return reply(value,value.status==='fenced'||value.status==='applied'?200:statusCode(value.status));}
-    const blocked=await checkLegacyPins(deps.store,actor,data);if(blocked)return blocked;
+    const blocked=await checkLegacyPins(deps,actor,data);if(blocked)return blocked;
     const result=await deps.store.write(actor,data);if('commandId'in result&&result.commandId!==data.commandId)throw Error('wrong receipt');return reply(result,statusCode(result.status));
    }
    if(path==='consent'){

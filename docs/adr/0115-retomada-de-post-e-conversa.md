@@ -25,3 +25,9 @@ A massa anterior usava uma sequência de letras como resumo do plano renderizado
 No build local, o JavaScript inicial da entrada permaneceu em zero e o total comprimido dos arquivos passou de 299.817 para 299.814 bytes, com limite de 300.000. Nas cinco medições locais da entrada pública, as medianas foram 630 ms de LCP, 0 ms de TBT e 0,008 de CLS. A entrada pública não mede o tempo de retomada autenticada.
 
 O `next analyze` antes e depois manteve 58 rotas e sete arquivos JavaScript de cliente. Na atribuição por módulo, o leitor histórico e os contratos da busca desconectada deixaram de participar do estúdio. O leitor de feedback atual ocupa 653 bytes e os validadores de URLs dos pins ocupam 257. Os testes de compatibilidade exercitam separadamente a leitura histórica. Nenhum orçamento foi alterado.
+
+## Post excluído e pin compartilhado
+
+Se um post excluído ignorava um pin compartilhado, o espelho da seleção deixa de incluir a exceção daquele post. Para distinguir esse caso de uma reativação do pin, o servidor consulta o catálogo com a sessão da pessoa, após conferir a propriedade do projeto e a revisão. Todas as exceções ausentes devem corresponder a posts inteiros cuja exclusão foi confirmada no mesmo projeto. Um post ativo, desconhecido ou apenas alterado mantém o bloqueio. Falha ao ler o catálogo impede a gravação.
+
+Na verificação adicional com o Supabase local e a autoridade de seleção habilitada, a gravação recebeu 410 com o post ativo. Após excluir o post pela API, o mesmo conjunto de referências recebeu 200 e o espelho avançou uma revisão, mantendo o pin compartilhado e o novo upload. O [teste da rota](../../apps/web/test/reference-authority-route.test.mjs) cobre também catálogo parcial, falha de leitura e tentativa de remover uma exclusão em post ainda listado.
