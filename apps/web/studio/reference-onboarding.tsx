@@ -43,8 +43,8 @@ export default function ReferenceOnboarding({automatic=false,active=true,onClose
     {!status&&!error&&<p role="status">Verificando suas fontes…</p>}
     {status?.nextStep==='connect_provider'&&<>
       <p>Conecte uma fonte para começar a escolher referências.</p>
-      <button className="reference-onboarding-primary" type="button" disabled={pending} onClick={()=>void act({action:'connect_provider',provider:'pinterest_oauth'})}>Conectar Pinterest Business</button>
-      <button type="button" disabled={pending} onClick={()=>void act({action:'connect_provider',provider:'browser_clipper'})}>Conectar extensão (Behance e Pinterest pessoal)</button>
+      <button className="reference-onboarding-primary" type="button" disabled={pending} onClick={()=>void act({action:'connect_provider',provider:'browser_clipper'})}>Conectar extensão (Behance)</button>
+      <p>Para consultar seus pins, abra Pinterest nas referências do projeto. Essa seleção é temporária e fica fora do SOUL.</p>
     </>}
     {status?.nextStep==='approve_collections'&&<p>Na sua fonte conectada, aprove uma coleção e selecione referências com atributos para análise.</p>}
     {status?.nextStep==='start_soul'&&<button className="reference-onboarding-primary" type="button" disabled={pending} onClick={()=>void act({action:'start_soul_draft'})}>Criar rascunho do SOUL</button>}

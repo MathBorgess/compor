@@ -39,7 +39,7 @@ test('IA do Compor exige intenção nova após disponibilidade e recarga, sem en
       return route.fulfill({json:{projects:project?[project]:[]}});
     }
     if(url.pathname==='/api/pieces')return route.fulfill({json:{versions:[],posts:[...catalog.records.values()]}});
-    if(url.pathname==='/api/studio/references/history')return route.fulfill({json:{references:[]}});
+    if(url.pathname==='/api/studio/pinterest/status')return route.fulfill({json:{available:true,connected:false}});
     if(url.pathname.endsWith('/signals'))return route.fulfill({json:{signals:[]}});
     if(url.pathname==='/api/studio/explorations/status')return route.fulfill({json:{status:'active'}});
     if(url.pathname==='/api/studio/explorations'&&request.method()==='GET')return route.fulfill({json:{images:[],nextBeforeOrdinal:null}});

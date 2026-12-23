@@ -40,3 +40,11 @@ test('referência gerada exige a imagem e o projeto exatos',async()=>{
  const result=await loadReadinessFeedback(projectId,[image],reader([imageSignal(),imageSignal({id:id(13),imageId:id(99),comment:'Outra imagem'})],[]));
  assert.equal(result.availability,'available');assert.deepEqual(result.referenceFeedback,[{referenceId:imageRef,text:'Prefiro traços suaves'}]);assert.deepEqual(result.accountHints,[]);
 });
+
+test('novas seleções não consultam o histórico de pins para planejar',async()=>{
+ const calls=[];
+ const loaded=await loadReadinessFeedback(projectId,[image],async path=>{calls.push(path);return Response.json({signals:[imageSignal()]});});
+ assert.deepEqual(calls,['/api/studio/explorations/signals']);
+ assert.equal(loaded.availability,'available');
+ assert.equal((await loadReadinessFeedback(projectId,[image],async()=>{throw Error('offline');})).availability,'unavailable');
+});

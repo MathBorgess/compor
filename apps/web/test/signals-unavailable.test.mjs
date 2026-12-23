@@ -35,9 +35,13 @@ for(const {name,createRoute,createStore,input} of [
   test(`${name}: esquema sem piece_id retorna 503 na gravação e não confirma sinal`,async()=>{
     const calls=[];
     const route=createRoute({appOrigin:origin,resolveActor:async()=>actor,ownsProject:async()=>true,
-      store:authorized=>createStore({config:{key:'public',service:'https://db.example'},actor:authorized,
-        fetchApi:async(url,options)=>{calls.push({url:new URL(url),options});return missingColumn();}})});
-    const response=await route(request(input));
+      store:authorized=>({
+        ...createStore({config:{key:'public',service:'https://db.example'},actor:authorized,
+          fetchApi:async(url,options)=>{calls.push({url:new URL(url),options});return missingColumn();}}),
+        list:async()=>[reference],
+      })});
+    // Historical rejections can still be recorded. New pin selections are gone.
+    const response=await route(request(input===reference?{...input,id:id(7),action:'rejected',supersedes:reference.id}:input));
     assert.equal(response.status,503);
     assert.deepEqual(await response.json(),{error:'unavailable'});
     assert.equal(calls.length,1);

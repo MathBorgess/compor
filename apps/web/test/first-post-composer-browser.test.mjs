@@ -5,6 +5,37 @@ import {
   origin, fixture, button, editor, field, input, format, createCalls, createProject, openPinSelection,
 } from './first-post-composer-fixture.mjs';
 
+for (const width of [1440,390]) test(`triagem visual no primeiro post a ${width}px reaproveita o pedido sem criar um post`, {skip,timeout:60000}, async t=>{
+  const {page,catalog,chats,referenceCalls}=await fixture(t,{width,height:844},{withPin:true});
+  const searches=[];
+  await page.route('**/api/studio/pinterest/status',route=>route.fulfill({json:{
+    available:true,connected:true,sessionId:projectId,expiresAt:Date.now()+60000,curation:true,
+  }}));
+  await page.route('**/api/studio/pinterest/curate',route=>{
+    const body=route.request().postDataJSON();
+    searches.push(body);
+    return route.fulfill({json:{checked:24,partial:false,references:body.anchors?[]:[{...pin,cue:'Plano fechado'}]}});
+  });
+  await createProject(page,'Oficina');
+  await input(page).fill(requestText);
+  await button(editor(page),'Adicionar referências ao post').click();
+  const panel=page.getByRole('dialog',{name:'Referências deste post'});
+  await button(panel,'Pinterest').click();
+  const query=panel.getByRole('searchbox',{name:'Buscar nos salvos'});
+  assert.equal(await query.inputValue(),requestText);
+  assert.deepEqual(searches,[]);
+  await query.press('Enter');
+  await panel.getByRole('checkbox',{name:`Selecionar pin: ${pin.title}`}).check();
+  await panel.getByText('Plano fechado',{exact:true}).waitFor();
+  assert.ok(await panel.evaluate(node=>node.scrollWidth<=node.clientWidth+1));
+  await button(panel,'Mais como estes').click();
+  await panel.getByText('Nenhuma correspondência nesta amostra.').waitFor();
+  assert.deepEqual(searches.map(({query,anchors})=>[query,anchors]),[[requestText,undefined],[requestText,[pin.id]]]);
+  await button(panel,'Voltar ao post').click();
+  assert.equal(await input(page).inputValue(),requestText);
+  assert.deepEqual([referenceCalls,chats,createCalls(catalog)],[[],[],[]]);
+});
+
 for (const variant of [
   { label: 'desktop', width: 1440, height: 960, modal: false, usePhoto: true },
   { label: 'mobile', width: 390, height: 844, modal: true, usePhoto: false },
@@ -79,8 +110,8 @@ for (const variant of [
   assert.deepEqual(referenceCalls, []);
 
   await dialog.getByRole('button', { name: 'Pinterest', exact: true }).click();
-  await dialog.getByText('Nenhuma referência encontrada. Você pode tentar outro assunto ou continuar conversando.', { exact: true }).waitFor();
-  assert.ok(referenceCalls.includes('search'));
+  await dialog.getByText('Nenhum pin com prévia compatível nesta página.', { exact: true }).waitFor();
+  assert.deepEqual(referenceCalls, ['status', 'pins']);
   const [picker] = await Promise.all([page.waitForEvent('filechooser'), dialog.getByRole('button', { name: 'Enviar imagem', exact: true }).click()]);
   const bytes = await page.evaluate(() => {
     const canvas = document.createElement('canvas');
@@ -354,8 +385,8 @@ for (const [label, viewport] of [
     assert.equal(createCalls(catalog).length, 1, 'novo post também abre no compositor sem escrita remota');
   });
 
-  test(`${label}: pin conserva o rascunho após resposta perdida e pode ser retirado`, { skip, timeout: 90000 }, async t => {
-    const { page, catalog, chats, requests, loseNextPostReply } = await fixture(t, viewport, { withPin: true });
+  test(`${label}: pin é temporário e um envio conserva o rascunho após resposta perdida`, { skip, timeout: 90000 }, async t => {
+    const { page, catalog, chats, requests, pixels, loseNextPostReply } = await fixture(t, viewport, { withPin: true });
     await createProject(page, 'Oficina Aberta');
     assert.equal(createCalls(catalog).length, 0);
     await field(page, 'Nome do post').fill('Caderno costurado à mão');
@@ -367,10 +398,13 @@ for (const [label, viewport] of [
     assert.equal(await preview.locator('img').evaluate(image => getComputedStyle(image).objectFit), 'contain');
     assert.equal(createCalls(catalog).length, 0, 'abrir o painel e descobrir pins mantém o rascunho local');
     assert.deepEqual(chats, []);
+    await panel.getByLabel(`Selecionar pin: ${pin.title}`, { exact:true }).check();
+    assert.equal(createCalls(catalog).length, 0, 'uma escolha de pin não altera o post');
+    assert.deepEqual(chats, []);
     loseNextPostReply();
     const lost = page.waitForResponse(response => new URL(response.url()).pathname === '/api/posts'
       && response.request().method() === 'POST' && response.status() === 502);
-    await panel.getByRole('checkbox', { name: `Escolher referência: ${pin.title}`, exact: true }).click();
+    await panel.locator('input[type=file]').setInputFiles({ name: uploadName, mimeType: 'image/png', buffer: pixels });
     await lost;
     const verify = button(panel, /^(Verificar salvamento|Verificar rascunho)$/);
     await verify.and(page.locator(':enabled')).waitFor();
@@ -382,7 +416,7 @@ for (const [label, viewport] of [
       && response.request().method() === 'GET' && new URL(response.url()).searchParams.get('projectId') === projectId);
     await verify.click();
     await lookup;
-    await panel.getByRole('checkbox', { name: `Escolher referência: ${pin.title}`, exact: true, checked: true }).waitFor();
+    await panel.getByText(uploadName, { exact:true }).waitFor();
     await button(panel, 'Voltar ao post').click();
     await button(editor(page), 'Gerar post').and(page.locator(':enabled')).waitFor();
     assert.ok(requests.slice(beforeVerify).some(request => request.path === '/api/pieces' && request.method === 'GET' && new URLSearchParams(request.query).get('projectId') === projectId));
@@ -394,12 +428,13 @@ for (const [label, viewport] of [
       await page.reload();
       await input(page).waitFor();
       const reopened = await openPinSelection(page);
-      const selected = reopened.getByRole('checkbox', { name: `Escolher referência: ${pin.title}`, exact: true, checked: expected });
-      await selected.waitFor();
+      assert.equal(await reopened.getByLabel(`Selecionar pin: ${pin.title}`, { exact:true }).isChecked(), false);
+      await reopened.getByText('Revisar seleção e alcance',{exact:true}).click();
+      const remove = button(reopened, 'Remover da seleção: ' + uploadName);
       if (expected) {
-        await selected.click();
-        await reopened.getByRole('checkbox', { name: `Escolher referência: ${pin.title}`, exact: true, checked: false }).waitFor();
-      }
+        await remove.click();
+        await remove.waitFor({state:'detached'});
+      } else assert.equal(await remove.count(), 0);
       await button(reopened, 'Voltar ao post').click();
       await reopened.waitFor({ state: 'hidden' });
       assert.equal(await editor(page).getByRole('button', { name: 'Adicionar referências ao post', exact: true }).evaluate(element => document.activeElement === element), true);

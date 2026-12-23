@@ -2,12 +2,14 @@ import { z } from 'zod';
 import { POST_FORMATS } from '@compor/agents-api/creative-skills';
 import type { Actor } from './agent-auth.ts';
 import { referenceHistoryResponseSchema, referenceSignalInputSchema, referenceSignalSchema, type ReferenceSignal, type ReferenceHistoryEntry } from './reference-exploration-contract.ts';
-import { searchReferences } from './reference-exploration.ts';
+import type { searchReferences } from './reference-exploration.ts';
 
 const searchInput=z.strictObject({projectId:z.uuid(),query:z.string().trim().min(1).max(1000),consentExternalSearch:z.literal(true),discoveryOnly:z.boolean().optional(),postFormat:z.enum(POST_FORMATS).optional()});
 const signalInput=referenceSignalInputSchema;
 type Store={list:(projectId?:string,pieceId?:string)=>Promise<ReferenceSignal[]>;insert:(signal:z.infer<typeof signalInput>)=>Promise<ReferenceSignal>;history?:(projectId:string)=>Promise<ReferenceHistoryEntry[]>};
-type Dependencies={appOrigin:string;resolveActor:()=>Promise<Actor|null>;ownsProject:(actor:Actor,projectId:string)=>Promise<boolean>;store:(actor:Actor)=>Store;search?:typeof searchReferences};
+type OfflineSearch=(input:Omit<Parameters<typeof searchReferences>[0],'fetchApi'>)=>ReturnType<typeof searchReferences>;
+type Dependencies={appOrigin:string;resolveActor:()=>Promise<Actor|null>;ownsProject:(actor:Actor,projectId:string)=>Promise<boolean>;store:(actor:Actor)=>Store;search?:OfflineSearch};
+const retired=()=>reply({error:'pinterest_disconnected_retired'},410);
 const reply=(body:unknown,status=200)=>Response.json(body,{status,headers:{'Cache-Control':'no-store','Referrer-Policy':'no-referrer'}});
 async function json(request:Request) {
   if(!/^application\/json(?:\s*;|$)/i.test(request.headers.get('content-type')??'')||!request.body)throw Error('invalid');
@@ -27,13 +29,15 @@ export function createReferenceSearchRoute(deps:Dependencies) {
     let input:z.infer<typeof searchInput>;try{input=searchInput.parse(await json(request));}catch{return reply({error:'invalid_request'},400);}
     try {
       const actor=await authorize(request,deps,input.projectId);if(!actor)return reply({error:'not_found'},404);
+      // Only the offline lexical benchmark injects a search implementation.
+      if(!deps.search)return retired();
       const store=deps.store(actor);
       const readHistory=async()=>{
         try{return store.history?await store.history(input.projectId):[];}
         catch{return [];}
       };
       const [signals,history]=await Promise.all([store.list(input.projectId),readHistory()]);
-      const result=await (deps.search??searchReferences)({projectId:input.projectId,query:input.query,signals,history,discoveryOnly:input.discoveryOnly,...(input.postFormat?{postFormat:input.postFormat}:{})});
+      const result=await deps.search({projectId:input.projectId,query:input.query,signals,history,discoveryOnly:input.discoveryOnly,...(input.postFormat?{postFormat:input.postFormat}:{})});
       return reply(result);
     } catch {return reply({status:'unavailable',references:[]},503);}
   };
@@ -61,6 +65,8 @@ export function createReferenceSignalsRoute(deps:Dependencies) {
       if(read.success)return reply({signals:(await store.list(read.data.scope==='account'?undefined:projectId,read.data.scope==='account'?undefined:read.data.pieceId)).map(value=>referenceSignalSchema.parse(value)).filter(value=>value.pieceId===(read.data.scope==='account'?undefined:read.data.pieceId))});
       if(!input.success)return reply({error:'invalid_request'},400);
       if(input.data.supersedes){const previous=(await store.list(projectId,input.data.pieceId)).find(item=>item.id===input.data.supersedes);if(!previous||previous.pieceId!==input.data.pieceId||previous.originUrl!==input.data.originUrl||previous.board!==input.data.board||(previous.action==='comment')!==(input.data.action==='comment'))return reply({error:'invalid_correction'},409);}
+      // Corrections of historical records remain possible, without creating a new pin or reselecting it.
+      if(!input.data.supersedes||input.data.action==='selected')return retired();
       return reply({signal:referenceSignalSchema.parse(await store.insert(input.data))},201);
     } catch {return reply({error:'unavailable'},503);}
   };

@@ -32,7 +32,6 @@ for(const entry of ['button','chat','ready-chat','project-exit-x','project-exit-
  browser=await chromium.launch({executablePath:browserPath,headless:true});const context=await browser.newContext({viewport:{width:1440,height:1024}});await context.addCookies([sessionCookie(origin)]);
  const page=await context.newPage();page.setDefaultTimeout(8000);const errors=[],generation=[],images=[],requests=[],posts=[];page.on('pageerror',error=>errors.push(error.message));
  let generatedPixels,referencePixels,releaseCreation,heldCreation,nextAgent=200;const actionResults=[];
- const pin={id:'101',title:'Editorial acolhedor',board:'behance/typography',originUrl:'https://www.pinterest.com/pin/101/',previewUrl:'https://i.pinimg.com/236x/101.png'};
  await page.route('**/*',async route=>{
   const request=route.request(),url=new URL(request.url());
   if(url.hostname==='i.pinimg.com')return route.fulfill({contentType:'image/png',body:referencePixels});
@@ -51,9 +50,7 @@ for(const entry of ['button','chat','ready-chat','project-exit-x','project-exit-
    const body=request.postDataJSON();generation.push(body);images.push({id:body.requestId,project_id:projectId,state:'completed',created_at:new Date().toISOString(),ordinal:100+generation.length,batch_id:body.batch.id,batch_position:body.batch.position});
    return route.fulfill({json:{status:'completed',requestId:body.requestId}});
   }
-  if(url.pathname==='/api/studio/references/history')return route.fulfill({json:{references:[]}});
-  if(url.pathname==='/api/studio/references/search')return route.fulfill({json:{status:'ok',references:[pin]}});
-  if(url.pathname==='/api/studio/references/preview')return route.fulfill({contentType:'image/png',body:referencePixels});
+  if(url.pathname==='/api/studio/pinterest/status')return route.fulfill({json:{available:true,connected:false}});
   if(url.pathname.endsWith('/signals')){
    const body=request.postDataJSON();return body.action==='selected'?route.fulfill({status:201,json:{signal:{...body,createdAt:new Date().toISOString()}}}):route.fulfill({json:{signals:[]}});
   }
@@ -80,7 +77,9 @@ for(const entry of ['button','chat','ready-chat','project-exit-x','project-exit-
  await waitStored(page,value=>value.state?.workflow.latestExplorations?.references?.ordinal===103);
  assert.equal(generation.length,3);await page.getByRole('button',{name:'Pausar exploração',exact:true}).click();
  await page.getByRole('combobox',{name:'Fonte',exact:true}).selectOption('search');
- await page.getByRole('checkbox',{name:'Escolher referência: Editorial acolhedor',exact:true}).click();await page.getByRole('checkbox',{name:'Escolher referência: Editorial acolhedor',checked:true,exact:true}).waitFor();
+ await page.getByRole('button',{name:'Conectar Pinterest',exact:true}).waitFor();
+ await page.locator('.reference-step input[type="file"]').setInputFiles({name:'editorial-acolhedor.png',mimeType:'image/png',buffer:referencePixels});
+ await waitStored(page,value=>value.state?.references.length===2);
  await page.getByRole('combobox',{name:'Fonte',exact:true}).selectOption('upload');await page.locator('.reference-step input[type="file"]').setInputFiles({name:'minha-referencia.png',mimeType:'image/png',buffer:referencePixels});
  await waitStored(page,value=>value.state?.references.length===3&&value.state.adjustments.every(item=>['completed','failed'].includes(item.status)));
  const workspaceId=(await stored(page)).state.workflow.referencePieceId;

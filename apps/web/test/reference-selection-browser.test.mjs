@@ -9,16 +9,15 @@ import {build} from 'esbuild';
 import {chromium} from 'playwright-core';
 import {stopApp} from './wait-for-app.mjs';
 const browserPath=process.env.BROWSER_EXECUTABLE_PATH;
-const user='00000000-0000-4000-8000-000000000001',project='00000000-0000-4000-8000-000000000003',generated='00000000-0000-4000-8000-000000000009';
-const pin=(id,title)=>({id,title,board:'behance/typography',originUrl:`https://www.pinterest.com/pin/${id}/`,previewUrl:`https://i.pinimg.com/236x/${id}.png`});
+const project='00000000-0000-4000-8000-000000000003',generated='00000000-0000-4000-8000-000000000009';
 const pixels=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC','base64');
-// The same wiring as the studio reference screen: tray, external suggestions and generated images share one selection.
+// The same wiring as the studio reference screen: tray, local images and generated images share one selection.
 const source=`
 import './studio/reference-exploration.css';
 
 import {useRef,useState} from 'react';
 import {createRoot} from 'react-dom/client';
-import ReferenceExploration from './studio/reference-exploration.tsx';
+import ReferencePreview from './studio/reference-preview.tsx';
 import ExplorationGallery from './studio/exploration-gallery.tsx';
 import ReferenceSelectionTray from './studio/reference-selection-tray.tsx';
 function Screen(){
@@ -29,8 +28,14 @@ function Screen(){
  const add=(source,file)=>new Promise(resolve=>setTimeout(()=>{update([...current.current,{id:crypto.randomUUID(),name:file.name,mime:'image/png',size:file.size,width:1,height:1,source,url:URL.createObjectURL(file)}]);resolve();},50));
  const remove=async match=>{await new Promise(resolve=>setTimeout(resolve,50));update(current.current.filter(item=>!match(item)));};
  return <main>
-  <ReferenceSelectionTray items={(usingShared?[...references,shared]:references).map(reference=>reference.source?.title==='Terracota e textura'?{...reference,onShare:()=>{}}:reference)} limit={20} onRemove={id=>id===shared.id?setUsingShared(false):remove(item=>item.id===id)} availableShared={usingShared?[]:[shared]} onUseShared={()=>setUsingShared(true)}/>
-  <ReferenceExploration userId="${user}" projectId="${project}" idea="Oficina de cerâmica" selectedOrigins={references.flatMap(item=>item.source?.originUrl?[item.source.originUrl]:[])} onUseReference={(reference,file)=>add({originUrl:reference.originUrl,board:reference.board,title:reference.title},file)} onRemoveReference={originUrl=>remove(item=>item.source?.originUrl===originUrl)} onContinue={()=>{}}/>
+  <ReferenceSelectionTray items={(usingShared?[...references,shared]:references).map(reference=>reference.name==='Terracota e textura'?{...reference,onShare:()=>{}}:reference)} limit={20} onRemove={id=>id===shared.id?setUsingShared(false):remove(item=>item.id===id)} availableShared={usingShared?[]:[shared]} onUseShared={()=>setUsingShared(true)}/>
+  <div className="reference-results">{['Terracota e textura','Cor e contraste'].map(title=>{
+    const selected=references.some(item=>item.name===title);
+    return <article key={title}>
+      <ReferencePreview src="data:image/png;base64,${pixels.toString('base64')}" title={title}/>
+      <input type="checkbox" aria-label={'Escolher referência: '+title} checked={selected} onChange={()=>selected?remove(item=>item.name===title):add({kind:'local-upload'},new File(['imagem'],title))}/>
+    </article>;
+  })}</div>
   <ExplorationGallery projectId="${project}" completed={0} selectedIds={references.flatMap(item=>item.source?.kind==='generated'?[item.source.imageId]:[])} onRemoveReference={imageId=>remove(item=>item.source?.imageId===imageId)} onUseReference={(imageId,file,ordinal)=>add({kind:'generated',projectId:'${project}',imageId,ordinal},file)}/>
  </main>;
 }
@@ -47,10 +52,6 @@ async function fixture(t,viewport={width:1280,height:900}) {
   const errors=[];page.on('pageerror',error=>errors.push(error.message));t.after(()=>assert.deepEqual(errors,[]));
   await page.route('**/*',async route=>{
     const request=route.request(),url=new URL(request.url());
-    if(url.hostname==='i.pinimg.com')return route.fulfill({contentType:'image/png',body:pixels});
-    if(url.pathname==='/api/studio/references/history')return route.fulfill({json:{references:[]}});
-    if(url.pathname==='/api/studio/references/search')return route.fulfill({json:{status:'ok',references:[pin('101','Terracota e textura'),pin('102','Cor e contraste')]}});
-    if(url.pathname==='/api/studio/references/preview')return route.fulfill({contentType:'image/png',body:pixels});
     if(url.pathname==='/api/studio/explorations/image')return route.fulfill({contentType:'image/png',body:pixels});
     if(url.pathname==='/api/studio/explorations')return route.fulfill({json:{images:[{id:generated,project_id:project,state:'completed',created_at:'2026-11-10T12:00:00.000Z',ordinal:3,batch_id:null,batch_position:null}],nextBeforeOrdinal:null}});
     if(new URL(request.url()).origin===origin)return route.continue();
@@ -68,7 +69,7 @@ test('origem, seleção, quantidade e remoção ficam visíveis e o foco não se
  await tray.getByText('0',{exact:true}).waitFor();
  assert.match(await tray.textContent(),/0 de 20 referências/);
  assert.match(await tray.textContent(),/sem aprovar a imagem/);
- assert.equal(await page.locator('.reference-results .reference-source',{hasText:'Pinterest · externa'}).count(),2);
+ assert.equal(await page.locator('.reference-results article').count(),2);
  assert.equal(await page.locator('.studio-exploration-gallery .reference-source',{hasText:'Gerada pelo Compor'}).count(),1);
  // Amplification is independent; keyboard selection keeps focus on the checkbox.
  await page.getByRole('button',{name:'Ampliar referência: Terracota e textura'}).click();await page.getByRole('dialog',{name:'Terracota e textura'}).waitFor();assert.match(await tray.textContent(),/0 de 20 referências/);await page.keyboard.press('Escape');
@@ -77,7 +78,7 @@ test('origem, seleção, quantidade e remoção ficam visíveis e o foco não se
  await page.waitForFunction(()=>document.activeElement?.getAttribute('aria-label')==='Escolher referência: Terracota e textura');
  assert.equal(await page.locator('.reference-results .reference-remove').count(),0);
  assert.match(await tray.textContent(),/1 de 20 referências/);
- assert.match(await tray.locator('li').first().textContent(),/Pinterest · externa.*Terracota e textura/);
+ assert.match(await tray.locator('li').first().textContent(),/Enviada por você.*Terracota e textura/);
  assert.equal(await page.getByRole('checkbox',{name:'Escolher referência: Terracota e textura',checked:true}).isChecked(),true);
  // A generated image is labeled as generated in the selection.
  await page.getByRole('checkbox',{name:'Escolher imagem 3'}).click();

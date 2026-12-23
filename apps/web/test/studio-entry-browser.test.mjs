@@ -56,7 +56,7 @@ test('entrada Studio oferece Google, preserva rascunho anterior e permite recupe
     if (url.pathname === '/api/reference-onboarding') {
       assert.equal(session,'connected');
       if (route.request().method()==='POST') {
-        assert.deepEqual(route.request().postDataJSON(),{action:'connect_provider',provider:'pinterest_oauth'});
+        assert.deepEqual(route.request().postDataJSON(),{action:'connect_provider',provider:'browser_clipper'});
         return route.fulfill({status:503,json:{error:'onboarding_unavailable'}});
       }
       return route.fulfill({json:{needsOnboarding:true,nextStep:'connect_provider',activeConnections:[],approvedCollections:0,
@@ -107,7 +107,9 @@ test('entrada Studio oferece Google, preserva rascunho anterior e permite recupe
   await page.waitForFunction(() => sessionStorage.getItem('compor-objective:user:00000000-0000-4000-8000-000000000001') === 'Rascunho anterior à entrada Google');
   assert.equal(loginCount, 1);
   assert.equal(await page.evaluate(() => sessionStorage.getItem('compor-objective:guest')), 'Rascunho anterior à entrada Google');
-  await page.getByRole('button',{name:'Conectar Pinterest Business'}).click();
+  assert.equal(await page.getByRole('button',{name:/Pinterest/}).count(),0);
+  await page.getByText(/abra Pinterest nas referências do projeto/).waitFor();
+  await page.getByRole('button',{name:'Conectar extensão (Behance)'}).click();
   await page.getByText('Esta conexão ainda não está disponível. Nenhuma fonte foi conectada.').waitFor();
   await page.getByRole('button',{name:'Continuar para o estúdio'}).click();
   assert.equal(await page.getByRole('region',{name:'Fontes e SOUL'}).count(),0);

@@ -1,12 +1,12 @@
 import {validateExplorationContext} from '@compor/agents-api/exploration-plan-contract';
 import {currentExplorationFeedback} from './current-exploration-feedback.ts';
-import type {GeneratedSignal} from './generated-feedback-contract.ts';
+import {currentGeneratedFeedback,type GeneratedSignal} from './generated-feedback-contract.ts';
 import {visualChoiceOf} from './visual-choice.ts';
 import {referenceDiscoverySubject} from './studio-project-idea.ts';
 import {audienceResolution} from './studio-context.ts';
 import type {StudioReference,StudioState} from './studio-domain.ts';
 import {postFormatOf} from './studio-post-context.ts';
-import {readExplorationSignals,planningCriteria,planningFeedback} from './exploration-feedback.ts';
+import {readExplorationSignals,planningCriteria} from './exploration-feedback.ts';
 
 // Generated images stay in the local selection and never occupy a file slot.
 export function parallelVisualReferences(references:StudioReference[]) {
@@ -49,7 +49,7 @@ function choiceWithPlans(state:StudioState,projectId:string,conversationId:strin
 
 /** Rebuild the same local and authorized feedback snapshot for planning or explicit replacement. */
 export async function parallelExplorationContext(state:StudioState,projectId:string,conversationId:string,idea:string,fetchApi:typeof fetch=fetch,signal?:AbortSignal){
-  const {generatedSignals,referenceSignals}=await readExplorationSignals(projectId,conversationId,fetchApi,signal);
+  const generatedSignals=await readExplorationSignals(projectId,conversationId,fetchApi,signal);
   const audience=audienceResolution(state);if(audience.status==='conflict')throw Error('audience_conflict');
   const {visualChoice,described}=choiceWithPlans(state,projectId,conversationId,generatedSignals);
   // Preserve explicit comments without also sending truncated duplicates of the plans.
@@ -66,7 +66,7 @@ export async function parallelExplorationContext(state:StudioState,projectId:str
     direction:state.brief.direction,
     offerFacts:state.offerFacts??[],
     ...planningCriteria(state.direction),
-    feedback:planningFeedback(feedback,referenceSignals),
+    feedback:currentGeneratedFeedback(feedback),
     ...(format!=='single'?{postFormat:format}:{}),
     ...(hasVoice&&state.brandVoice?{brandVoice:state.brandVoice}:{}),
   };

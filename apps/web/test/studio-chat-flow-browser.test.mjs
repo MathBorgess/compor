@@ -84,8 +84,7 @@ async function app(t,{defaultAvailable=false}={}){
     if(request.method()==='GET')return route.fulfill({json:{assetId:null}});
     return route.fulfill({json:{status:'bound',assetId:request.postDataJSON().assetId}});
   }
-  if(url.pathname==='/api/studio/references/history')return route.fulfill({json:{references:[]}});
-  if(url.pathname==='/api/studio/references/search')return route.fulfill({json:{status:'empty',references:[]}});
+  if(url.pathname==='/api/studio/pinterest/status')return route.fulfill({json:{available:true,connected:false}});
   if(url.pathname.startsWith('/api/'))throw Error(`API inesperada ${url.pathname}`);
   return route.continue();
  });
@@ -559,16 +558,11 @@ test('campo sugerido pela IA é preenchido pela pessoa, salvo e incluído na ger
 
 test('escolher mais referências preserva post e conversa e cada escolha inicia um único turno',{skip:!existsSync(browserPath),timeout:90000},async t=>{
  const {page,origin,versions,flow,errors}=await app(t);
- const reference={id:'pin33',title:'Referência adicional',board:'behance/typography',originUrl:'https://www.pinterest.com/pin/pin33/',previewUrl:'https://i.pinimg.com/236x/pin33.png'};
- const selected=[],selectionTurns=[];
- await page.route('https://i.pinimg.com/**',route=>route.fulfill({contentType:'image/png',body:png}));
- await page.route('**/api/studio/references/history',route=>route.fulfill({json:{references:[]}}));
- await page.route('**/api/studio/references/search',route=>route.fulfill({json:{status:'ok',references:[reference]}}));
- await page.route('**/api/studio/references/preview',route=>route.fulfill({contentType:'image/png',body:png}));
- await page.route('**/api/studio/references/signals',route=>{
-  const body=route.request().postDataJSON();if(!body.action)return route.fulfill({json:{signals:[]}});
-  selected.push(body);return route.fulfill({status:201,json:{signal:{...body,createdAt:'2026-11-09T12:00:00.000Z'}}});
- });
+ const selectionTurns=[];
+ const addReference=async()=>{
+  await page.locator('.reference-step input[type=file]').setInputFiles({name:'Referência adicional.png',mimeType:'image/png',buffer:png});
+  await page.getByText('Imagem adicionada à seleção.',{exact:true}).waitFor();
+ };
  await page.route(url=>url.pathname==='/api/studio/explorations'&&url.origin===origin,route=>{
   if(route.request().method()==='GET')return route.fulfill({json:{images:[]}});
   const body=route.request().postDataJSON();return route.fulfill({status:202,json:{status:'unknown',requestId:body.requestId}});
@@ -593,24 +587,26 @@ test('escolher mais referências preserva post e conversa e cada escolha inicia 
  assert.deepEqual(await stored(page),before);assert.deepEqual(versions,originalVersions);
  await page.locator('.guided-conversation:not([hidden])').getByRole('textbox',{name:'Sua mensagem',exact:true}).fill('');
  await page.getByRole('button',{name:'Escolher mais referências',exact:true}).click();
- await page.getByRole('checkbox',{name:'Escolher referência: Referência adicional'}).click();
+ await addReference();
  await openConversation(page);await page.getByText('Posso seguir com contraste?',{exact:true}).waitFor({timeout:15000});
- assert.equal(selected.length,1);assert.equal(selectionTurns.length,1);assert.equal(selected[0].action,'selected');await page.getByRole('button',{name:'Voltar às imagens',exact:true}).click();
+ assert.equal(selectionTurns.length,1);assert.equal(selectionTurns[0].context.references[0].source.kind,'local-upload');await page.getByRole('button',{name:'Voltar às imagens',exact:true}).click();
  await eventually(()=>stored(page),state=>state?.adjustments.some(item=>item.id===selectionTurns[0].requestId&&item.status==='completed'));
  await page.getByRole('button',{name:'Voltar ao post',exact:true}).click();await page.locator('.reference-step').waitFor({state:'hidden'});await page.getByRole('button',{name:'Escolher mais referências',exact:true}).click();
- await page.getByRole('checkbox',{name:'Escolher referência: Referência adicional',checked:true}).waitFor();
- assert.equal(selected.length,1);assert.equal(selectionTurns.length,1,'reabrir a seleção não repete a iniciativa');
+ await page.getByText('Revisar seleção e alcance',{exact:true}).click();
+ const remove=page.locator('.reference-selection-tray').getByRole('button',{name:'Remover da seleção: Referência adicional.png',exact:true});
+ await remove.waitFor();
+ assert.equal(selectionTurns.length,1,'reabrir a seleção não repete a iniciativa');
  await page.evaluate(()=>{window.restoreReferenceStatePut=IDBObjectStore.prototype.put;IDBObjectStore.prototype.put=function(...args){if(this.name==='states')throw new DOMException('synthetic quota','QuotaExceededError');return window.restoreReferenceStatePut.apply(this,args);};});
- await page.getByRole('checkbox',{name:'Escolher referência: Referência adicional',checked:true}).click();
- await page.getByText('Não foi possível confirmar a alteração da seleção.',{exact:true}).waitFor();
- assert.equal(await page.getByRole('checkbox',{name:'Escolher referência: Referência adicional'}).isChecked(),true,'falha de persistência restaura a seleção');
+ await remove.click();
+ await page.getByText('Não foi possível confirmar a retirada. A referência continua selecionada.',{exact:true}).waitFor();
+ assert.equal(await remove.isVisible(),true,'falha de persistência restaura a seleção');
  assert.equal(await page.getByText('Referência retirada da seleção.',{exact:true}).count(),0,'não anuncia remoção sem recibo local');
  assert.equal((await stored(page)).references.length,1);assert.equal(selectionTurns.length,1,'falha não publica nova rodada');
  await page.evaluate(()=>{IDBObjectStore.prototype.put=window.restoreReferenceStatePut;delete window.restoreReferenceStatePut;});
- await page.getByText('Revisar seleção e alcance',{exact:true}).click();await page.locator('.reference-selection-tray').getByRole('button',{name:'Remover da seleção: Referência adicional',exact:true}).click();
- await page.getByRole('checkbox',{name:'Escolher referência: Referência adicional'}).click();
+ await remove.click();await remove.waitFor({state:'detached'});
+ await addReference();
  await eventually(()=>selectionTurns.length,count=>count===2,15000);
- assert.equal(selected.length,2);assert.notEqual(selected[0].id,selected[1].id);
+ assert.notEqual(selectionTurns[0].context.references[0].id,selectionTurns[1].context.references[0].id);
  assert.deepEqual(errors,[]);
 });
 

@@ -9,7 +9,7 @@ import {chromium} from 'playwright-core';
 const browserPath=process.env.BROWSER_EXECUTABLE_PATH;
 const id=n=>`00000000-0000-4000-8000-${String(n).padStart(12,'0')}`;
 const user=id(1),project=id(2),piece=id(3),generated=id(9);
-const pin=(n,title)=>({id:String(n),title,board:'behance/typography',originUrl:`https://www.pinterest.com/pin/${n}/`,previewUrl:`https://i.pinimg.com/236x/${n}.png`});
+const pin=(n,title)=>({id:String(n),title,originUrl:`https://www.pinterest.com/pin/${n}/`,previewUrl:`https://i.pinimg.com/236x/${n}.png`});
 const pins=[pin(101,'Terracota e textura'),pin(102,'Cor e contraste'),pin(103,'Forma e calma'),pin(104,'Serifa editorial')];
 // Real shell, chat, tray, suggestions and gallery, as composed on the reference screen.
 const source=`
@@ -42,7 +42,8 @@ function Screen(){
  return <StudioShell stage="studio" projectId="${project}" projectTitle="Oficina de cerâmica" conversationFocus chatMessageCount={state.messages.length} accountLabel="Conta de teste" headerActions={<button className="studio-button-secondary" onClick={()=>setKey(true)}>Conectar IA de teste</button>} chat={chat} canvas={<div className="studio-brief">
   <div className="studio-reference-screen-heading"><h2>Referências para sua ideia</h2><button className="studio-button-secondary">Definir textos da arte</button></div>
   <ReferenceSelectionTray items={state.references.map(item=>({...item,url:urls[item.id]}))} limit={20} onRemove={id=>remove(item=>item.id===id)}/>
-  <ReferenceExploration userId="${user}" projectId="${project}" idea="Oficina de cerâmica para iniciantes" selectedOrigins={state.references.flatMap(item=>item.source?.originUrl?[item.source.originUrl]:[])} onUseReference={(reference,file)=>add({originUrl:reference.originUrl,board:reference.board,title:reference.title},file)} onContinue={()=>{}}/>
+  <ReferenceExploration userId="${user}" projectId="${project}"/>
+  {['Terracota e textura','Forma e calma'].map(name=><button key={name} onClick={()=>add({kind:'local-upload'},new File(['imagem'],name))}>Enviar {name}</button>)}
   <ExplorationGallery projectId="${project}" completed={0} selectedIds={state.references.flatMap(item=>item.source?.kind==='generated'?[item.source.imageId]:[])} onUseReference={(imageId,file,ordinal)=>add({kind:'generated',projectId:'${project}',imageId,ordinal},file)}/>
  </div>}/>;
 }
@@ -54,7 +55,6 @@ const reply={version:1,kind:'taste_reading',reading:'Você escolheu texturas que
  {id:'adjust',intent:'adjust',label:'Quero ajustar'},
 ]};
 const text=`${reply.reading}\n\n**Recomendação:** ${reply.recommendation}\n\n${reply.question}`;
-const pixels=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC','base64');
 async function fixture(t,viewport) {
   const result=await build({stdin:{contents:source,loader:'jsx',resolveDir:fileURLToPath(new URL('../',import.meta.url))},alias:{'@compor/agile-deliberation/readiness':fileURLToPath(new URL('../../../packages/agile-deliberation/src/readiness.js',import.meta.url))},bundle:true,write:false,external:['/studio/*'],outdir:'/tmp/compor-reference-composition',format:'esm',platform:'browser',target:'es2022',jsx:'automatic',define:{'process.env.NODE_ENV':'"test"'}});
   const script=result.outputFiles.find(file=>file.path.endsWith('.js')).text,css=result.outputFiles.find(file=>file.path.endsWith('.css')).text;
@@ -75,9 +75,8 @@ async function fixture(t,viewport) {
     const request=route.request(),url=new URL(request.url());
     if(url.hostname==='i.pinimg.com'){const index=pins.findIndex(item=>item.previewUrl===url.href);return route.fulfill({contentType:'image/svg+xml',body:`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 200"><rect width="240" height="200" fill="#f4f0e5"/><circle cx="120" cy="95" r="60" fill="#${swatches[index%4]}"/><rect x="45" y="125" width="150" height="16" fill="#fbfcfb"/></svg>`});}
     if(url.pathname.endsWith('/signals'))return route.fulfill({json:{signals:[]}});
-    if(url.pathname==='/api/studio/references/history')return route.fulfill({json:{references:[]}});
-    if(url.pathname==='/api/studio/references/search')return route.fulfill({json:{status:'ok',references:pins}});
-    if(url.pathname==='/api/studio/references/preview')return route.fulfill({contentType:'image/png',body:pixels});
+    if(url.pathname==='/api/studio/pinterest/status')return route.fulfill({json:{available:true,connected:true,sessionId:piece,expiresAt:Date.now()+600000}});
+    if(url.pathname==='/api/studio/pinterest/pins')return route.fulfill({json:{references:pins}});
     if(url.pathname==='/api/studio/explorations/image')return route.fulfill({contentType:'image/svg+xml',body:'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 300"><rect width="240" height="300" fill="#123eab"/><text x="24" y="150" font-size="34" fill="#f6d550" font-family="serif">Oficina</text></svg>'});
     if(url.pathname==='/api/studio/explorations')return route.fulfill({json:{images:[{id:generated,project_id:project,state:'completed',created_at:'2026-11-10T12:00:00.000Z',ordinal:3,batch_id:null,batch_position:null}],nextBeforeOrdinal:null}});
     if(url.pathname==='/api/studio/chat'){const body=request.postDataJSON();calls.push(body);return route.fulfill({json:body.op==='reference_selection'?{status:'completed',text,reply}:{status:'completed',text:'Seguimos com terracota e serifa robusta.'}});}
@@ -89,10 +88,16 @@ async function fixture(t,viewport) {
 }
 const options={skip:!browserPath||!existsSync(browserPath),timeout:45000};
 async function selectAndRead(page,calls){
-  for(const title of ['Terracota e textura','Forma e calma']){await page.getByRole('checkbox',{name:`Escolher referência: ${title}`}).click();await page.getByRole('checkbox',{name:`Escolher referência: ${title}`,checked:true}).waitFor();}
+  await page.getByLabel('Selecionar pin: Cor e contraste').check();
+  assert.match(await page.locator('.reference-selection-tray').textContent(),/0 de 20 referências/);
+  for(const title of ['Terracota e textura','Forma e calma']){
+    await page.getByRole('button',{name:'Enviar '+title}).click();
+    await page.getByRole('button',{name:'Remover da seleção: '+title}).waitFor();
+  }
   await page.getByRole('button',{name:'Conectar IA de teste'}).click();
   await page.waitForFunction(()=>document.querySelector('.studio-taste-card'),null,{timeout:12000});
   assert.equal(calls.filter(call=>call.op==='reference_selection').length,1);
+  assert.doesNotMatch(JSON.stringify(calls),/Cor e contraste|pinimg|pinterest/i);
 }
 const box=(page,selector)=>page.locator(selector).first().evaluate(element=>element.getBoundingClientRect().toJSON());
 

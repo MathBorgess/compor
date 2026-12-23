@@ -16,6 +16,7 @@ export interface StudioContextFrame {id:string;position:number;role:string;headl
 export interface StudioPendingInspectionRequest {op:'inspect_pending';projectId:string;requestId:string;apiKey:string;conversationId?:string}
 export interface StudioStoredReconciliationRequest {op:'reconcile_stored';projectId:string;requestId:string;apiKey:string;conversationId:string}
 export type StudioPendingInspectionResponse={status:'failed';retryAutomatically:false;error?:'provider_usage_limit'}|{status:'running'|'action_required'|'completed'|'unknown';retryAutomatically:false};
+/** Submissions accept local, generated or source-less references. Historical Pinterest selections are read-only. */
 export interface StudioContext {postContext?:StudioPostContext;postFormat?:PostFormat;brandVoice?:StudioBrandVoice;frames?:StudioContextFrame[];activeFrameId?:string|null;anchorImageId?:string|null;revision:number;projectTitleProvisional?:boolean;offerFacts?:StudioOfferFact[];audienceResolution?:StudioAudienceResolution;[key:string]:unknown}
 export type DurableAction=(ProjectScope & {name:'compor_renomear_projeto';args:ActionInputByName['compor_renomear_projeto'];result:{status:'completed';title:string}})|(ProjectScope & {name:'compor_salvar_versao';args:ActionInputByName['compor_salvar_versao'];result:{status:'completed';pieceId:string;version:number}});
 type StudioVisualAuthority={pieceId:string|null;manifestDigest:string;consentSecret:string|null};
