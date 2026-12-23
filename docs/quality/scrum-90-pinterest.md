@@ -72,3 +72,25 @@ A revisão do Devin indicou três pontos. O navegador reproduziu quatro falhas a
 Após o ajuste, passaram 13 testes do painel em Chromium, dentro de 82 testes web focados. O teste optativo do Pinterest rodou separadamente. Os seis controles do curador também passaram, incluindo o caso da quinta pasta acrescentado após a bateria focada. Em uma rodada com suítes concorrentes o refinamento com CLIP real e dados sintéticos respondeu 503. A repetição passou sem alterar prazos ou código. A causa do erro ficou indeterminada. A avaliação na conta Business não foi repetida nesta integração.
 
 O build de produção, tipos, lint e cinco execuções do Lighthouse passaram. Nos arquivos JS medidos pelo gate, o total gzip foi de 299.778 para 299.817 bytes. O script no HTML independente do Ateliê tem mais 2.330 bytes gzip fora da métrica. A soma é 302.147 bytes e não representa a transferência inicial de uma única página. Nenhum orçamento foi alterado.
+
+### Refinamento sob carga
+
+Em 23/12/2026, o teste de **Mais como estes** com Chromium e Supabase local reproduziu o 503 do próprio `/rank`. O registro da primeira ocorrência em `371444d` só guardava o status de `/curate` e a duração da jornada inteira. Não permite identificar a exceção original. A reprodução separou o tempo de cada chamada ao processo Python.
+
+Usamos o mesmo CLIP quantizado em CPU, 24 formas sintéticas, o pedido de um círculo vermelho em fundo branco, dez pistas e uma seleção. O Mac arm64 tinha dez núcleos lógicos. A carga controlada usou processos locais de cálculo, ativos somente durante a medição. O teste de integração incluiu também cerca de 0,3 s para preparar a carga no refinamento. O OAuth e o CDN do Pinterest foram simulados.
+
+| Cenário | Antes | Com prazo compartilhado e espera ativa desativada |
+| --- | --- | --- |
+| Um refinamento sem carga induzida | 200 em 2,027 s | 200 em 2,071 s |
+| Um refinamento por vez, 16 processos concorrentes | 200 em 7,871 s e 503 em 8,078 s | Dois 200 em 6,489 s e 6,532 s |
+| Um refinamento por vez, 20 processos concorrentes | Dois 503 em 8,107 s e 8,295 s | Dois 200 em 7,946 s e 8,114 s |
+| Dois refinamentos simultâneos, 20 processos concorrentes | Sem medida pareada | Dois 200 em 7,940 s e 16,229 s, incluindo fila |
+| Refinamento no estúdio, 20 processos concorrentes | 503 em 8,731 s | 200 em 8,737 s |
+
+Nos dois 503 isolados com 20 processos, o relógio do processo Python ultrapassou oito segundos após a 21ª imagem. O código lançou `TimeoutError` antes de comparar os textos. Havia uma única requisição. Com apenas um thread de inferência, os dois testes ainda falharam. Com dois threads e apenas a espera ativa desativada, um dos dois ainda falhou. O [ADR 0114](../adr/0114-prazo-compartilhado-clip.md) registra como o prazo considera a leitura e a fila sem aumentar os 21 segundos do estúdio.
+
+As 11 chamadas diretas após o ajuste devolveram 200, incluindo controles com 12 processos concorrentes e duas requisições simultâneas sem carga induzida. O conteúdo dos escores, pistas e afinidades coincidiu com o de uma execução bem-sucedida da versão anterior no mesmo lote sintético. O [controle de busca isolada](../../scripts/evals/pinterest/CONTROL.md) manteve 11 acertos entre os cinco primeiros em 24 consultas em português e 24 em 24 em inglês. A amostra é pequena. Uma fila maior ou uma leitura lenta ainda podem esgotar o prazo.
+
+Com o código de `ae6018c`, a jornada passou durante as suítes de testes e o build local. A busca levou 15,474 s, o refinamento 4,598 s e a abstenção 3,534 s em `/rank`. A pilha tinha 65 migrações até `20261223000000`. O teste verificou que a referência escolhida saiu dos resultados e continuou marcada em **Selecionados**. O teste manual sem CLIP também passou. Nenhuma nova consulta à conta Business, geração de imagens ou chamada à OpenAI participou deste diagnóstico.
+
+Para repetir o controle sem saturar a máquina, execute `python3 -B -m unittest discover -s scripts/pinterest-clip -v`. O relógio controlado simula 9,6 s de processamento e duas chamadas HTTP nas quais a primeira consome nove dos dez segundos disponíveis para a segunda. A bateria também verifica a expiração entre frases, descarte de pedidos vencidos e funcionamento da próxima chamada. O [roteiro com pesos reais](../../scripts/pinterest-clip/README.md#verificar) imprime os tempos de cada etapa no teste de integração.
