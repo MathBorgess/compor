@@ -1,13 +1,14 @@
 import {campaignRequestSchema, campaignTitles, type CampaignResult, type CampaignStore,
   type CampaignTitle} from '@compor/remote-mcp/campaign-direction';
 import type {Actor} from './agent-auth.ts';
-import {portableSvg, proofOf, serveAsset, type Run} from './atelie-mare-assets.ts';
+import type {ExplorationStore} from './exploration-image-route.ts';
+import {pinnedProof,portableSvg, proofOf, serveAsset, type Run} from './atelie-mare-assets.ts';
 import {readForm, recoveryNotice, submitReview} from './atelie-mare-commands.ts';
-import {reopenAtelieSvg} from './atelie-mare-proof.ts';
-import {documentView, html, type Soul} from './atelie-mare-view.ts';
+import {proofMedia,reopenAtelieSvg} from './atelie-mare-proof.ts';
+import {documentView, html, type ProofRevision,type Soul} from './atelie-mare-view.ts';
 
 type AccountSoul={read(actor:Actor):Promise<Soul|null>;write(actor:Actor,soul:Soul):Promise<void>};
-type Options={appOrigin:string;resolveActor:()=>Promise<Actor|null>;store:CampaignStore;soul:AccountSoul};
+type Options={appOrigin:string;resolveActor:()=>Promise<Actor|null>;store:CampaignStore;images?:Pick<ExplorationStore,'list'|'read'>;soul:AccountSoul};
 type ReadResult=Extract<CampaignResult,{status:'found'}>;
 
 async function activeProof(projectId:string,read:ReadResult|undefined,run:Run){
@@ -40,7 +41,18 @@ async function workspace(request:Request,options:Options){
   const actor=await options.resolveActor();
   if(!actor)return html('<h1>Abra uma sessão no Compor para continuar</h1>',401);
   const run:Run=input=>options.store.execute({actor,token:actor.token},input);
-  if(!post&&params.has('asset'))return serveAsset(params,projectId,run);
+  const mediaFor=async({imageId,version}:ProofRevision)=>{
+    if(!imageId)return;
+    if(!options.images)throw Error('images_unavailable');
+    const response=await options.images.read(actor,projectId,imageId);
+    if(!response.ok)throw Error('image_unavailable');
+    return proofMedia(version,Buffer.from(await response.arrayBuffer()));
+  };
+  const historicalMedia=async(version:number)=>{
+    const proof=await pinnedProof(projectId,version,run);
+    return proof&&mediaFor(proof);
+  };
+  if(!post&&params.has('asset'))return serveAsset(params,projectId,run,mediaFor);
 
   const input=post?await readForm(request).catch(()=>null):null;
   const task=input?.get('task');
@@ -49,6 +61,7 @@ async function workspace(request:Request,options:Options){
   if(input&&typeof task==='string'&&!task.startsWith('soul-')&&!['preview','portable','reopen'].includes(task)){
     const read=await run({op:'read',projectId});
     if(read.status!=='found'&&read.status!=='absent')return html('<h1>Projeto indisponível</h1>',read.status==='not_found'?404:403);
+    if(task==='image'&&!options.images)return html('<h1>Imagens indisponíveis</h1>',403);
     const result=await submitReview(input,projectId,read.status==='found'?read.contract.review:undefined,run);
     if(result instanceof Response)return result;
     notice=result;
@@ -76,12 +89,15 @@ async function workspace(request:Request,options:Options){
       notice='SOUL atualizado apenas neste navegador.';
     }else if(task==='reopen'&&proof.proofVersion){
       const svg=input.get('svg');
-      reopened=svg instanceof File?await reopenAtelieSvg(await svg.text())??undefined:undefined;
+      reopened=svg instanceof File?await reopenAtelieSvg(await svg.text(),historicalMedia)??undefined:undefined;
       notice=reopened?'Arquivo portátil reconhecido. Você pode mudar só o título.':'SVG não reconhecido. Nenhum arquivo ou contrato foi alterado.';
     }else if(task==='portable'&&proof.proofVersion&&title){
       const oldChoice=input.get('reopenedChoice'),variant=input.get('reopenedProof');
+      const version=input.get('reopenedVersion');
+      const source=version?await historicalMedia(Number(version)):undefined;
+      if(version&&!source)return html('<h1>Prova indisponível</h1>',404);
       if((oldChoice==='A'||oldChoice==='B')&&(variant==='poster1'||variant==='poster2'||variant==='banner'))
-        return portableSvg(oldChoice,title,variant,`atelie-mare-${variant}-editado.svg`);
+        return portableSvg(oldChoice,title,variant,`atelie-mare-${variant}-editado.svg`,source);
       return html('<h1>Prova portátil inválida</h1>',400);
     }else if(task==='preview'&&title){
       if(input.get('version')!==String(revision)||proof.proofVersion?.version!==revision)
@@ -89,7 +105,9 @@ async function workspace(request:Request,options:Options){
       else preview=title;
     }else return html('<h1>Comando inválido</h1>',400);
   }
-  return documentView({projectId,revision,contract,revisions:history.revisions,...proof,soul,notice:notice||receipt,preview,reopened});
+  const images=proof.proofVersion&&options.images?
+    await options.images.list(actor,projectId).then(rows=>rows.filter(row=>row.project_id===projectId&&row.state==='completed').slice(0,6)).catch(()=>null):[];
+  return documentView({images,projectId,revision,contract,revisions:history.revisions,...proof,soul,notice:notice||receipt,preview,reopened});
 }
 
 export function atelieMareWorkspace(options:Options){

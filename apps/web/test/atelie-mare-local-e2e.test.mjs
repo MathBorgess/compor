@@ -1,3 +1,6 @@
+import sharp from 'sharp';
+import {createExplorationImageRoute} from '../lib/exploration-image-route.ts';
+import {createExplorationImageStore} from '../lib/exploration-image-store.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createServer} from 'node:https';
@@ -68,7 +71,7 @@ test('Ateliê Maré · Chromium, Supabase local completo e MCP autenticado',{ski
   const app=spawn(process.execPath,['node_modules/next/dist/bin/next','dev','-H','127.0.0.1','-p',String(port)],{
     cwd:new URL('../',import.meta.url),stdio:['ignore','pipe','pipe'],
     env:{PATH:process.env.PATH,HOME:process.env.HOME,NEXT_TELEMETRY_DISABLED:'1',NODE_EXTRA_CA_CERTS:pem,
-      COMPOR_LOCAL_AUTH_ENABLED:'true',APP_ORIGIN:origin,SUPABASE_URL:`https://127.0.0.1:${gateway.address().port}`,
+      COMPOR_LOCAL_AUTH_ENABLED:'true',COMPOR_PRIVATE_IMAGES_ENABLED:'true',APP_ORIGIN:origin,SUPABASE_URL:`https://127.0.0.1:${gateway.address().port}`,
       SUPABASE_PUBLISHABLE_KEY:key,COMPOR_TEST_NEXT_DIST_DIR:'.next-mare-local-e2e'},
   });
   let startup='';
@@ -399,6 +402,82 @@ test('Ateliê Maré · Chromium, Supabase local completo e MCP autenticado',{ski
       assert.equal(await page.locator('main').getAttribute('data-mare-version'),String(receipt.version));
       assert.equal(sent.length,1);
     }finally{await page.unroute(workspaceRequest,loseAfterCommit);}
+  });
+  await t.test('a mídia da exploração acompanha a revisão nos dois downloads e na edição portátil',async()=>{
+    const store=createExplorationImageStore({service:status.API_URL,key});
+    const generate=async(_actor,_key,color)=>sharp(Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="750">
+      <defs><linearGradient id="glaze"><stop stop-color="#142132"/><stop offset=".5" stop-color="${color}"/><stop offset="1" stop-color="#142132"/></linearGradient></defs>
+      <rect width="1080" height="750" fill="#edd4ac"/><path d="M0 480L1080 330V750H0Z" fill="#d8ac7e"/>
+      <ellipse cx="610" cy="600" rx="306" ry="45" fill="#583c32" opacity=".4"/>
+      <path d="M419 138Q468 217 357 280C246 348 313 540 406 600Q540 650 674 600C767 540 834 348 723 280Q612 217 661 138Z" fill="url(#glaze)"/>
+      <ellipse cx="540" cy="138" rx="121" ry="33" fill="#241c23" stroke="${color}" stroke-width="12"/>
+      </svg>`)).png().toBuffer();
+    const route=createExplorationImageRoute({appOrigin:origin,store,generate,
+      resolveActor:async()=>({userId:owner.id,token:owner.token}),ownsProject:async(_,id)=>id===projectId});
+    const ids=[randomUUID(),randomUUID()];
+    for(const [index,prompt] of ['#2266ff','#38cc77'].entries()){
+      const response=await route.post(new Request(origin+'/api/studio/explorations',{method:'POST',
+        headers:{origin,'Content-Type':'application/json','x-compor-openai-key':'sk-'+randomUUID()},
+        body:JSON.stringify({projectId,requestId:ids[index],prompt})}));
+      assert.equal((await response.json()).status,'completed');
+    }
+    const choose=async(target,ordinal)=>{
+      await target.goto(workspace);
+      await target.getByText('Escolher imagem da Exploração').click();
+      await decoded(target.locator('#provas details img'));
+      if(ordinal===1)await screenshot('08-escolha','#provas');
+      await click(target,'Usar imagem · '+ordinal);
+      const current=await scoped(client,{op:'proof'});
+      assert.equal(current.contract.workspace.imageId,ids[ordinal-1]);
+      return current.version;
+    };
+    const first=await choose(page,1);
+    await screenshot('08-imagem','#provas');
+    assert.equal(await choose(tab,2),first+1);
+    await page.bringToFront();
+    const download=async(target,name)=>{
+      const [file]=await Promise.all([target.waitForEvent('download'),target.getByRole('link',{name,exact:true}).first().click()]);
+      return readFile(await file.path());
+    };
+    const png=await download(page,'PNG plano'),svg=await download(page,'SVG editável');
+    const check=async(bytes,channel)=>{
+      const pixel=await sharp(bytes).extract({left:540,top:645,width:1,height:1}).removeAlpha().raw().toBuffer();
+      assert.ok(pixel[channel]>185, 'cor da imagem escolhida: '+pixel.toString('hex'));
+    };
+    await check(png,2);
+    await check(svg,2);
+    assert.ok(svg.includes('data-version="'+first+'"'));
+    assert.ok(svg.includes('xlink:href="data:image/jpeg;base64,'));
+    await tab.bringToFront();
+    const nextPng=await download(tab,'PNG plano'),nextSvg=await download(tab,'SVG editável');
+    await check(nextPng,1);
+    await check(nextSvg,1);
+    assert.ok(nextSvg.includes('data-version="'+(first+1)+'"'));
+    await page.bringToFront();
+    await notice(page,'Guarde o SVG original. O Compor não reabre cópias editadas em outro programa.');
+    const reopen=async buffer=>{
+      await page.getByLabel('SVG exportado pelo Ateliê').setInputFiles({name:'prova.svg',mimeType:'image/svg+xml',buffer});
+      await click(page,'Reabrir e conferir');
+    };
+    await reopen(svg);
+    await page.getByLabel('Novo título portátil').selectOption({index:0});
+    await screenshot('09-original','#editar');
+    const [edited]=await Promise.all([page.waitForEvent('download'),click(page,'Baixar SVG com título editado')]);
+    const portable=await readFile(await edited.path());
+    await check(portable,2);
+    const unchanged=file=>file.toString().replace(/<text id="titulo"[\s\S]*?<\/text>/,'TITLE');
+    assert.notEqual(svg.toString(),portable.toString());
+    assert.equal(unchanged(portable),unchanged(svg));
+    await reopen(Buffer.from(svg.toString().replace('R$ 180','R$ 190')));
+    await notice(page,'SVG não reconhecido. Nenhum arquivo ou contrato foi alterado.');
+    if(screens){
+      await writeFile(join(screens,'fonte.png'),await generate(null,null,'#2266ff'));
+      await writeFile(join(screens,'cartaz.png'),png);
+      await writeFile(join(screens,'cartaz.svg'),svg);
+      await writeFile(join(screens,'editado.svg'),portable);
+      await writeFile(join(screens,'segunda-aba.png'),nextPng);
+      await writeFile(join(screens,'segunda-aba.svg'),nextSvg);
+    }
   });
   await t.test('troca de conta e revogação do token antigo',async()=>{
     assert.ok((await signOut(context)).ok());

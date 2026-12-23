@@ -4,7 +4,7 @@ import {atelieMareInteractions} from './atelie-mare-interactions.ts';
 import {atelieMareStyles} from './atelie-mare-styles.ts';
 import {escapeMarkup as esc, type reopenAtelieSvg, routeNames} from './atelie-mare-proof.ts';
 
-export type ProofRevision = { version:number; choice:'A'|'B'; title:CampaignTitle };
+export type ProofRevision = { imageId?:string; version:number; choice:'A'|'B'; title:CampaignTitle };
 export type Soul = { text:string; active:boolean };
 export const endpoint='/api/studio/campaign-direction-state';
 export const facts={brand:'Ateliê Maré',offer:'Oficina para iniciantes',price:'R$ 180'} as const;
@@ -32,12 +32,12 @@ const routeOptions=[
   {key:'C',label:'C · Rejeitar premissa',title:'Sem fixar rota',detail:'Reabre a decisão e suspende as provas, sem alterar o contrato.'},
 ] as const;
 type Revisions=Extract<Awaited<ReturnType<CampaignStore['execute']>>,{status:'history'}>['revisions'];
-export function documentView({projectId,revision,contract,revisions,proofVersion,approvals,soul,notice,preview,reopened}:{
-  projectId:string;revision:number;contract?:CampaignContract;revisions:Revisions;proofVersion?:ProofRevision; approvals:CampaignProof[];
+export function documentView({images=[],projectId,revision,contract,revisions,proofVersion,approvals,soul,notice,preview,reopened}:{
+  images?:{id:string;ordinal:number}[]|null;projectId:string;revision:number;contract?:CampaignContract;revisions:Revisions;proofVersion?:ProofRevision; approvals:CampaignProof[];
   soul:Soul|null;notice:string;preview?:CampaignTitle;reopened?:NonNullable<Awaited<ReturnType<typeof reopenAtelieSvg>>>;
 }) {
   const link=`${endpoint}?projectId=${projectId}`;
-  const asset=(id:string,title?:CampaignTitle)=>`${link}&amp;asset=${id}${proofVersion&&!id.startsWith('example')?`&amp;version=${proofVersion.version}`:''}${title?`&amp;title=${encodeURIComponent(title)}`:''}`;
+  const asset=(id:string,title?:CampaignTitle,version=proofVersion?.version)=>`${link}&amp;asset=${id}${version&&!id.startsWith('example')?`&amp;version=${version}`:''}${title?`&amp;title=${encodeURIComponent(title)}`:''}`;
   const ws=contract?.workspace??defaultWorkspace;
   const choice=ws.choice==='C'?null:ws.choice, approved=contract?.review==='approved';
   const actionFor=(section:string)=>`<form method="post" action="${link}#${section}">${hint('version',String(revision))}${hint('commandId',crypto.randomUUID())}`;
@@ -52,6 +52,14 @@ export function documentView({projectId,revision,contract,revisions,proofVersion
     return `<li>v${version} · ${past.review==='approved'?'Aprovado':'Rascunho'} · ${label} · ${esc(past.workspace?.title??facts.offer)}
     ${old&&old.key!==ws.choice?`${actionFor('rotas')}${button(old.key,old.key==='C'?'Reabrir sem fixar':'Retomar '+label)}</form>`:''}</li>`;
   }).join('');
+  const picker=images===null?'<p>Não foi possível listar as imagens da Exploração.</p>':
+    images.length&&approved?`<details><summary>Escolher imagem da Exploração</summary>
+    <p>Escolha uma imagem sem texto, com o aro inteiro. A escolha cria uma nova versão e as peças voltam a ficar pendentes.</p>
+    <div class="grid">${images.map(({id,ordinal})=>`<figure>
+    <img loading="lazy" alt="Exploração ${ordinal}" src="/api/studio/explorations/image?projectId=${projectId}&amp;imageId=${id}">
+    <figcaption>${actionFor('provas')}${hint('imageId',id)}
+    <button name="task" value="image"${id===ws.imageId?' disabled':''}>${id===ws.imageId?'Selecionada':'Usar imagem'} · ${ordinal}</button></form></figcaption>
+    </figure>`).join('')}</div></details>`:'';
   const proofCards=proofVersion?(['poster1','poster2','banner'] as const).map((proof,i)=>{
     const accepted=approvals.includes(proof);
     const label=['cartaz 01','cartaz 02','banner'][i];
@@ -88,6 +96,8 @@ export function documentView({projectId,revision,contract,revisions,proofVersion
     <div class="samples"><span class="swatch" style="background:#a1442f">Terracota</span><span class="swatch" style="background:#375c54">Verde mineral</span></div>
     <p><strong style="letter-spacing:.15em">ATELIÊ MARÉ</strong> · assinatura tipográfica em estudo; não é uma marca final.</p>
     ${proofVersion?`<p>Rota em prova: ${routeNames[proofVersion.choice]} · versão aprovada v${proofVersion.version}</p>
+    <p>${proofVersion.imageId?'Imagem escolhida na Exploração.':'Ilustração de exemplo. Para substituir, escolha uma imagem gerada na Exploração deste projeto.'}</p>
+    ${picker}
     <p>Você pode baixar os protótipos para revisar. A aprovação de cada peça vale só para esta versão e não publica nada.</p>
     ${proofVersion.version!==revision?'<p>Provas do contrato anterior. Aprove o rascunho para revisar novas peças.</p>':''}
     <div class="grid">${proofCards}</div><p>Os cartazes compartilham a mesma mídia e composição; só muda a cor de destaque. No banner, o recorte só pode tirar fundo das laterais; não corta o aro nem altera os cartazes.</p><p><a href="#editar">Editar e exportar (06)</a></p>`:'<p>Aprove o contrato e escolha A ou B para abrir os protótipos.</p>'}</section>
@@ -100,11 +110,11 @@ export function documentView({projectId,revision,contract,revisions,proofVersion
     ${proofVersion?`
     <p>Exportações da versão aprovada v${proofVersion.version}.</p>
     <p><a data-mare-export href="${asset('markdown')}">Baixar contrato Markdown</a></p>
-    <h3>Reabrir SVG portátil</h3><form method="post" enctype="multipart/form-data" action="${link}#editar"><label>SVG exportado pelo Ateliê <input type="file" name="svg" accept=".svg,image/svg+xml" required></label>${button('reopen','Reabrir e conferir')}</form>
-    ${reopened?`<p>Arte reaberta: ${routeNames[reopened.choice]} · ${esc(reopened.title)}</p><figure style="max-width:400px"><img alt="Prova portátil reaberta" src="${asset(reopened.proof+'-reopen-'+reopened.choice,reopened.title)}"></figure>
-      <form method="post" action="${link}#editar">${hint('reopenedChoice',reopened.choice)}${hint('reopenedProof',reopened.proof)}${hint('before',reopened.title)}<label>Novo título portátil <select name="title">${titleOptions(reopened.title)}</select></label>${button('portable','Baixar SVG com título editado')}</form>`:''}
+    <h3>Reabrir SVG portátil</h3><p>Guarde o SVG original. O Compor não reabre cópias editadas em outro programa.</p><form method="post" enctype="multipart/form-data" action="${link}#editar"><label>SVG exportado pelo Ateliê <input type="file" name="svg" accept=".svg,image/svg+xml" required></label>${button('reopen','Reabrir e conferir')}</form>
+    ${reopened?`<p>Arte reaberta: ${routeNames[reopened.choice]} · ${esc(reopened.title)}</p><figure style="max-width:400px"><img alt="Prova portátil reaberta" src="${asset(reopened.proof+'-reopen-'+reopened.choice,reopened.title,reopened.version)}${reopened.version?'':'&amp;original=example'}"></figure>
+      <form method="post" action="${link}#editar">${reopened.version?hint('reopenedVersion',String(reopened.version)):''}${hint('reopenedChoice',reopened.choice)}${hint('reopenedProof',reopened.proof)}${hint('before',reopened.title)}<label>Novo título portátil <select name="title">${titleOptions(reopened.title)}</select></label>${button('portable','Baixar SVG com título editado')}</form>`:''}
     `:'<p>A exportação exige contrato aprovado e rota ativa.</p>'}
-    <div class="grid"><article class="card"><b>Simulação</b><p>Provedor simulado e prova PNG plana, sem camadas editáveis.</p></article>
+    <div class="grid"><article class="card"><b>PNG plano</b><p>Prova rasterizada, sem camadas editáveis.</p></article>
     <article class="card"><b>Portátil editável · SVG</b><p>Texto nativo e imagem-base sem texto, incorporada. Artefato separado do editor do post.</p></article>
     <article class="card"><b>Canva / Figma · não comprovado</b><p>Não foi validada edição nem interoperabilidade nesses serviços.</p></article></div></section>`,200,revision);
 }

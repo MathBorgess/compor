@@ -15,7 +15,7 @@ export const campaignTitles = ['Oficina para iniciantes', 'Sua primeira peça em
 const title = z.enum(campaignTitles);
 const choice = z.enum(['A', 'B', 'C']);
 const workspace = z.strictObject({
-  choice, font: z.enum(['suggested', 'selected', 'cleared']), title, undoTitle: title.nullable(),
+  choice, imageId: id.optional(), font: z.enum(['suggested', 'selected', 'cleared']), title, undoTitle: title.nullable(),
 });
 const action = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('choose'), choice }),
@@ -29,16 +29,19 @@ const sharedCommands = [
   z.strictObject({ ...scope, op: z.literal('proof'), version: revision.optional() }),
   z.strictObject({ ...scope, op: z.literal('approvals'), version: revision }),
   z.strictObject({ ...scope, op: z.literal('receipt'), commandId: id }),
-  z.strictObject({
-    ...scope, op: z.literal('review_contract'), commandId: id, expectedVersion: version.max(2147483646),
-    facts, review, action: action.optional(),
-  }),
 ];
 
+const reviewCommand = z.strictObject({
+  ...scope, op: z.literal('review_contract'), commandId: id, expectedVersion: version.max(2147483646),
+  facts, review, action: action.optional(),
+});
+const selectImage = z.strictObject({ kind: z.literal('image'), imageId: id });
+
 // Variant acceptance is a human action. MCP can read it but cannot submit it.
-export const campaignMcpRequestSchema = z.discriminatedUnion('op', sharedCommands);
+export const campaignMcpRequestSchema = z.discriminatedUnion('op', [...sharedCommands, reviewCommand]);
 export const campaignRequestSchema = z.discriminatedUnion('op', [
   ...sharedCommands,
+  reviewCommand.extend({ action: z.union([action, selectImage]).optional() }),
   z.strictObject({ ...scope, op: z.literal('approve_variant'), expectedVersion: revision, proof }),
 ]);
 

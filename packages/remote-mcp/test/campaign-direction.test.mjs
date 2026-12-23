@@ -39,6 +39,8 @@ test('MCP autenticado valida fatos e permite recuperar o recibo de resultado inc
   const { call } = await connectCampaign(t, store);
   const wrong = await call({ ...command, facts: { ...facts, price: 'R$ 190' } });
   assert.equal(wrong.isError, true);
+  const selection = await call({ ...command, expectedVersion: 2, action: { kind: 'image', imageId: commandId } });
+  assert.equal(selection.isError, true);
   assert.equal(operations.length, 0);
   assert.deepEqual((await call(command)).structuredContent, { status: 'unknown', retryAutomatically: false });
   assert.deepEqual((await call({ op: 'receipt', commandId, projectId })).structuredContent, applied);

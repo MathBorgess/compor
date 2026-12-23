@@ -3,6 +3,7 @@ import {resolveSupabaseActor} from '../../../../lib/agent-auth.ts';
 import {campaignDirectionStateRoute} from '../../../../lib/campaign-direction-state-route.ts';
 import {authClient,authConfig} from '../../../../lib/supabase.ts';
 import {cookies} from '../../../../lib/pages-request-cookies.ts';
+import {createExplorationImageStore} from '../../../../lib/exploration-image-store.ts';
 import {atelieMareWorkspace} from '../../../../lib/atelie-mare-workspace.ts';
 
 function composition(auth:NonNullable<ReturnType<typeof authConfig>>){
@@ -14,7 +15,9 @@ function composition(auth:NonNullable<ReturnType<typeof authConfig>>){
 const unavailable=()=>Response.json({status:'unavailable'},{status:503,headers:{'Cache-Control':'no-store'}});
 const soulName=(userId:string)=>`compor-mare-soul-${userId}`;
 function workspace(auth:NonNullable<ReturnType<typeof authConfig>>){
-  return atelieMareWorkspace({...composition(auth),soul:{
+  return atelieMareWorkspace({...composition(auth),
+    images:process.env.COMPOR_PRIVATE_IMAGES_ENABLED==='true'?createExplorationImageStore(auth):undefined,
+    soul:{
     async read({userId}){
       try{
         const entry=(await cookies()).get(soulName(userId));

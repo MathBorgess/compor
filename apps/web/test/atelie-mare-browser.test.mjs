@@ -366,3 +366,31 @@ test('designer percorre Ateliê Maré, edita e reabre a prova no Chromium', {ski
   assert.equal(await second.locator('[data-mare-export], [data-mare-proof]').count(),0);
   await second.close();
 });
+
+test('PNG e SVG usam a exploração da revisão, sem cache compartilhado nem fallback',async()=>{
+  const ids=['11111111-2222-4333-8444-555555555555','22222222-2222-4333-8444-555555555555'];
+  const colors=['#0055ff','#00cc33'];
+  let missing=false;
+  const handler=atelieMareWorkspace({
+    resolveActor:async()=>({userId:projectId,token:'local'}),
+    store:{execute:async(_actor,{version})=>({status:'found',projectId,version,
+      contract:{review:'approved',workspace:{title,choice:'A',imageId:ids[version-1]}}})},
+    images:{read:async(_actor,scope,id)=>{
+      assert.equal(scope,projectId);
+      if(missing)throw Error("unavailable");
+      const png=await sharp({create:{width:128,height:128,channels:3,background:colors[ids.indexOf(id)]}}).png().toBuffer();
+      return new Response(png);
+    }},
+  });
+  const get=(version,format)=>handler(new Request('http://localhost/?projectId='+projectId+'&asset=poster1-'+format+'&version='+version));
+  for(const version of [2,1]){
+    const svg=await (await get(version,'svg')).text();
+    const png=Buffer.from(await (await get(version,'png')).arrayBuffer());
+    for(const bytes of [png,Buffer.from(svg)]){
+      const pixel=await sharp(bytes).extract({left:540,top:645,width:1,height:1}).removeAlpha().raw().toBuffer();
+      assert.ok(version===1?pixel[2]>245:pixel[1]>190, 'a cor da mídia deve acompanhar a revisão');
+    }
+  }
+  missing=true;
+  assert.equal((await get(1,'png')).status,503);
+});

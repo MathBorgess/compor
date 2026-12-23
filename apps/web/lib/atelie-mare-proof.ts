@@ -59,13 +59,30 @@ function layout(choice:RouteChoice,title:CampaignTitle,proof:Proof){
   return {w,h,frame,brand,headings,footer,image:`x="${x}" y="${y}" width="${width}" height="${height}" preserveAspectRatio="${banner?'xMidYMid slice':'xMidYMid meet'}"`};
 }
 const root=(w:number,h:number)=>`<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}">`;
-const image=async(attributes:string)=>`<image ${attributes} href="data:image/jpeg;base64,${await baseMedia()}"/>`;
+export type ProofMedia={version:number;jpeg:string};
+export async function proofMedia(version:number,bytes:Buffer):Promise<ProofMedia>{
+  const source=sharp(bytes,{limitInputPixels:16_000_000});
+  const metadata=await source.metadata();
+  if(metadata.format!=='png'||(metadata.pages??1)!==1)throw Error('invalid_image');
+  const frame=source.autoOrient().flatten({background:'#f6ecd9'}).resize(1080,750,{fit:'inside',withoutEnlargement:true});
+  // Keep the portable file within the existing canonical upload limit, including both fonts.
+  for(const quality of [90,75]){
+    const jpeg=await frame.clone().jpeg({quality}).toBuffer();
+    if(jpeg.length<=400_000)return {version,jpeg:jpeg.toString('base64')};
+  }
+  throw Error('image_too_large');
+}
+
+async function image(attributes:string,source?:ProofMedia){
+  const size=source?attributes.replace('xMidYMid slice','xMidYMid meet'):attributes;
+  return `<image ${size} xmlns:xlink="http://www.w3.org/1999/xlink"${source?` data-version="${source.version}"`:''} xlink:href="data:image/jpeg;base64,${source?.jpeg??await baseMedia()}"/>`;
+}
 const xmlLine=({text,x,y,size,bold,color,spacing}:Line)=>`<text x="${x}" y="${y}" font-size="${size}"${bold?' font-weight="700"':''}${color?` fill="${color}"`:''}${spacing?` letter-spacing="${spacing}"`:''}>${escapeMarkup(text)}</text>`;
-export async function atelieSvg(choice:RouteChoice,title:CampaignTitle,proof:Proof){
+export async function atelieSvg(choice:RouteChoice,title:CampaignTitle,proof:Proof,source?:ProofMedia){
   const design=layout(choice,title,proof);
   const titleMarkup=design.headings.map(({text,x,y})=>`<tspan x="${x}" y="${y}">${escapeMarkup(text)}</tspan>`).join('');
   return `${root(design.w,design.h)}<title>Ateliê Maré — prova de prototipagem</title>${await embeddedTypography()}
-${design.frame}${await image(design.image)}
+${design.frame}${await image(design.image,source)}
 <g font-family="DM Sans" fill="#30231e">${xmlLine(design.brand)}
 <text id="titulo" data-title="${escapeMarkup(title)}" font-size="${design.headings[0].size}" font-weight="700">${titleMarkup}</text>
 ${design.footer.map(xmlLine).join('')}</g></svg>`;
@@ -92,15 +109,16 @@ export function prepareAtelieTypography(){
   void brandGlyphs().catch(()=>{ /* A later, explicit PNG export still checks the font. */ });
 }
 
-async function renderPng(choice:RouteChoice,title:CampaignTitle,proof:Proof){
+async function renderPng(choice:RouteChoice,title:CampaignTitle,proof:Proof,source?:ProofMedia){
   const design=layout(choice,title,proof);
-  const background=Buffer.from(`${root(design.w,design.h)}${design.frame}${await image(design.image)}</svg>`);
+  const background=Buffer.from(`${root(design.w,design.h)}${design.frame}${await image(design.image,source)}</svg>`);
   const glyphs=await Promise.all([brandGlyphs(),...[...design.headings,...design.footer].map(rasterLine)]);
   return sharp(background).composite(glyphs).png().toBuffer();
 }
 
 const pngProofs=new Map<string,Promise<Buffer>>();
-export function ateliePng(choice:RouteChoice,title:CampaignTitle,proof:Proof){
+export function ateliePng(choice:RouteChoice,title:CampaignTitle,proof:Proof,source?:ProofMedia){
+  if(source)return renderPng(choice,title,proof,source);
   const key=choice+':'+title+':'+proof;
   const cached=pngProofs.get(key);
   if(cached)return cached;
@@ -109,12 +127,19 @@ export function ateliePng(choice:RouteChoice,title:CampaignTitle,proof:Proof){
   return rendered;
 }
 
-export async function reopenAtelieSvg(input:string) {
+export async function reopenAtelieSvg(input:string,resolve?:(version:number)=>Promise<ProofMedia|undefined>) {
   if(input.length>680_000)return null;
   const title=campaignTitles.find(value=>input.includes(`data-title="${value}"`));
   if(!title)return null;
+  const version=/ data-version="([1-9][0-9]{0,9})"/.exec(input)?.[1];
+  const source=version?await resolve?.(Number(version)):undefined;
+  if(version&&!source)return null;
   for(const choice of ['A','B'] as const)for(const proof of ['poster1','poster2','banner'] as const){
-    if(input.trim()===await atelieSvg(choice,title,proof))return {choice,title,proof};
+    const canonical=await atelieSvg(choice,title,proof,source);
+    if(input.trim()===canonical)return source?{choice,title,proof,version:source.version}:{choice,title,proof};
+    // Originals exported before Inkscape 1.1 compatibility used SVG 2 href.
+    if(!source&&input.trim()===canonical.replace(' xmlns:xlink="http://www.w3.org/1999/xlink" xlink:href=', ' href='))
+      return {choice,title,proof};
   }
   return null;
 }
