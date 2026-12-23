@@ -282,6 +282,18 @@ test('designer percorre Ateliê Maré, edita e reabre a prova no Chromium', {ski
   await click('Reabrir e conferir');await visible('Título original: Oficina para iniciantes');
   await assertFeedbackVisible('editar');
   await shot('editar','07-reabertura-svg');
+  const upload=page.getByLabel('SVG exportado pelo Ateliê');
+  const failedName='outra <prova>.svg';
+  await upload.setInputFiles({name:failedName,mimeType:'image/svg+xml',buffer:original});
+  await page.route(workspaceUrl,route=>route.fulfill({status:503}),{times:1});
+  await click('Reabrir e conferir');
+  assert.equal(await page.locator('#editar [role=alert]').textContent(),
+    'Não foi possível abrir “'+failedName+'”. Tente novamente.');
+  assert.equal(await page.getByRole('heading',{name:/^Prévia anterior ·/}).count(),1);
+  assert.equal(await page.getByRole('heading',{name:/^SVG reaberto ·/}).count(),0);
+  await click('Reabrir e conferir');
+  assert.equal(await page.locator('#editar [role=alert]:visible').count(),0);
+  assert.equal(await page.getByRole('heading',{name:/^SVG reaberto ·/}).count(),1);
   await page.getByLabel('Novo título portátil').selectOption(title);
   const [download]=await Promise.all([page.waitForEvent('download'),click('Baixar SVG com título editado')]);
   assert.deepEqual(await reopenAtelieSvg(await readFile(await download.path(),'utf8')),{choice:'A',title,proof:'poster1'});
