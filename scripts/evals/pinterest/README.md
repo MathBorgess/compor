@@ -4,7 +4,9 @@ A primeira parte da [SCRUM-90](https://compor-mathai.atlassian.net/browse/SCRUM-
 
 ## Resultado e evidência
 
-Em 23/12/2026, a autorização real funcionou. A API negou a leitura pessoal com código 6410 e não devolveu conteúdo nas coleções públicas da conta Business testada. **Amostra real indisponível.** Não houve classificação ou medição de qualidade em pins reais. O Pinterest confirmou o recebimento do pedido adicional. Os detalhes estão no [ADR 0111](../../../docs/adr/0111-pinterest-conectado-e-busca-isolada.md).
+Em 23/12/2026, a primeira leitura da conta Business retornou coleções vazias. Após a curadoria, a API entregou **24 pins reais em três pastas públicas**. No [ensaio da Compor Business](BUSINESS.md), o CLIP com a descrição de aceleração atlética encontrou cinco ações esportivas nos cinco primeiros resultados, incluindo três corridas. O CLIP com “Nike” sozinho não encontrou corrida entre os cinco primeiros. As notas vieram dos agentes antes da consulta. Ainda falta validar a relevância com pessoas e a abstenção em pedidos sem resposta.
+
+A API negou a leitura pessoal com código 6410. O Pinterest confirmou o recebimento do pedido adicional. O [ADR 0111](../../../docs/adr/0111-pinterest-conectado-e-busca-isolada.md) registra a diferença entre as contas.
 
 - No [ensaio esportivo](SPORTS.md), usar a intenção de aceleração levou uma dupla de corredores sem termos comuns ao segundo lugar. O ranking híbrido a deixou fora dos cinco primeiros. Um pedido sintético é insuficiente para fixar os pesos.
 - No [controle de formas e cores](CONTROL.md), o idioma alterou os resultados e a busca visual devolveu falsos positivos para uma consulta sem correspondência. Nenhum limiar de abstenção foi calibrado.
