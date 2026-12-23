@@ -51,7 +51,8 @@ export async function serveAsset(params:URLSearchParams, projectId:string, run:R
   const selected=/^(poster1|poster2|banner)(?:-(png|svg|reopen-(A|B)))?$/.exec(asset);
   if(!selected)return unavailable();
   const proof=selected[1] as Proof;
-  const source=await mediaFor(proofVersion);
+  const reopeningExample=selected[3]&&params.get('original')==='example';
+  const source=reopeningExample?undefined:await mediaFor(proofVersion);
   if(selected[2]==='png')return attachment(new Uint8Array(await ateliePng(choice,approvedTitle,proof,source)),
     'image/png',`atelie-mare-${proof}.png`);
   if(selected[2]==='svg')return portableSvg(choice,approvedTitle,proof,`atelie-mare-${proof}.svg`,source);
@@ -60,5 +61,5 @@ export async function serveAsset(params:URLSearchParams, projectId:string, run:R
   const title=campaignTitles.find(title=>title===params.get('title'))??approvedTitle;
   const route=selected[3]==='A'||selected[3]==='B'?selected[3]:choice;
   prepareAtelieTypography();
-  return portableSvg(route,title,proof,undefined,selected[3]&&params.get('original')==='example'?undefined:source);
+  return portableSvg(route,title,proof,undefined,source);
 }

@@ -394,3 +394,31 @@ test('PNG e SVG usam a exploração da revisão, sem cache compartilhado nem fal
   missing=true;
   assert.equal((await get(1,'png')).status,503);
 });
+
+test('reabrir o SVG de exemplo valida a revisão sem ler a imagem privada atual',async()=>{
+  const proof={status:'found',projectId,version:2,
+    contract:{review:'approved',workspace:{choice:'A',title,imageId:'11111111-2222-4333-8444-555555555555'}}};
+  const requests=[];
+  let mediaReads=0;
+  const handler=atelieMareWorkspace({
+    resolveActor:async()=>({userId:projectId,token:'local'}),
+    store:{execute:async(_actor,input)=>{
+      requests.push(input);
+      return input.version===3?{status:'not_found'}:proof;
+    }},
+    images:{read:async()=>{mediaReads++;return new Response(null,{status:404});}},
+  });
+  const get=(asset,version=2,example=true)=>handler(new Request(
+    `http://localhost/?projectId=${projectId}&asset=${asset}&version=${version}&title=${encodeURIComponent(baseline)}${example?'&original=example':''}`));
+  const reopened=await get('poster1-reopen-B');
+  assert.equal(reopened.status,200);
+  assert.equal(await reopened.text(),await atelieSvg('B',baseline,'poster1'));
+  assert.deepEqual(requests,[{op:'proof',projectId,version:2}]);
+  assert.equal((await get('poster1-reopen-B',1)).status,404);
+  assert.equal((await get('poster1-reopen-B',3)).status,404);
+  assert.equal(mediaReads,0);
+
+  assert.equal((await get('poster1-reopen-B',2,false)).status,503);
+  for(const asset of ['poster1','poster1-svg','poster1-png'])assert.equal((await get(asset)).status,503);
+  assert.equal(mediaReads,4);
+});
