@@ -6,7 +6,9 @@
 
 Em **+ Referências → Pinterest**, depois de conectar, a pessoa vê o pedido do post ou a ideia do projeto no campo editável. Pode buscar na amostra das pastas públicas ou entrar em uma pasta antes de buscar. A ação **Buscar por imagem** devolve até seis prévias com uma pista visual e o link de origem. A pessoa marca um a seis pins e usa **Mais como estes** para refinar sem escrever outra mensagem. Editar a busca não altera o texto do post. Abrir o painel não dispara inferência.
 
-O painel mostra a quantidade de imagens comparadas, avisa quando a amostra é parcial e distingue ausência de correspondência, permissão negada e serviço indisponível. Cancelar descarta a resposta pendente. A seleção continua acessível no painel até fechar, trocar de projeto ou de conta, desconectar ou expirar o acesso. É possível navegar manualmente com o CLIP desativado.
+O painel mostra a quantidade de imagens comparadas, avisa quando a amostra é parcial e distingue ausência de correspondência, permissão negada e serviço indisponível. Se uma escolha estiver fora da amostra geral, a pessoa pode abrir a pasta de origem e restringir a seleção aos pins dessa pasta. É possível navegar manualmente com o CLIP desativado.
+
+Ao cancelar a busca ou voltar de outra aba, o painel interrompe a leitura em curso, oculta os pins e revalida a conexão. O cancelamento do refinamento só restaura a pasta, a lista em ordem e as escolhas quando a mesma conexão continua válida. Se a confirmação falhar, o painel descarta os dados anteriores. Fechar o painel, mudar de projeto ou conta, desconectar ou deixar o acesso expirar também limpa a seleção.
 
 ## Decisão e limites
 

@@ -77,6 +77,27 @@ test('limita leituras, alterna pastas, deduplica, limita bytes e sinaliza cobert
   assert.deepEqual(result.references.slice(0,5).map(x=>x.id),['1','10','20','30','40']);
 });
 
+test('uma escolha na quinta pasta pode ser usada ao abrir a pasta fora da amostra geral',async()=>{
+  const visited=[];
+  const {run,batches}=fixture(({images})=>{
+    const scores=images.map(()=>0.31);
+    return Response.json({scores,cues:cues(scores),affinity:[1,0.8]});
+  },{
+    boards:async()=>folders('1','2','3','4','5'),
+    pins:async(_,id)=>{
+      visited.push(id);
+      return id==='5'?page(51,52):page(id);
+    },
+  });
+  await assert.rejects(run({anchors:['51']}),SelectionChanged);
+  assert.deepEqual(visited,['1','2','3','4']);
+  assert.equal(batches.length,0);
+  const refined=await run({boardId:'5',anchors:['51']});
+  assert.deepEqual(visited,['1','2','3','4','5']);
+  assert.deepEqual(batches[0].anchors,[0]);
+  assert.deepEqual(refined.references.map(pin=>pin.id),['52']);
+});
+
 test('uma pasta restringe a consulta, cursors repetidos param e páginas vazias não viram erro',async()=>{
   const read=[];
   const {run}=fixture(()=>assert.fail(),{boards:()=>assert.fail(),pins:async(_,id,cursor)=>{

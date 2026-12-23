@@ -38,12 +38,14 @@ function normalizeTitle(text:string) {
 export default function PinterestLibrary({projectId,intent=''}:{projectId:string;intent?:string}) {
   const revoked = useRef<string>(undefined);
   const [connection, setConnection] = useState<Connection>();
-  const [request, load] = useState<Request>({action:'status'});
+  const [request, load] = useState<Request | null>({action:'status'});
   const [list, setList] = useState<List>({});
   const [query, setQuery] = useState('');
   const [brief, edit] = useState('');
   const [error, setError] = useState('');
-  const [busy, setBusy] = useState(true);
+  const busy = request !== null;
+  const searching = request?.action === 'curate';
+  const checking = request?.action === 'status';
   const [selected, select] = useState<Pin[]>([]);
   const [selectedOnly, showSelection] = useState(false);
   const sessionId = connection?.connected ? connection.sessionId : undefined;
@@ -60,7 +62,8 @@ export default function PinterestLibrary({projectId,intent=''}:{projectId:string
   useEffect(() => {
     if (!connection?.available) return;
     const refresh = () => load({action:'status'});
-    if (!busy) window.addEventListener('focus', refresh);
+    // A different tab can replace the grant while a list or ranking is in flight.
+    if (request?.action !== 'disconnect') window.addEventListener('focus', refresh);
     const timer = connection.connected ? window.setTimeout(() => {
       resetSession();
       refresh();
@@ -69,17 +72,17 @@ export default function PinterestLibrary({projectId,intent=''}:{projectId:string
       window.removeEventListener('focus', refresh);
       window.clearTimeout(timer);
     };
-  }, [connection, busy]);
+  }, [connection, request?.action]);
 
   useEffect(() => {
+    if (!request) return;
     const controller = new AbortController();
     const {signal} = controller;
     const {action, folder, cursor} = request;
-    setBusy(true);
     if (action !== 'status') {
       setError('');
       showSelection(false);
-      if (!cursor) {
+      if (!cursor && action !== 'curate') {
         setList({folder});
         setQuery('');
       }
@@ -92,7 +95,7 @@ export default function PinterestLibrary({projectId,intent=''}:{projectId:string
           body:JSON.stringify({projectId, sessionId:action === 'status' ? undefined : sessionId, boardId:folder?.id, bookmark:cursor,
             query:request.query, anchors:request.anchors}),
         });
-        if (response.status === 403 && (action === 'pins' || action === 'boards' || action === 'curate')) {
+        if (response.status === 403 && action !== 'status' && action !== 'disconnect') {
           const result = accessDenied.safeParse(await response.json());
           if (signal.aborted) return;
           setList({});
@@ -128,6 +131,7 @@ export default function PinterestLibrary({projectId,intent=''}:{projectId:string
         }
       } catch (reason) {
         if (signal.aborted) return;
+        if (action === 'curate') setList({folder});
         if (reason === 401 || reason === 409) {
           if (sessionId) revoked.current = sessionId;
           resetSession({available:true, connected:false});
@@ -136,11 +140,11 @@ export default function PinterestLibrary({projectId,intent=''}:{projectId:string
           resetSession();
           setError('Não foi possível confirmar o estado da conexão.');
         } else if (reason === 429) setError('Limite de consultas do Pinterest atingido. Tente mais tarde.');
-        else if (reason === 422) setError('Há pins fora da amostra atual. Reveja a seleção ou busque em todas as pastas.');
+        else if (reason === 422) setError('Há pins fora da amostra. Abra a pasta dos pins e refine com os que estão nela.');
         else if (action === 'curate') setError(reason === 400 ? 'Descreva uma ideia visual.' : 'Busca visual indisponível. Você pode abrir as pastas.');
         else setError('Não foi possível carregar os resultados do Pinterest.');
       } finally {
-        if (!signal.aborted) setBusy(false);
+        if (!signal.aborted) load(current => current === request ? null : current);
       }
     })();
     return () => controller.abort();
@@ -153,14 +157,13 @@ export default function PinterestLibrary({projectId,intent=''}:{projectId:string
 
   const ids = new Set(selected.map(item => item.id));
   const curated = list.checked !== undefined;
-  const searching = busy && request.action === 'curate';
   const search = (refine=false) => load({action:'curate',folder:list.folder,query:brief.trim(),anchors:refine?[...ids]:undefined});
   const term = normalizeTitle(query);
   const items = selectedOnly ? selected : list.references?.filter(item => normalizeTitle(item.title).includes(term));
   return <section className="pinterest-library" aria-label="Pinterest" aria-busy={busy}>
     {busy && <p role="status">{searching?'Comparando imagens…':'Consultando o Pinterest…'}</p>}
     {error && <p role="alert">{error}</p>}
-    {connection?.connected ? <>
+    {checking ? null : connection?.connected ? <>
       {connection.curation ? <>
         <form onSubmit={event=>{event.preventDefault();if(!busy && brief.trim())search();}}>
           <label>Buscar nos salvos{list.folder?' · '+list.folder.name:''}
@@ -183,6 +186,7 @@ export default function PinterestLibrary({projectId,intent=''}:{projectId:string
         {navigation('Encerrar acesso', {action:'disconnect'})}
       </div>
       <small>Encerrar desconecta este navegador. Para revogar a autorização do aplicativo, use as configurações do Pinterest.</small>
+      {!searching && <>
       {!selectedOnly && list.folder && navigation('Todas as pastas', {action:'boards'})}
       {!selectedOnly && list.folder && !connection.curation && <h3>{list.folder.name}</h3>}
       {!selectedOnly && curated && <p role="status">{list.checked} imagens analisadas{list.partial?' · Amostra parcial':''}</p>}
@@ -217,6 +221,7 @@ export default function PinterestLibrary({projectId,intent=''}:{projectId:string
       {!selectedOnly && list.bookmark && navigation('Carregar mais', {
         action:list.boards ? 'boards' : 'pins', folder:list.folder, cursor:list.bookmark,
       })}
+      </>}
     </> : <>
       {connection?.available && <>
         <p>Autorize a leitura de pins e pastas públicos em outra aba. Suas pastas secretas ficam de fora.</p>

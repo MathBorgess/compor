@@ -92,8 +92,16 @@ test('pedido do post traz sugestões só ao solicitar e a seleção refina a bus
   assert.deepEqual(calls.at(-1),['curate',{projectId,sessionId,query:'ausente',boardId:'10.pasta'}]);
   for (const [query,message] of [['erro',/Busca visual indisponível/],['troca',/fora da amostra/],['conta',/ainda não liberou/]]) {
     await field.fill(query);
-    await field.press('Enter');
+    if(query==='troca')await button('Mais como estes').click();
+    else await field.press('Enter');
     await page.getByRole('alert').filter({hasText:message}).waitFor();
+    if (query==='troca') {
+      const notice=await page.getByRole('alert').innerText();
+      assert.match(notice,/abr[ai].*pasta/i);
+      assert.doesNotMatch(notice,/todas as pastas/i);
+      assert.deepEqual(calls.at(-1)[1].anchors,['1']);
+      await button('Selecionados (1)').waitFor();
+    }
     assert.equal(await page.getByText('Nenhuma correspondência nesta amostra.').count(),0);
     assert.equal(await page.locator('.reference-results').count(),0);
   }
@@ -103,6 +111,74 @@ test('pedido do post traz sugestões só ao solicitar e a seleção refina a bus
   assert.equal(await field.count(),0);
   assert.deepEqual(await page.evaluate(()=>[localStorage.length,sessionStorage.length]),[0,0]);
 });
+
+for (const action of ['encerrar em outra aba','reconectar em outra aba','falhar ao verificar o acesso','cancelar']) {
+  test('refinamento ao '+action+' só restaura os pins após confirmar a mesma sessão',options,async t=>{
+    const pending=Promise.withResolvers(), refresh=Promise.withResolvers();
+    let revalidate=false;
+    const {page,button,check,calls}=await fixture(t,(op,body)=>{
+      if(op==='status')return revalidate?refresh.promise:{json:{...status(),curation:true}};
+      if(op==='boards')return {json:{boards:[{id:'10.pasta',name:'Corrida'}]}};
+      if(op==='pins')return {json:{references:[pin('7'),pin('2'),pin('9')]}};
+      if(body.anchors)return pending.promise;
+      throw Error('Operação inesperada');
+    });
+    await button('Pastas').click();
+    await button('Corrida').click();
+    await check('7').check();
+    await check('9').check();
+    const [query]=await Promise.all([
+      page.waitForRequest(request=>request.url().endsWith('/curate')),
+      button('Mais como estes').click(),
+    ]);
+    assert.deepEqual(query.postDataJSON(),{projectId,sessionId,query:'Nike',boardId:'10.pasta',anchors:['7','9']});
+    await button('Cancelar busca').waitFor();
+    revalidate=true;
+    try {
+      const [request]=await Promise.all([
+        page.waitForRequest(request=>request.url().endsWith('/status')),
+        action==='cancelar'?button('Cancelar busca').click():page.evaluate(()=>window.dispatchEvent(new Event('focus'))),
+      ]);
+      assert.deepEqual(request.postDataJSON(),{projectId});
+      await page.locator('[aria-label="Pinterest"][aria-busy="true"]').waitFor();
+      assert.equal(await page.getByRole('checkbox').count(),0);
+      assert.equal(await button('Selecionados (2)').count(),0);
+      const same={...status(),curation:true};
+      if(action==='falhar ao verificar o acesso')refresh.resolve({status:503,json:{}});
+      else if(action==='encerrar em outra aba')refresh.resolve({json:{available:true,connected:false}});
+      else if(action==='reconectar em outra aba')refresh.resolve({json:{...same,sessionId:'00000000-0000-4000-8000-000000000005'}});
+      else refresh.resolve({json:same});
+      await page.locator('[aria-label="Pinterest"][aria-busy="false"]').waitFor();
+      pending.resolve({json:{references:[pin('8')],checked:4,partial:false}});
+      assert.equal(await query.response(),null,'a consulta antiga deve ser abortada');
+      if(action==='falhar ao verificar o acesso') {
+        await page.getByRole('alert').filter({hasText:/confirmar o estado da conexão/}).waitFor();
+        revalidate=false;
+        await button('Atualizar conexão').click();
+        await button('Selecionados (0)').waitFor();
+      } else if(action==='encerrar em outra aba') {
+        await button('Conectar Pinterest').waitFor();
+        assert.equal(await button('Selecionados (2)').count(),0);
+      } else if(action==='reconectar em outra aba') {
+        await button('Selecionados (0)').click();
+        await button('Selecionados (0)').click();
+        assert.equal(await page.getByRole('searchbox',{name:/Corrida/}).count(),0);
+      } else {
+        await button('Selecionados (2)').waitFor();
+        await page.getByRole('searchbox',{name:/Corrida/}).waitFor();
+        assert.deepEqual(await page.locator('.reference-results h3').allTextContents(),['Pin 7','Pin 2','Pin 9']);
+        assert.ok(await check('7').isChecked());
+        assert.ok(await check('9').isChecked());
+      }
+      assert.equal(await page.getByRole('checkbox').count(),action==='cancelar'?3:0);
+      assert.equal(await check('8').count(),0);
+      assert.equal(calls.filter(([op])=>op==='curate').length,1);
+    } finally {
+      pending.resolve({json:{references:[],checked:0,partial:false}});
+      refresh.resolve({json:{available:true,connected:false}});
+    }
+  });
+}
 
 test('cancelar a curadoria impede que uma resposta tardia recomponha a lista',options,async t=>{
   let complete;
