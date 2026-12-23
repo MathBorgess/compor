@@ -30,7 +30,7 @@ function fixture(reply,library=small) {
     const body=JSON.parse(init.body);
     assert.doesNotMatch(init.body,/provider-token|not-sent|https:|Nike|Pin do Pinterest/i);
     batches.push(body);
-    return reply(body);
+    return reply(body,init.headers);
   });
   return {calls,batches,run:(input={},signal=new AbortController().signal)=>curator(library,'provider-token',{query:'Nike',...input},signal)};
 }
@@ -123,6 +123,27 @@ test('abstenção difere de erro de infraestrutura, lote inválido ou resposta d
   for(const conf of [{},{PINTEREST_CLIP_TOKEN:'short'},{...env,PINTEREST_CLIP_PORT:'1234@evil.test'},{...env,PINTEREST_CLIP_PORT:'65536'}]){
     assert.equal(createPinterestCurator(conf),null);
   }
+});
+
+test('o prazo do CLIP começa antes da leitura das pastas e preserva tempo para responder',async t=>{
+  const start=1_800_000_000_000;
+  t.mock.timers.enable({apis:['Date'],now:start});
+  const {run,batches}=fixture((_,headers)=>{
+    assert.equal(headers['x-compor-deadline-ms'],String(start+20_000));
+    const scores=colors.map(()=>0.31);
+    return Response.json({scores,cues:cues(scores),affinity:[1,0.1,0.2,0.3]});
+  },{...small,boards:async()=>{t.mock.timers.tick(4500);return folders('1');}});
+  assert.equal((await run({anchors:['1']})).checked,4);
+  assert.equal(batches.length,1);
+});
+
+test('uma leitura que esgota o prazo do CLIP não envia as prévias para a fila',async t=>{
+  t.mock.timers.enable({apis:['Date'],now:1_800_000_000_000});
+  const {run,batches}=fixture(()=>assert.fail(),{
+    ...small,pins:async()=>{t.mock.timers.tick(20_000);return page(1,2);},
+  });
+  await assert.rejects(run({anchors:['1']}));
+  assert.equal(batches.length,0);
 });
 
 test('cancelamento interrompe a leitura e evita o envio ao classificador',async()=>{

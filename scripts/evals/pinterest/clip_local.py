@@ -46,6 +46,8 @@ class Clip:
         options = ort.SessionOptions()
         options.intra_op_num_threads = 2
         options.inter_op_num_threads = 1
+        # Yield idle threads to other CPU work between operators, especially under contention.
+        options.add_session_config_entry('session.intra_op.allow_spinning', '0')
         self.text, self.visual = [
             ort.InferenceSession(str(root / 'onnx' / f'{part}_model_quantized.onnx'),
                                  options, providers=['CPUExecutionProvider'])

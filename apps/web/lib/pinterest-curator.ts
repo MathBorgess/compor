@@ -6,6 +6,7 @@ import {visualCues, visualIntent} from './pinterest-intent.ts';
 type Library = Pick<ReturnType<typeof createPinterestApi>, 'boards' | 'pins'>;
 type Selection = {query:string; boardId?:string; anchors?:string[]};
 const maxImages = 32, maxPages = 4, maxPreviewBytes = 512 * 1024;
+const curationMs = 21_000, responseReserveMs = 1_000;
 const score = z.number().min(-1.00001).max(1.00001);
 const matchFloor = 0.22; // Exploratory cutoff for the pinned CLIP weights, not a probability.
 const requestOptions = {credentials:'omit', redirect:'error', cache:'no-store'} as const;
@@ -95,11 +96,13 @@ async function loadPreviews(pins:PinterestPin[], fetchApi:typeof fetch, signal:A
 
 async function rank(
   endpoint:string, secret:string, fetchApi:typeof fetch, signal:AbortSignal,
-  images:string[], intent:string, anchors?:number[],
+  deadlineMs:number, images:string[], intent:string, anchors?:number[],
 ) {
+  if (Date.now() >= deadlineMs) throw Error();
   const response = await fetchApi(endpoint, {
     ...requestOptions, method:'POST', signal,
-    headers:{'content-type':'application/json', authorization:'Bearer ' + secret},
+    headers:{'content-type':'application/json', authorization:'Bearer ' + secret,
+      'x-compor-deadline-ms':String(deadlineMs)},
     body:JSON.stringify({intent, images, anchors, cues:visualCues.map(cue => cue.prompt)}),
   });
   if (response.status === 422 && anchors) throw new SelectionChanged();
@@ -126,7 +129,9 @@ export function createPinterestCurator(env:NodeJS.ProcessEnv, fetchApi:typeof fe
   const endpoint = 'http://127.0.0.1:' + port + '/rank';
   return async (api:Library, token:string, input:Selection, requestSignal:AbortSignal) => {
     const cancel = new AbortController();
-    const signal = AbortSignal.any([cancel.signal, requestSignal, AbortSignal.timeout(21000)]);
+    // Both processes share the host clock. Count Pinterest reads and the worker queue only once.
+    const deadlineMs = Date.now() + curationMs - responseReserveMs;
+    const signal = AbortSignal.any([cancel.signal, requestSignal, AbortSignal.timeout(curationMs)]);
     try {
       const {items, partial} = await candidates(api, token, input.boardId, signal);
       const loaded = await loadPreviews(items, fetchApi, signal);
@@ -135,7 +140,8 @@ export function createPinterestCurator(env:NodeJS.ProcessEnv, fetchApi:typeof fe
       if (items.length && !loaded.length) throw Error();
       if (!loaded.length) return {references:[], checked:0, partial};
       signal.throwIfAborted();
-      const results = await rank(endpoint, secret, fetchApi, signal, loaded.map(p => p.image), visualIntent(input.query), anchors);
+      const results = await rank(endpoint, secret, fetchApi, signal, deadlineMs,
+        loaded.map(p => p.image), visualIntent(input.query), anchors);
       signal.throwIfAborted();
       const valid = results.filter(item => item !== null);
       if (!valid.length) throw Error();

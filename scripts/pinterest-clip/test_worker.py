@@ -141,6 +141,86 @@ class WorkerTests(unittest.TestCase):
         self.assertEqual(self.model.images, before_timeout)
         self.assertEqual(self.post(), {'scores': [1, -0.25]})
 
+    def test_slow_refinement_uses_the_remaining_request_budget(self):
+        # 24 images at 400 ms each took longer than the old independent 8 s timer.
+        now = 0
+        image = self.model.image
+
+        def slow(data):
+            nonlocal now
+            now += 0.4
+            return image(data)
+
+        headers = {**HEADERS, 'X-Compor-Deadline-Ms': '1800000015000'}
+        body = {**BASE, 'images': BASE['images'] * 12, 'anchors': [0],
+                'cues': [f'cue {i}' for i in range(10)]}
+        with patch('worker.monotonic', lambda: now), patch('time.time_ns', return_value=1800000000000000000), \
+                patch.object(self.model, 'image', slow):
+            result = self.post(body, headers)
+        self.assertEqual(result['scores'], [1, -0.25] * 12)
+        self.assertEqual(result['affinity'], [1, -0.25] * 12)
+        self.assertEqual([len(row) for row in result['cues']], [10] * 24)
+        self.assertEqual((self.model.images, self.model.texts), (24, 11))
+
+    def test_queue_time_is_deducted_before_starting_the_next_batch(self):
+        # Hold the first inference until a second client has sent its entire request.
+        entered, release = threading.Event(), threading.Event()
+        first, second = (HTTPConnection(*self.address, timeout=5) for _ in range(2))
+        self.addCleanup(first.close)
+        self.addCleanup(second.close)
+        now = 0
+        image = self.model.image
+
+        def slow(data):
+            nonlocal now
+            if not entered.is_set():
+                entered.set()
+                if not release.wait(5):
+                    raise TimeoutError()
+                now += 9
+            else:
+                now += 0.4
+            return image(data)
+
+        headers = {**HEADERS, 'X-Compor-Deadline-Ms': '1800000010000'}
+        with patch('worker.monotonic', lambda: now), patch.object(self.model, 'image', slow), \
+                patch('time.time_ns', lambda: 1800000000000000000 + round(now * 1e9)):
+            first.request('POST', '/rank', json.dumps({**BASE, 'images': ['YQ==']}), headers)
+            try:
+                self.assertTrue(entered.wait(5))
+                second.request('POST', '/rank', json.dumps({**BASE, 'images': BASE['images'] * 5}), headers)
+            finally:
+                release.set()
+            with first.getresponse() as response:
+                self.assertEqual(response.status, 200)
+            with second.getresponse() as response:
+                self.assertEqual(response.status, 503)
+        # The second call had one second left and stopped after three 400 ms images.
+        self.assertEqual((self.model.images, self.model.texts), (4, 1))
+
+    def test_expired_work_does_not_block_the_next_call(self):
+        headers = {**HEADERS, 'X-Compor-Deadline-Ms': '1800000001000'}
+        with patch('time.time_ns', return_value=1800000001000000000):
+            self.post(headers=headers, status=503)
+        self.assertEqual((self.model.images, self.model.texts), (0, 0))
+        self.assertEqual(self.post(), {'scores': [1, -0.25]})
+
+    def test_deadline_is_bounded_and_checked_between_prompts(self):
+        headers = {**HEADERS, 'X-Compor-Deadline-Ms': '9999999999999'}
+        now = 0
+        encode = self.model.encode
+
+        def slow(phrase):
+            nonlocal now
+            now += 21
+            return encode(phrase)
+
+        with patch('worker.monotonic', lambda: now), patch.object(self.model, 'encode', slow):
+            self.post({**BASE, 'cues': ['one', 'two']}, headers, status=503)
+        self.assertEqual(self.model.texts, 1)
+        for value in ('', '-1', 'nan', '12345678901234', '1, 2'):
+            self.post(headers={**HEADERS, 'X-Compor-Deadline-Ms': value}, status=400)
+
     @unittest.skipUnless(os.getenv('CLIP_TEST_MODEL_DIRECTORY'), 'requires preverified local weights')
     def test_real_clip_scores_synthetic_shapes_and_skips_corrupt_image(self):
         from control import fixture

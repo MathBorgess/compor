@@ -26,6 +26,10 @@ const carousel = spawnSync(process.execPath, ['--test', 'scripts/evals/carrossel
 if (carousel.error) throw carousel.error;
 if (carousel.status !== 0) process.exit(carousel.status ?? 1);
 
-const python = spawnSync(process.platform === 'win32' ? 'python' : 'python3', ['-B', '-m', 'unittest', 'discover', '-s', 'scripts', '-p', 'test_*.py'], { cwd: root, stdio: 'inherit' });
-if (python.error) throw python.error;
-process.exitCode = python.status ?? 1;
+// unittest discovery skips the hyphenated worker directory. Its HTTP tests need no weights.
+for (const directory of ['scripts', 'scripts/pinterest-clip']) {
+  const python = spawnSync(process.platform === 'win32' ? 'python' : 'python3',
+    ['-B', '-m', 'unittest', 'discover', '-s', directory, '-p', 'test_*.py'], { cwd: root, stdio: 'inherit' });
+  if (python.error) throw python.error;
+  if (python.status !== 0) process.exit(python.status ?? 1);
+}

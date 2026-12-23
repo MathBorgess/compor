@@ -50,7 +50,7 @@ async function localStack(t) {
   return {origin, key:status.ANON_KEY};
 }
 
-function transport(t, local) {
+function transport(t, local, currentStep) {
   const original = globalThis.fetch;
   const calls = [];
   if (!withClip) delete process.env.PINTEREST_CLIP_TOKEN;
@@ -66,7 +66,17 @@ function transport(t, local) {
     }
     if (withClip && url.href==='http://127.0.0.1:'+(process.env.PINTEREST_CLIP_PORT??'8787')+'/rank') {
       assert.equal(init.redirect,'error');
-      return original(url,init);
+      const step = currentStep();
+      const started = performance.now();
+      let status;
+      try {
+        const response = await original(url,init);
+        status = response.status;
+        return response;
+      } finally {
+        const outcome = status ? 'HTTP ' + status : init.signal?.aborted ? 'abortado' : 'falha de transporte';
+        t.diagnostic(`CLIP /rank · ${step} · ${outcome} · ${Math.round(performance.now() - started)} ms`);
+      }
     }
     if (withClip && url.origin==='https://i.pinimg.com') {
       const i = Number(url.pathname.match(/\/(\d+)\.png$/)?.[1]);
@@ -150,7 +160,8 @@ async function openLibrary(page, origin, projectId) {
 test('Pinterest · dois logins e projetos Supabase locais, Pages e seletor reais, provedor simulado',
   {skip:!enabled, timeout:60000}, async t => {
     const local = await localStack(t);
-    const calls = transport(t, local);
+    let step = 'busca';
+    const calls = transport(t, local, () => step);
     const origin = await studio(t);
     const browser = await chromium.launch({
       executablePath:process.env.BROWSER_EXECUTABLE_PATH, headless:true,
@@ -200,6 +211,7 @@ test('Pinterest · dois logins e projetos Supabase locais, Pages e seletor reais
       assert.equal(await page.getByRole('checkbox').first().getAttribute('aria-label'),'Selecionar pin: Forma 0');
       await page.getByText('24 imagens analisadas',{exact:true}).waitFor();
       await choice.check();
+      step = 'refinamento';
       const [response] = await Promise.all([
         page.waitForResponse(r=>r.url()===origin+api+'curate'),
         button('Mais como estes').click(),
@@ -211,6 +223,7 @@ test('Pinterest · dois logins e projetos Supabase locais, Pages e seletor reais
       assert.ok(await page.getByRole('checkbox').count()>0);
       await button('Selecionados (1)').click();
       assert.ok(await choice.isChecked());
+      step = 'abstenção';
       await search.fill('Quero criar um post sobre submarino');
       await search.press('Enter');
       await page.getByText('Nenhuma correspondência nesta amostra.').waitFor();

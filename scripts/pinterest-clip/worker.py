@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import re
 import sys
+import time
 from time import monotonic
 import warnings
 
@@ -19,6 +20,7 @@ from clip_local import Clip
 MAX_BODY = 16 * 1024 * 1024
 MAX_IMAGE = 512 * 1024
 MAX_BASE64 = 4 * ((MAX_IMAGE + 2) // 3)
+MAX_RANK_MS = 20_000  # The 21 s studio operation reserves its final second for the response.
 
 
 def text(value, limit):
@@ -83,7 +85,11 @@ def encode_batch(model, batch, deadline):
 def rank(model, batch, deadline):
     images, anchors = encode_batch(model, batch, deadline)
     prompts = [batch['intent'], *batch.get('cues', [])]
-    vectors = {s: model.encode(s) for s in dict.fromkeys(prompts)}
+    vectors = {}
+    for prompt in dict.fromkeys(prompts):
+        if monotonic() >= deadline:
+            raise TimeoutError()
+        vectors[prompt] = model.encode(prompt)
     result = {'scores': []}
     if 'cues' in batch:
         result['cues'] = []
@@ -138,7 +144,18 @@ class RankHandler(BaseHTTPRequestHandler):
         size = int(lengths[0])
         if size > MAX_BODY:
             return self.send_error(413)
-        deadline = monotonic() + 8
+        # An absolute deadline includes time spent waiting behind another request.
+        # Convert once to a bounded monotonic clock. Old clients had a local 8 s limit.
+        started = monotonic()
+        deadlines = self.headers.get_all('X-Compor-Deadline-Ms', [])
+        budget_ms = 8_000
+        if deadlines:
+            if len(deadlines) != 1 or not re.fullmatch(r'[0-9]{13}', deadlines[0]):
+                return self.send_error(400)
+            budget_ms = min(MAX_RANK_MS, int(deadlines[0]) - time.time_ns() // 1_000_000)
+            if budget_ms <= 0:
+                return self.send_error(503)
+        deadline = started + budget_ms / 1000
         try:
             data = self.rfile.read(size)
             if len(data) != size:
