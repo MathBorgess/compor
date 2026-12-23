@@ -1,6 +1,6 @@
 import {postNameText} from './post-catalog';
 import * as z from './schema.ts';
-import { pinOriginSchema } from './reference-exploration-contract.ts';
+import { pinOriginSchema } from './pin-urls.ts';
 import { boardSlugSchema } from './phoenix/catalog.ts';
 import { carouselMatchesFrames, carouselPlanSchema, carouselRenderSchema } from './studio-carousel-contract.ts';
 

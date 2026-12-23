@@ -232,7 +232,9 @@ export function renderFirstPostComposer({
     }catch{if(isStudioActive())setNotice('Não foi possível recuperar a arte desta tentativa.');}
   }
   const composerIssue:FirstPostComposerProps['issue']=
-    pendingCatalog||unlinkedReference?{
+    unlinkedReference?.source&&'originUrl' in unlinkedReference.source?{
+      title:'Pin antigo',description:'Retire o pin dos materiais para continuar com o rascunho.',
+    }:pendingCatalog||unlinkedReference?{
       title:creatingPost?'Salvando post…':'Salvamento a confirmar',
       description:'Seu pedido e suas escolhas continuam no mesmo rascunho.',
       inReferences:true,
@@ -262,9 +264,11 @@ export function renderFirstPostComposer({
       description:originHold?[originHold.projectTitle,originHold.postTitle].filter(Boolean).join(' · '):otherPostOrigin?s.posts[otherPostOrigin]?.name:undefined,
       action:{label:originDestination.pieceId?'Abrir tentativa':'Abrir projeto de origem',kind:'secondary',href:`/projetos/${originDestination.projectId}${originDestination.pieceId?`/posts/${originDestination.pieceId}`:''}`,onClick:()=>{void openAttempt(originDestination);}},
     }:undefined;
+  const hasHistory=conversationMessages(s,draft.pieceId).length>0;
+  const catalogOnly=!composerRecord&&!draft.baseVersion&&!draft.dirty&&!hasHistory;
   return <FirstPostComposer
     key={draft.pieceId}
-    heading={ownAttempt?postTitle:postIds(s).length===1?'Crie seu primeiro post':'Novo post'}
+    heading={ownAttempt||hasHistory||catalogOnly?postTitle:postIds(s).length===1?'Crie seu primeiro post':'Novo post'}
     status={composerIssue?undefined:reviewPlan?'Plano pronto para revisão':composerRecord?.prepared===false?'Rascunho neste navegador':'Em criação'}
     postName={composerRecord?.composer?composerRecord.name:postTitle}
     onPostNameChange={!pendingCatalog&&composerRecord?.prepared===false?name=>{if(postNameText.safeParse(name).success)changePreparation({name});}:undefined}
@@ -279,8 +283,9 @@ export function renderFirstPostComposer({
     issue={composerIssue}
     question={dateChoices&&!composerIssue?{prompt:'Qual dia vai na arte?',choices:dateChoices.map(day=>({label:day,onClick:()=>{void generateFromComposer(day);}}))}:undefined}
     referenceSelectionPending={Boolean(unlinkedReference)}
-    chatDetails={ownAttempt||composerNotice?.recover||conversationMessages(s,draft.pieceId).length?<div className="guided-conversation" ref={setComposerChatTarget}/>:undefined}
-    chatOpen={composer.adjusting===draft.pieceId}
+    chatDetails={ownAttempt||composerNotice?.recover||hasHistory?<div className="guided-conversation" ref={setComposerChatTarget}/>:undefined}
+    chatKey={`compor-chat-open:${s.userId}:${projectId}:${draft.pieceId}`}
+    chatOpen={composer.adjusting===draft.pieceId} onChatClose={()=>composer.setAdjusting(null)}
     message={composerContext.message} onMessageChange={updateComposerMessage}
     offer={s.brief.offer} onOfferChange={offer=>{if(postRequestTextIsValid(offer))local.change(state=>updateBrief(state,{offer}));}}
     audience={s.brief.audience} onAudienceChange={audience=>{if(postRequestTextIsValid(audience))local.change(state=>updateBrief(state,{audience}));}}
@@ -304,7 +309,7 @@ export function renderFirstPostComposer({
       {!canUseProjectAI&&<button type="button" className="studio-button-secondary" onClick={()=>setSettings('ai')}>Escolher IA</button>}
       {!ownAttempt&&<button type="button" className="studio-button-secondary studio-button-quiet" disabled={composerBusy} onClick={manualComposer}>{composerNotice?.recover?'Abrir conversa':'Abrir no editor'}</button>}
     </>}
-    notice={composerNotice?.message??(!canGenerateFirstPost&&notice?notice:undefined)}
+    notice={composerNotice?.message??(!canGenerateFirstPost&&notice?notice:catalogOnly?'Sem histórico local. Para retomar a conversa, abra este post no navegador em que começou.':undefined)}
     previewStatus={!attempt.recovery.blocker&&(following||ownAttempt&&attemptRunning)?progress:undefined}
     plan={hasPlan?draft.content.frames:undefined} cover={cover}
     details={<ReviewDisclosureBadge compact />}

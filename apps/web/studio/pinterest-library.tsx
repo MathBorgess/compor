@@ -2,7 +2,7 @@
 
 import {useEffect, useRef, useState} from 'react';
 import * as z from '../lib/schema';
-import {pinOriginSchema, pinPreviewSchema} from '../lib/reference-exploration-contract';
+import {pinOriginSchema, pinPreviewSchema} from '../lib/pin-urls';
 import ReferencePreview from './reference-preview';
 
 const statusSchema = z.union([

@@ -41,8 +41,8 @@ test('o catálogo mantém a ordem, os desempates, os nomes e os estados dos cart
     {id:'preparing',name:'Preparação',pending:false,status:'draft',statusLabel:'Preparação em andamento',thumbVersion:1,prepared:false},
     {id:'saved',name:'Primeiro empate',pending:false,status:'saved',statusLabel:'Salvo · v3 (3 versões salvas)',thumbVersion:3,prepared:true},
     {id:'approved',name:'Pronto',pending:false,status:'approved',statusLabel:'★ Pronto para postar',thumbVersion:3,prepared:true},
-    {id:'remote',name:'Nome do servidor',pending:false,status:'draft',statusLabel:'Em criação neste navegador',thumbVersion:0,prepared:true},
-    {id:'unnamed',name:'Post 7',pending:false,status:'draft',statusLabel:'Em criação neste navegador',thumbVersion:0,prepared:true},
+    {id:'remote',name:'Nome do servidor',pending:false,status:'draft',statusLabel:'Sem versão salva',thumbVersion:0,prepared:true},
+    {id:'unnamed',name:'Post 7',pending:false,status:'draft',statusLabel:'Sem versão salva',thumbVersion:0,prepared:true},
   ]);
   assert.deepEqual(previews,[['selected',2],['fallback',4],['saved',3],['approved',3],['remote',0],['unnamed',0]]);
 });

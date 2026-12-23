@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { visualInputDigest } from '@compor/agents-api/visual-input';
 import {
   skip, userId, projectId, projectBId, imageAssetId, requestText, uploadName, reply, caption, pin,
   origin, fixture, button, editor, field, input, format, createCalls, createProject, openPinSelection,
@@ -169,6 +170,35 @@ for (const variant of [
   assert.equal(catalog.calls.filter(call => call.method === 'POST').length, 1);
 });
 
+for (const width of [1440, 390]) test(`retoma o post e a conversa aberta ou recolhida a ${width}px`, { skip, timeout: 60000 }, async t => {
+  const { page, catalog, chats } = await fixture(t, { width, height: 844 });
+  await createProject(page, 'Oficina Aberta');
+  await input(page).fill(requestText);
+  await button(editor(page), 'Gerar post').click();
+  const message = editor(page).getByText(reply, { exact: true });
+  await message.waitFor({ state: 'attached' });
+  const postPath = `/projetos/${projectId}/posts/${chats[0].context.pieceId}`;
+
+  async function checkPost(open) {
+    await page.waitForURL(url => url.pathname === postPath);
+    await message.waitFor({ state: open ? 'visible' : 'attached' });
+    assert.equal(await input(page).inputValue(), requestText);
+    assert.equal(await message.isVisible(), open, 'a conversa conserva a escolha de exibição deste post');
+    assert.equal(createCalls(catalog).length, 1);
+    assert.equal(chats.length, 1);
+  }
+
+  for (const open of [true, false]) {
+    await editor(page).getByText('Ver conversa', { exact: true }).click();
+    await checkPost(open);
+    await button(page, 'Todos os projetos').click();
+    await button(page, 'Oficina Aberta Abrir projeto').click();
+    await checkPost(open);
+    await page.reload();
+    await checkPost(open);
+  }
+});
+
 test('gerar direto preserva o mesmo post após recarregar e envia uma vez sem referências', { skip, timeout: 90000 }, async t => {
   const { page, catalog, chats, referenceCalls } = await fixture(t, { width: 390, height: 844 });
   await page.getByLabel('Nome do projeto', { exact: true }).fill('Projeto de encadernação');
@@ -223,6 +253,111 @@ async function storedDraftId(page, projectId, text) {
   }), { projectId, text });
   return read.jsonValue();
 }
+
+// O seletor antigo guardava os bytes antes de confirmar o post e só depois vinculava o pin.
+async function restoreLegacyPin(page, pixels, pieceId, linked) {
+  await page.evaluate(({ scope, pieceId, pin, bytes, linked }) => new Promise((resolve, reject) => {
+    const open = indexedDB.open('compor-studio-v1');
+    open.onerror = () => reject(open.error);
+    open.onsuccess = () => {
+      const db = open.result;
+      const tx = db.transaction(['states', 'references', 'imageUsage'], 'readwrite');
+      tx.oncomplete = () => { db.close(); resolve(); };
+      tx.onabort = () => { db.close(); reject(tx.error); };
+      const states = tx.objectStore('states');
+      const request = states.get(scope);
+      request.onsuccess = () => {
+        const { state } = request.result;
+        const post = state.posts[pieceId];
+        const id = crypto.randomUUID(), key = JSON.stringify([scope, id]);
+        const file = new File([Uint8Array.from(bytes)], 'pin.png', { type: 'image/png' });
+        const metadata = { id, name: file.name, mime: file.type, size: file.size, width: 32, height: 40,
+          source: { originUrl: pin.originUrl, title: pin.title, board: 'behance/typography' } };
+        tx.objectStore('references').add({ key, scope, metadata, file });
+        tx.objectStore('imageUsage').add({ store: 'references', key, scope, size: file.size });
+        if (linked) {
+          post.prepared = true;
+          state.references.push(metadata);
+          post.referenceIds.push(id);
+          state.direction.criteria.push({id:crypto.randomUUID(),viewpoint:'creator',dimension:'visual',statement:'Contraste',
+            example:{description:'Aproxima',referenceId:id},counterexample:{description:'Afasta',referenceId:null},
+            provenance:'hypothesis',source:'',tension:''});
+        } else post.composer.pendingReference = metadata;
+        state.revision++;
+        states.put({ scope, state });
+      };
+    };
+  }), { scope: JSON.stringify([userId, projectId]), pieceId, pin, bytes: [...pixels], linked });
+}
+
+for (const linked of [false, true]) test(
+  `pin legado ${linked ? 'vinculado apenas no navegador com autoridade ativa' : 'pendente'} pode ser retirado ao reabrir o projeto`,
+  { skip, timeout: 60000 }, async t => {
+    const { page, catalog, chats, referenceCalls, pixels } = await fixture(t, { width: 1440, height: 960 }, { withPin: true });
+    await createProject(page, 'Oficina Aberta');
+    await input(page).fill(requestText);
+    const pieceId = await storedDraftId(page, projectId, requestText);
+    const writes = [];
+    const snapshots = new Map();
+    if (linked) {
+      const name = await field(page, 'Nome do post').inputValue();
+      catalog.records.set(`${projectId}:${pieceId}`, { projectId, pieceId, name, deleted: false });
+      // Simula a ativação da autoridade entre a sessão antiga e a retomada neste navegador.
+      await page.route(url => url.origin === origin && url.pathname.startsWith('/projetos/'), async route => {
+        const response = await route.fetch();
+        const body = (await response.text()).replace(/"(referenceAuthorityEnabled|selectedVisualsAvailable|selectedVisualsRequired)":false/g, '"$1":true');
+        return route.fulfill({ response, body });
+      });
+      await page.route('**/api/studio/reference-authority/selection', route => {
+        const body = route.request().postDataJSON();
+        if (body.op === 'read') return route.fulfill({ json: { status: 'ready', revision: 0,
+          state: { version: 1, references: [], projectReferenceIds: [], posts: [] } } });
+        writes.push(body);
+        return route.fulfill({ status: 410, json: { error: 'pinterest_disconnected_retired' } });
+      });
+      await page.route('**/api/studio/reference-authority/snapshot', route => {
+        const body = route.request().postDataJSON();
+        if (body.op === 'read') {
+          const snapshot = snapshots.get(body.requestId);
+          return route.fulfill({ json: snapshot ? { status: 'found', snapshot } : { status: 'absent' } });
+        }
+        const { requestId, projectId, conversationId, batchId, purpose, selectionRevision, visualInput, consentId = null } = body;
+        const snapshot = { requestId, projectId, conversationId, batchId, purpose, selectionRevision,
+          manifestDigest: visualInputDigest(visualInput), consentId };
+        snapshots.set(requestId, snapshot);
+        return route.fulfill({ json: { status: 'created', snapshot } });
+      });
+    }
+    await restoreLegacyPin(page, pixels, pieceId, linked);
+    const observed = linked && page.waitForResponse('**/api/studio/reference-authority/selection');
+    await page.reload();
+    if (observed) await observed;
+    const remove = button(editor(page), `Retirar ${pin.title}`);
+    const generate = button(editor(page), 'Gerar post');
+    await remove.waitFor();
+    assert.equal(await generate.and(page.locator(':enabled')).count(), 0);
+    await remove.click();
+    await remove.waitFor({ state: 'detached' });
+    await generate.and(page.locator(':enabled')).waitFor();
+    await page.reload();
+    await generate.and(page.locator(':enabled')).waitFor();
+    assert.equal(await remove.count(), 0);
+    assert.equal(await input(page).inputValue(), requestText);
+    assert.equal(await storedDraftId(page, projectId, requestText), pieceId);
+    assert.deepEqual([createCalls(catalog), chats, referenceCalls, writes], [[], [], [], []]);
+    assert.equal(snapshots.size, 0);
+    await generate.click();
+    await page.getByText(reply, { exact: true }).waitFor({ state: 'attached' });
+    assert.equal(chats.length, 1);
+    assert.equal(chats[0].context.pieceId, pieceId);
+    assert.deepEqual(chats[0].context.references, []);
+    assert.deepEqual([referenceCalls, writes], [[], []]);
+    assert.equal(createCalls(catalog).length, linked ? 0 : 1);
+    if (linked) {
+      assert.deepEqual(chats[0].visualInput.entries, []);
+      assert.equal(snapshots.get(chats[0].requestId)?.manifestDigest, visualInputDigest(chats[0].visualInput));
+    } else assert.deepEqual(chats[0].referenceImages, []);
+  });
 
 test('Enter na contagem de lâminas ou fotos confirma sem gerar o post', { skip, timeout: 90000 }, async t => {
   const { page, chats } = await fixture(t, { width: 1440, height: 960 });

@@ -10,10 +10,14 @@ const post=z.strictObject({pieceId:id,referenceIds:z.array(id).check(z.maxLength
 export const referenceSelectionWriteSchema=z.strictObject({version:z.literal(1),references:z.array(entry).check(z.maxLength(500)),projectReferenceIds:z.array(id).check(z.maxLength(20)),posts:z.array(post).check(z.maxLength(500))});
 
 /** Provenance absent from the local state remains unknown and is never backfilled. */
-export function referenceSelectionProjection(state:StudioState):ReferenceAuthorityWrite {
+export function referenceSelectionProjection(state:StudioState,baseline?:ReferenceAuthorityWrite):ReferenceAuthorityWrite {
+ // Unselected pins kept only by a criterion must never become new server entries.
+ // A previously mirrored ID still participates in exact comparison and receipt recovery.
+ const selected=new Set([...state.projectReferenceIds,...Object.values(state.posts).filter(post=>!post.deleted).flatMap(post=>post.referenceIds)]);
  const references:ReferenceAuthorityWrite['references']=[];
  for(const reference of state.references){
   const source=reference.source;if(!source)continue;
+  if('originUrl' in source&&!selected.has(reference.id)&&!baseline?.references.some(item=>item.id===reference.id.toLowerCase()))continue;
   if('originUrl' in source)references.push({id:reference.id.toLowerCase(),inputOrigin:'external',source:{originUrl:source.originUrl,board:source.board}});
   else if(source.kind==='generated')references.push({id:reference.id.toLowerCase(),inputOrigin:'generated',source:{projectId:source.projectId.toLowerCase(),imageId:source.imageId.toLowerCase()}});
   else references.push({id:reference.id.toLowerCase(),inputOrigin:'local-upload',source:null});

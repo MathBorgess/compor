@@ -40,7 +40,7 @@ export function projectPostItems(state:StudioState,versions:PieceVersion[],posts
     const pending=pendingIds.has(id);
     const prepared=state.posts[id]?.prepared!==false,version=current?.baseVersion??last?.version??0;
     const status=prepared?postVersionStatus(current??last,hasPreview(id,version)):'draft';
-    const statusLabel=!prepared?'Preparação em andamento':status==='approved'?'★ Pronto para postar':status==='saved'?`Salvo · v${version} (${savedCount} ${savedCount===1?'versão salva':'versões salvas'})`:'Em criação neste navegador';
+    const statusLabel=!prepared?'Preparação em andamento':status==='approved'?'★ Pronto para postar':status==='saved'?`Salvo · v${version} (${savedCount} ${savedCount===1?'versão salva':'versões salvas'})`:!current&&!last?'Sem versão salva':'Em criação neste navegador';
     return {id,name,pending,status,statusLabel,thumbVersion:version,prepared};
   });
 }

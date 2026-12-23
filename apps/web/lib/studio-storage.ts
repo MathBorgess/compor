@@ -180,7 +180,7 @@ export function createStudioStorage({indexedDB=globalThis.indexedDB, name='compo
     if(!Number.isSafeInteger(localRevision)||localRevision<0||!Number.isSafeInteger(remoteRevision)||remoteRevision<0)throw new StudioStorageError('studio_storage_invalid');
     return transaction<void>(['states','referenceCommands','referenceSync'],'readwrite',(tx,done,fail)=>{
       const requests=[tx.objectStore('states').get(address),tx.objectStore('referenceCommands').get(address),tx.objectStore('referenceSync').get(address)];
-      afterRequests(requests,()=>{const state=readState(requests[0].result,address),old=requests[2].result===undefined?null:authoritySync.parse(requests[2].result);if(!state||state.revision!==localRevision||requests[1].result!==undefined||JSON.stringify(referenceSelectionProjection(state))!==JSON.stringify(expected)||old&&(old.scope!==address||old.revision!==remoteRevision||JSON.stringify(old.selection)!==JSON.stringify(expected)))throw new StudioStorageError('studio_storage_conflict');tx.objectStore('referenceSync').put({scope:address,revision:remoteRevision,selection:expected});done();},fail);
+      afterRequests(requests,()=>{const state=readState(requests[0].result,address),old=requests[2].result===undefined?null:authoritySync.parse(requests[2].result);if(!state||state.revision!==localRevision||requests[1].result!==undefined||JSON.stringify(referenceSelectionProjection(state,old?.selection))!==JSON.stringify(expected)||old&&(old.scope!==address||old.revision!==remoteRevision||JSON.stringify(old.selection)!==JSON.stringify(expected)))throw new StudioStorageError('studio_storage_conflict');tx.objectStore('referenceSync').put({scope:address,revision:remoteRevision,selection:expected});done();},fail);
     });
   }
   type ReferenceChange={kind:'select';reference:StudioReference;target:string}|{kind:'unselect';id:string;target:string};
@@ -205,7 +205,7 @@ export function createStudioStorage({indexedDB=globalThis.indexedDB, name='compo
       const requests=[tx.objectStore('states').get(address),tx.objectStore('referenceCommands').get(address),tx.objectStore('referenceSync').get(address)];
       afterRequests(requests,()=>{
         const state=readState(requests[0].result,address),synced=requests[2].result===undefined?null:authoritySync.parse(requests[2].result);
-        if(!state||state.revision!==expectedLocalRevision||requests[1].result!==undefined||!synced||synced.scope!==address||synced.revision!==expectedRemoteRevision||JSON.stringify(referenceSelectionProjection(state))!==JSON.stringify(synced.selection))throw new StudioStorageError('studio_storage_conflict');
+        if(!state||state.revision!==expectedLocalRevision||requests[1].result!==undefined||!synced||synced.scope!==address||synced.revision!==expectedRemoteRevision||JSON.stringify(referenceSelectionProjection(state,synced.selection))!==JSON.stringify(synced.selection))throw new StudioStorageError('studio_storage_conflict');
         const apply=(reference?:StudioReference)=>{
           if(change.kind==='unselect'&&!effectiveReferences(state,change.target).some(item=>item.id===change.id))throw new StudioStorageError('studio_storage_invalid');
           const next=change.kind==='select'?selectScopedReference(state,reference!,change.target):unselectScopedReference(state,change.id,change.target);
@@ -231,7 +231,7 @@ export function createStudioStorage({indexedDB=globalThis.indexedDB, name='compo
       afterRequests(requests,()=>{
         const state=readState(requests[0].result,address);
         const parsed=authorityRecord.safeParse(requests[1].result);
-        if(!state||!parsed.success||parsed.data.scope!==address||parsed.data.commandId!==commandId||remoteRevision!==parsed.data.expectedRemoteRevision+1||JSON.stringify(referenceSelectionProjection(state))!==JSON.stringify(parsed.data.selection))throw new StudioStorageError('studio_storage_conflict');
+        if(!state||!parsed.success||parsed.data.scope!==address||parsed.data.commandId!==commandId||remoteRevision!==parsed.data.expectedRemoteRevision+1||JSON.stringify(referenceSelectionProjection(state,parsed.data.selection))!==JSON.stringify(parsed.data.selection))throw new StudioStorageError('studio_storage_conflict');
         tx.objectStore('referenceSync').put({scope:address,revision:remoteRevision,selection:parsed.data.selection});
         tx.objectStore('referenceCommands').delete(address);done();
       },fail);

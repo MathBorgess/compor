@@ -124,5 +124,6 @@ Para entender o código atual, comece pelo [mapa da arquitetura](../architecture
 | [0112](0112-pinterest-conectado-e-busca-isolada.md) | implementação local | Leitura da conta Pinterest e avaliação isolada da busca semântica |
 | [0113](0113-triagem-visual-pinterest.md) | implementação local | Triagem dos pins salvos com CLIP, intenção visual e refinamento por escolha |
 | [0114](0114-prazo-compartilhado-clip.md) | implementação local | Prazo compartilhado entre curadoria de pins, fila e inferência CLIP |
+| [0115](0115-retomada-de-post-e-conversa.md) | implementação local | Distinguir espera, falha e ausência no catálogo e retomar a conversa do post |
 
 Mudanças posteriores não apagam registros anteriores. Registre a parte substituída, sua razão, a fonte da decisão e a evidência disponível. Não promova um status por inferência a partir da existência de código. Em especial, o uso atual da Agents API está documentado no ADR 0016, enquanto o status histórico do ADR 0011 permanece inalterado.

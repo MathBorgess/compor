@@ -1,6 +1,6 @@
 import {z} from 'zod';
 import {pieceContentSchema} from './studio-domain.ts';
-import {pinOriginSchema} from './reference-exploration-contract.ts';
+import {pinOriginSchema} from './pin-urls.ts';
 import {boardSlugSchema} from './phoenix/catalog.ts';
 export interface StoreOptions {url:string;anonKey:string;fetchImpl?:typeof fetch}
 export interface StoreContext {actor:{userId:string};token:string}

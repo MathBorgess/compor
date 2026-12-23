@@ -7,7 +7,9 @@ import {createServer} from 'node:https';
 import {createServer as socketServer,request as httpRequest} from 'node:http';
 import {execFileSync,spawn} from 'node:child_process';
 import {once} from 'node:events';
-import {randomUUID} from 'node:crypto';
+import {createHash,randomUUID} from 'node:crypto';
+import {carouselPlanJson} from '../lib/carousel-plan-json.ts';
+import {carouselPlanFor} from '../lib/studio-carousel-client.ts';
 import {mkdtemp,readFile,readdir,rm,mkdir,writeFile} from 'node:fs/promises';
 import {homedir} from 'node:os';
 import {join} from 'node:path';
@@ -259,8 +261,10 @@ test('Ateliê Maré · Chromium, Supabase local completo e MCP autenticado',{ski
   await t.test('list_piece_versions preserva carrosséis legado e governado',async()=>{
     const frames=[1,2,3].map(position=>({id:randomUUID(),position,role:'Quadro',headline:'Argila',body:'',visualCue:'',assetId:null}));
     const legacy={headline:'Argila',price:'R$ 180',date:'',caption:'Ateliê Maré',captionOrigin:'user',format:'carousel',visualInvariants:'Aro inteiro',frames};
-    const governed={...legacy,carouselPlan:{mode:'editorial_art',tokens:{light:'#FAF0E6'},slides:frames.map(({id})=>({frameId:id,layout:'framed_plate',alt:'Argila'}))},
-      carouselRender:{planSha256:'a'.repeat(64),frames:frames.map(({id})=>({frameId:id,sha256:'b'.repeat(64),alt:'Argila'}))}};
+    const planned={...legacy,carouselPlan:{mode:'editorial_art',tokens:{light:'#FAF0E6'},slides:frames.map(({id})=>({frameId:id,layout:'framed_plate',alt:'Argila'}))}};
+    // GET /api/pieces checks the render against the plan even when opening a different post.
+    const planSha256=createHash('sha256').update(carouselPlanJson(carouselPlanFor(planned))).digest('hex');
+    const governed={...planned,carouselRender:{planSha256,frames:frames.map(({id})=>({frameId:id,sha256:'b'.repeat(64),alt:'Argila'}))}};
     psql(`insert into public.piece_versions(project_id,piece_id,version,content) values ('${projectId}','${pieceId}',1,$seed$${JSON.stringify(legacy)}$seed$),('${projectId}','${pieceId}',2,$seed$${JSON.stringify(governed)}$seed$)`);
     const result=await tool(client,'list_piece_versions',{projectId,pieceId});
     assert.deepEqual(result.structuredContent?.versions?.map(row=>row.content),[legacy,governed]);
@@ -493,6 +497,49 @@ test('Ateliê Maré · Chromium, Supabase local completo e MCP autenticado',{ski
       await writeFile(join(screens,'segunda-aba.png'),nextPng);
       await writeFile(join(screens,'segunda-aba.svg'),nextSvg);
     }
+  });
+  await t.test('o projeto com carrosséis retoma o post do link após falha de leitura e preserva o rascunho',async()=>{
+    const story=await context.newPage();
+    try{
+      const remote=randomUUID(),link=origin+'/projetos/'+projectId+'/posts/'+remote;
+      const created=await context.request.post(origin+'/api/posts',{headers:{origin},data:{projectId,pieceId:remote,name:'Oficina auditada'}});
+      assert.ok(created.ok());
+      const unexpected=[];
+      story.on('request',request=>{
+        const path=new URL(request.url()).pathname;
+        if(request.method()==='POST'&&['/api/posts','/api/studio/chat','/api/images'].includes(path))unexpected.push(path);
+      });
+      let offline=true;
+      await story.route('**/api/pieces?*',route=>offline?route.fulfill({status:503,json:{error:'unavailable'}}):route.continue());
+      const button=name=>story.getByRole('button',{name,exact:true});
+      const text=story.getByRole('textbox',{name:'O que você quer criar?',exact:true});
+      await story.goto(link);
+      await button('Tentar novamente').waitFor();
+      assert.equal(story.url(),link);
+      offline=false;
+      const recovered=story.waitForResponse(response=>new URL(response.url()).pathname==='/api/pieces');
+      await button('Tentar novamente').click();
+      const response=await recovered;
+      assert.equal(response.status(),200);
+      assert.equal((await response.json()).versions.filter(item=>item.piece_id===pieceId).length,2);
+      await text.waitFor();
+      assert.equal(story.url(),link);
+      await story.getByText(/^Sem histórico local/).waitFor();
+      await button('Posts do projeto').click();
+      await button('Criar novo post').click();
+      await text.fill('Rascunho com argila e torno');
+      await story.waitForURL(url=>url.pathname.includes('/posts/')&&url.href!==link);
+      const local=story.url();
+      await button('Todos os projetos').click();
+      await story.getByRole('button',{name:/Ateliê Maré — E2E.*Abrir projeto/}).click();
+      await story.waitForURL(local);
+      assert.equal(await text.inputValue(),'Rascunho com argila e torno');
+      await story.setViewportSize(mobile);
+      await story.reload();
+      assert.equal(await text.inputValue(),'Rascunho com argila e torno');
+      assert.equal(story.url(),local);
+      assert.deepEqual(unexpected,[]);
+    }finally{await story.close();}
   });
   await t.test('troca de conta e revogação do token antigo',async()=>{
     assert.ok((await signOut(context)).ok());

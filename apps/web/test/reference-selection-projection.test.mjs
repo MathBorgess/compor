@@ -10,3 +10,13 @@ test('projeção preserva ordem e exclusão por post sem inferir origem legada',
  const result=await referenceSelectionPublic(value);
  for(const [index,item] of value.references.entries())assert.equal(result.references[index].sourceDigest,createHash('sha256').update(`compor-reference-source-v1\0${JSON.stringify({inputOrigin:item.inputOrigin,source:item.source})}`).digest('hex'));
 });
+
+test('um pin mantido só como exemplo não é inscrito e ainda pode comprovar um recibo antigo',()=>{
+ const pin={id:id(3),source:{originUrl:'https://www.pinterest.com/pin/123/',board:'behance/advertising'}};
+ const state={references:[pin],projectReferenceIds:[pin.id],posts:{}};
+ const previous=referenceSelectionProjection(state);
+ state.projectReferenceIds=[];
+ assert.deepEqual(referenceSelectionProjection(state).references,[]);
+ assert.deepEqual(referenceSelectionProjection(state,previous).references,previous.references);
+ assert.deepEqual(state.references,[pin]);
+});

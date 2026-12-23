@@ -1,5 +1,5 @@
 import * as z from './schema.ts';
-import {pinOriginSchema} from './reference-exploration-contract.ts';
+import {pinOriginSchema} from './pin-urls.ts';
 
 export const PROFILE_PROJECT_PAGE = 25;
 export const PROFILE_SIGNAL_LIMIT = 500;

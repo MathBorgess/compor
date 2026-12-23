@@ -62,7 +62,11 @@ test('a URL acompanha projeto e post, sobrevive à recarga e responde a voltar/a
 
  await page.goto(`${origin}/projetos/${project}/posts/${id(99)}`);
  await button('Criar novo post').waitFor({timeout:5000});
+ await page.waitForURL(origin+projectPath);
  assert.equal(path(),projectPath,'post desconhecido retorna à lista mesmo com outro post salvo aberto');
+ await button('Retomar último post').click();await firstPost.waitFor();
+ await page.waitForURL(origin+postPath);
+ assert.equal(await firstPost.inputValue(),'Inscrições para a live');
  await page.goto(origin+postPath);await firstPost.waitFor();assert.equal(await firstPost.inputValue(),'Inscrições para a live');
 
  await button('Posts do projeto').click();await button('Criar novo post').waitFor();assert.equal(path(),projectPath);
@@ -70,6 +74,7 @@ test('a URL acompanha projeto e post, sobrevive à recarga e responde a voltar/a
  await page.goForward();await button('Criar novo post').waitFor();assert.equal(path(),projectPath,'avançar volta à lista de posts');
 
  await page.goto(`${origin}/projetos/${project}/posts/${id(99)}`);await button('Criar novo post').waitFor();
+ await page.waitForURL(origin+projectPath);
  assert.equal(path(),projectPath,'post desconhecido abre a lista de posts do projeto');
  await page.goto(`${origin}/projetos/${id(98)}`);await page.getByText('Este projeto não está disponível na sua conta.',{exact:true}).waitFor();
  assert.equal(path(),'/','projeto de outra conta ou inexistente volta à lista de projetos');
@@ -78,6 +83,34 @@ test('a URL acompanha projeto e post, sobrevive à recarga e responde a voltar/a
  session.userId=bob;await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
  await button('Mentoria ENEM Abrir projeto').waitFor();assert.equal(path(),'/','outra conta não herda o projeto aberto');
  assert.deepEqual(errors,[]);
+});
+
+test('falha ao consultar posts mantém o endereço até retomar o post pelo catálogo',{timeout:60000},async t=>{
+ const page=await browser.newPage();t.after(()=>page.context().close());
+ await page.context().addCookies([sessionCookie(origin)]);
+ const url=origin+studioPath({projectId:project,pieceId:piece});
+ let offline=true;
+ const writes=[];
+ await page.route('**/auth/session',route=>route.fulfill({json:{state:'connected',userId:alice}}));
+ await page.route('**/api/**',route=>{
+  const request=route.request(),path=new URL(request.url()).pathname;
+  if(path==='/api/projects')return route.fulfill({json:{projects:[{id:project,title:'Oficina',revision:1}]}});
+  if(path==='/api/ai/credential-status')return route.fulfill({json:{defaultAvailable:false}});
+  if(['/api/posts','/api/pieces','/api/studio/chat'].includes(path)&&request.method()!=='GET')writes.push(path);
+  if(path==='/api/pieces'&&!offline)return route.fulfill({json:{versions:[],posts:[{projectId:project,pieceId:piece,name:'Post do catálogo',deleted:false}]}});
+  return route.fulfill({status:503,json:{error:'unavailable'}});
+ });
+ await page.goto(url);
+ const retry=page.getByRole('button',{name:'Tentar novamente',exact:true});
+ await retry.waitFor();
+ assert.equal(page.url(),url);
+ assert.equal(await page.getByText(/ainda não tem posts/).count(),0);
+ offline=false;
+ await retry.click();
+ await page.getByRole('textbox',{name:'O que você quer criar?',exact:true}).waitFor();
+ await page.getByText(/^Sem histórico local/).waitFor();
+ assert.equal(page.url(),url);
+ assert.deepEqual(writes,[]);
 });
 
 test('o histórico preserva o projeto e a URL quando a gravação local falha',{timeout:90000},async t=>{

@@ -132,33 +132,11 @@ function ProjectListCard({project,disabled,deleteDisabled,onOpen,onDelete}:{proj
 }
 const settingsSections=[['context','Contexto'],['ai','IA'],['references','Referências'],['direction','Marca e direção'],['materials','Materiais e versões'],['history','Histórico anterior']] as const;
 
-export default function StudioApp({
-  userId,
-  hasApiKey,
-  canUseAI = hasApiKey,
-  credentialSource = "byok",
-  credentialEpoch = 0,
-  defaultAvailable = false,
-  parallelAvailable = false,
-  selectedVisualsAvailable = false,
-  selectedVisualsRequired = false,
-  referenceAuthorityEnabled = false,
-  carouselRenderAvailable = false,
-  referenceOnboardingEnabled = false,
-  onUseAI,
-  onPauseAI,
-  getApiKey,
-  keyInput,
-  onRemoveKey,
-  initialObjective,
-  recoveryBanner,
-  isAuthenticated,
-  awaitConfirmedIdentity,
-  developerMode = false,
-  accountLabel = "",
-  localAccount = false,
-  onSignOut,
-}: StudioAppProps) {
+const legacyPin = (reference?:StudioReference) => Boolean(reference?.source && 'originUrl' in reference.source);
+
+export default function StudioApp(props:StudioAppProps) {
+  const {userId,initialObjective,recoveryBanner,isAuthenticated,parallelAvailable,selectedVisualsAvailable,
+    referenceOnboardingEnabled=false,accountLabel="",localAccount=false,onSignOut}=props;
   const [projects, setProjects] = useState<Project[]>([]),
     [selected, setSelected] = useState<Project|null>(null),
     [projectName, setProjectName] = useState(""),
@@ -329,14 +307,8 @@ export default function StudioApp({
   if (selected)
     return (
       <ProjectStudio
+        {...props}
         key={`${userId}:${selected.id}`}
-        userId={userId}
-        isAuthenticated={isAuthenticated}
-        awaitConfirmedIdentity={awaitConfirmedIdentity}
-        developerMode={developerMode}
-        accountLabel={accountLabel}
-        localAccount={localAccount}
-        onSignOut={onSignOut}
         project={selected}
         projects={projects}
         onOpenProject={project => {setAttemptNavigation(null);openProject(project);}}
@@ -360,21 +332,6 @@ export default function StudioApp({
         accountOverlays={accountOverlays}
         onRegisterLeaveGuard={registerLeaveGuard}
         openedFromUrl={openedFromUrl}
-        hasApiKey={hasApiKey}
-        canUseAI={canUseAI}
-        credentialSource={credentialSource}
-        credentialEpoch={credentialEpoch}
-        defaultAvailable={defaultAvailable}
-        parallelAvailable={parallelAvailable}
-        selectedVisualsAvailable={selectedVisualsAvailable}
-        selectedVisualsRequired={selectedVisualsRequired}
-        referenceAuthorityEnabled={referenceAuthorityEnabled}
-        carouselRenderAvailable={carouselRenderAvailable}
-        onUseAI={onUseAI}
-        onPauseAI={onPauseAI}
-        getApiKey={getApiKey}
-        keyInput={keyInput}
-        onRemoveKey={onRemoveKey}
         initialObjective=""
         initialPrepare={createdProjectId===selected.id}
         openCollection={createdProjectId===selected.id&&collectionProject===selected.id}
@@ -516,7 +473,7 @@ function ProjectStudio({
   const visualUnavailable=selectedVisualsRequired&&!selectedVisualsAvailable;
   const hasApiKey = credentialActive && projectAIChosen && (credentialSource !== "default" || projectIntent);
   const credentialSeen = useRef(credentialEpoch);
-  const [versionsLoaded, setVersionsLoaded] = useState(false),
+  const [catalog, setCatalog] = useState<'loading'|'ready'|'failed'>('loading'),
     [versions, setVersions] = useState<PieceVersion[]>([]),
     [notice, setNotice] = useState(""),
     [saving, setSaving] = useState(false),
@@ -737,18 +694,28 @@ function ProjectStudio({
     catch (error) { setNotice("Não foi possível preservar o projeto antes de sair."); throw error; }
     await onSignOut?.();
   }
+  function invalidateVersions(){
+    versionsReadSequence.current++;
+    // A successful write can supersede the first catalog read before it settles.
+    setCatalog(status=>status==='loading'?'failed':status);
+  }
   async function refreshVersions() {
     const readSequence=++versionsReadSequence.current;
-    const data=await listStudioVersions(project.id);
-    if (active.current&&readSequence===versionsReadSequence.current){setVersionsLoaded(true);setVersions(data.versions.filter(version=>!isRemoved(version.piece_id)));setPostRecords(previous=>[...data.posts.filter(post=>!previous.some(old=>old.pieceId===post.pieceId&&old.deleted)),...previous.filter(post=>post.deleted)]);}
+    const current=()=>active.current&&readSequence===versionsReadSequence.current;
+    const data=await listStudioVersions(project.id).catch(error=>{
+      if(current())setCatalog('failed');
+      throw error;
+    });
+    if (current()){setCatalog('ready');setVersions(data.versions.filter(version=>!isRemoved(version.piece_id)));setPostRecords(previous=>[...data.posts.filter(post=>!previous.some(old=>old.pieceId===post.pieceId&&old.deleted)),...previous.filter(post=>post.deleted)]);}
     return data.versions;
+  }
+  function loadCatalog(){
+    setCatalog('loading');
+    void refreshVersions().catch(()=>{ /* The catalog has its own retry action. */ });
   }
   useEffect(() => {
     active.current = true;
-    refreshVersions().catch(() => {
-      setVersionsLoaded(true);
-      setNotice("As versões não estão disponíveis.");
-    });
+    loadCatalog();
     return () => {
       active.current = false;
       confirmResolver.current?.(false);
@@ -759,12 +726,12 @@ function ProjectStudio({
   }, [Boolean(s),referencesOpen]);
   const openPieceId = s?.workflow.phase === 'ready' && ['compose', 'studio'].includes(s.workflow.view) &&
     s.selection?.pieceId !== s.workflow.referencePieceId ? s.selection?.pieceId ?? null : null;
-  useStudioPostAddress({
-    loaded: Boolean(s), prepared: s?.workflow.phase === 'ready', catalogLoaded: versionsLoaded,
-    routePieceId, openPieceId, openedFromUrl, onRoutePiece, openPost, showPosts,
-    targetKnown: Boolean(routePieceId && (s?.drafts.some(item => item.pieceId === routePieceId) ||
+  const targetKnown=Boolean(routePieceId && (s?.drafts.some(item => item.pieceId === routePieceId) ||
       versions.some(item => item.piece_id === routePieceId) ||
-      postRecords.some(post => post.pieceId === routePieceId && !post.deleted))),
+      postRecords.some(post => post.pieceId === routePieceId && !post.deleted)));
+  useStudioPostAddress({
+    loaded: Boolean(s), prepared: s?.workflow.phase === 'ready', catalogLoaded: catalog==='ready',
+    routePieceId, openPieceId, openedFromUrl, onRoutePiece, openPost, showPosts, targetKnown,
     targetRemoved: Boolean(routePieceId && isRemoved(routePieceId)),
   });
   useEffect(() => {
@@ -979,7 +946,7 @@ function ProjectStudio({
     setBase(null);setArtPreview(null);setStage('studio');
   }
   function rememberCatalogPost(post:PostRecord) {
-    ++versionsReadSequence.current;
+    invalidateVersions();
     setPostRecords(previous=>[...previous.filter(item=>item.pieceId!==post.pieceId),post]);
   }
   async function confirmCurrentComposer(pieceId:string, mode:'save'|'check'='save') {
@@ -1027,7 +994,7 @@ function ProjectStudio({
         setPostDeleteError('Conclua ou verifique o pedido pendente antes de excluir este post.');
         return;
       }
-      ++versionsReadSequence.current;
+      invalidateVersions();
       setPostRecords(previous=>[...previous.filter(post=>post.pieceId!==pieceId),result.post]);
       setVersions(previous=>previous.filter(version=>version.piece_id!==pieceId));
       local.change(value=>removePostFromList(value,pieceId));await local.flush();
@@ -1154,7 +1121,7 @@ function ProjectStudio({
           }};
         },
         newEventId:()=>crypto.randomUUID(),
-        onVersionsChanging:()=>{versionsReadSequence.current++;},
+        onVersionsChanging:invalidateVersions,
         onVersionSaved:version=>setVersions(items=>[...items.filter(item=>item.piece_id!==version.piece_id||item.version!==version.version),version]),
       },args);
       const notices={
@@ -1399,7 +1366,7 @@ function ProjectStudio({
   }
   async function attachPendingComposerReference(pieceId:string) {
     const reference=local.get().posts[pieceId]?.composer?.pendingReference;
-    if(!reference||!isStudioActive()||local.get().selection?.pieceId!==pieceId)return;
+    if(!reference||legacyPin(reference)||!isStudioActive()||local.get().selection?.pieceId!==pieceId)return;
     if(!effectiveReferences(local.get(),pieceId).some(item=>item.id===reference.id)){
       await coordinateSelection({kind:'select',reference,target:pieceId});
     }
@@ -1486,23 +1453,49 @@ function ProjectStudio({
   }
   async function removeFile(id:string,scope=referenceScope):Promise<boolean> {
     const before=local.get(),reference=before.references.find(item=>item.id===id);
-    if(!reference)return false;
-    if(referenceAuthorityEnabled){
-      try{await coordinateSelection({kind:'unselect',id,target:scope});recordReferenceRound(conversationContext(local.get(),scope));if(!local.get().references.some(item=>item.id===id))await local.storage.current?.removeReference({userId,projectId:project.id},id);if(active.current)setNotice('Referência retirada da seleção.');return true;}
-      catch{if(active.current)setNotice('Não foi possível confirmar a alteração. Consulte o estado da seleção antes de continuar.');return false;}
+    const staged=before.posts[scope]?.composer?.pendingReference;
+    if(!isStudioActive())return false;
+    if(staged?.id===id&&legacyPin(staged)){
+      local.change(state=>stageComposerReference(state,scope));
+      try{await local.flush();}
+      catch{
+        if(isStudioActive()&&!local.get().posts[scope]?.composer?.pendingReference)local.change(state=>stageComposerReference(state,scope,staged));
+        return false;
+      }
+      if(!isStudioActive()||!effectiveReferences(local.get(),scope).some(item=>item.id===id))return true;
     }
-    journey.unselectReference(id,scope);
-    try {await local.flush();}
-    catch {
-      // Restore only this selection; preserve unrelated edits made during the write.
-      local.change(value=>changeStudioState(selectScopedReference(value,reference,scope),next=>{
-        for(const [pieceId,post] of Object.entries(before.posts)){
-          const current=next.posts[pieceId];
-          if(current&&post.excludedReferenceIds.includes(id)&&!current.excludedReferenceIds.includes(id))current.excludedReferenceIds.push(id);
-        }
-      }));
-      if(active.current)setNotice('Não foi possível confirmar a retirada. A referência continua selecionada.');
-      return false;
+    if(!reference)return false;
+    // Before the first sync a retired pin can exist only in this browser.
+    const localPin=referenceAuthorityEnabled&&legacyPin(reference)&&authorityCurrent.current==='conflict';
+    if(localPin){
+      const store=session.storage.current,projectScope={userId,projectId:project.id};
+      if(!store||authorityLock.current)return false;
+      try{
+        await local.flush();
+        const review=await createReferenceSelectionCoordinator({store}).previewAdoption(projectScope);
+        if(review.status!=='review'||review.review.remote.state.references.some(item=>item.id===id.toLowerCase()))return false;
+        const {confirmed,pending,state}=await store.readReferenceAuthority(projectScope);
+        if(confirmed||pending||!isStudioActive()||authorityLock.current||state.revision!==review.review.localRevision||local.get().revision!==state.revision)return false;
+      }catch{return false;}
+    }
+    if(referenceAuthorityEnabled&&!localPin){
+      try{await coordinateSelection({kind:'unselect',id,target:scope});}
+      catch{if(active.current)setNotice('Não foi possível confirmar a alteração. Consulte o estado da seleção antes de continuar.');return false;}
+    }else{
+      journey.unselectReference(id,scope);
+      try {await local.flush();}
+      catch {
+        // Restore only this selection; preserve unrelated edits made during the write.
+        local.change(value=>changeStudioState(selectScopedReference(value,reference,scope),next=>{
+          for(const [pieceId,post] of Object.entries(before.posts)){
+            const current=next.posts[pieceId];
+            if(current&&post.excludedReferenceIds.includes(id)&&!current.excludedReferenceIds.includes(id))current.excludedReferenceIds.push(id);
+          }
+        }));
+        if(active.current)setNotice('Não foi possível confirmar a retirada. A referência continua selecionada.');
+        return false;
+      }
+      if(localPin)await inspectAuthority();
     }
     try {recordReferenceRound(conversationContext(local.get(),scope));} catch {}
     try {
@@ -1521,14 +1514,19 @@ function ProjectStudio({
   );
   if (local.loading || !s || !stageRestored)
     return <StudioLoading>Abrindo seu espaço de criação…</StudioLoading>;
-  const scopedPendingReference=s.posts[referenceScope]?.composer?.pendingReference;
+  const catalogStatus=catalog==='failed'
+    ? <p role="alert">Não foi possível consultar os posts. <button type="button" className="studio-button-secondary" onClick={loadCatalog}>Tentar novamente</button></p>
+    : catalog==='loading'&&<p role="status">Consultando posts…</p>;
+  if(routePieceId&&!targetKnown&&catalog!=='ready'&&s.workflow.phase==='ready'&&openPieceId!==routePieceId){
+    return <div className="studio-loading">{catalogStatus}<button type="button" className="studio-button-secondary" onClick={()=>onRoutePiece(null,true)}>Ver posts do projeto</button></div>;
+  }
   const scopedReferences=effectiveReferences(s,referenceScope);
   const visualMode=usingParallel&&selectedVisualsAvailable;
   const visualChoice=visualChoiceOf(s,referenceScope);
   const visualReferences=scopedReferences.filter(reference=>reference.source&&'kind' in reference.source);
   const selectedGeneratedIds = scopedReferences.flatMap(reference => reference.source && 'kind' in reference.source && reference.source.kind === 'generated' ? [reference.source.imageId] : []);
-  const legacyPin = (reference:StudioReference) => Boolean(reference.source && 'originUrl' in reference.source);
-  const hasLegacyPins = scopedReferences.some(legacyPin) || Boolean(scopedPendingReference && legacyPin(scopedPendingReference));
+  const hasLegacyPins = scopedReferences.some(legacyPin) || legacyPin(s.posts[referenceScope]?.composer?.pendingReference);
+  const postHasLegacyPins = draft&&(effectiveReferences(s,draft.pieceId).some(legacyPin)||legacyPin(s.posts[draft.pieceId]?.composer?.pendingReference));
   const activeFormat = draft ? postFormatOf(s, draft.pieceId) : 'single';
   const activeFormatOption = postFormatOption(activeFormat);
   const activeFrames = draft?.content.frames ?? [];
@@ -1665,7 +1663,6 @@ function ProjectStudio({
           return 'kind' in source ? source.kind==='generated'?[{kind:'generated',projectId:source.projectId,imageId:source.imageId}]:[] : [{kind:'pinterest',originUrl:source.originUrl,board:source.board}];
         }),
       });
-      versionsReadSequence.current++;
       await refreshVersions();
       const current = getCurrentDraft(local.get());
       if (
@@ -1693,6 +1690,20 @@ function ProjectStudio({
   }
   const parallelRecovery=referencesOpen&&(!usingParallel||!explorationRequested||parallel.phase==='blocked'||parallel.paused||parallel.awaitingFeedback)&&<ParallelExplorationRecovery onArchived={parallel.onArchived} {...(referenceAuthorityEnabled?{createVisualAuthoritySnapshot,visualAuthorityHeaders}:{})} userId={userId} projectId={project.id} conversationId={referenceScope} credentialSource={credentialSource} credentialEpoch={credentialEpoch} replacementAvailable={usingParallel&&!visualUnavailable} allowReplacement={!hasLegacyPins&&!referenceUploading&&usingParallel&&!visualUnavailable&&(!referenceAuthorityEnabled||authorityStatus==='ready')&&canUseProjectAI&&parallel.ready&&Boolean(s&&!s.adjustments.some(item=>!['completed','failed'].includes(item.status)))} getReplacementReferences={getReplacementReferences} generationFingerprint={s?JSON.stringify({idea,post:referenceScope==='references'?null:postContext(s,referenceScope),brief:s.brief,persona:s.persona,direction:s.direction,offerFacts:s.offerFacts,references:s.references}):undefined} getReplacementContext={async()=>{const value=session.get();if(!value)throw Error('context_unavailable');const state=conversationContext(value,referenceScope);const currentIdea=referenceScope==='references'?idea:postContext(state,referenceScope).message||idea;return parallelExplorationContext(state,project.id,referenceScope,currentIdea);}} getApiKey={getApiKey} isAuthenticated={isAuthenticated} onCompleted={async (...args)=>{await onExplorationCompleted(...args);if(active.current)setRecoveredCompletions(value=>value+1);}} onContinuePlan={!pendingTurn&&!referenceUploading&&canUseProjectAI&&usingParallel&&!parallel.running&&!visualUnavailable&&(!referenceAuthorityEnabled||authorityStatus==='ready')&&parallel.ready&&parallel.epochReady?runProposalRequest:undefined}/>;
   const explorationRecovery=<>{!exploration.parallelBlocked&&(exploration.awaitingFeedback ? <div className="studio-message studio-exploration-recovery" data-role="assistant"><p>Mostrei duas rodadas de propostas. Você já está satisfeito com alguma delas? Conte o que achou ou peça mais opções.</p>{exploration.resumeError && <p role="alert">{exploration.resumeError}</p>}{canUseProjectAI && <button type="button" className="studio-button-secondary" disabled={exploration.resuming} onClick={requestProposals}>{exploration.resuming?'Retomando…':'Gerar mais propostas'}</button>}</div> : exploration.blocked ? <div className="studio-exploration-recovery"><p role="status">{exploration.status}</p>{canUseProjectAI && <button type="button" onClick={requestProposals}>Consultar e retomar</button>}</div> : exploration.awaitingAnswer && <div className="studio-exploration-recovery"><p role="status">{exploration.status}</p>{canUseProjectAI && <button type="button" className="studio-button-secondary" onClick={requestProposals}>Gerar mais propostas</button>}</div>)}</>;
+  async function loadDraftAsset({pieceId,baseVersion,frameId}:{pieceId:string;baseVersion:number;frameId?:string|null}) {
+    const storage=local.storage.current;
+    if(!storage)return null;
+    const scope={userId,projectId:project.id};
+    if(frameId){
+      const frameAsset=await storage.getDraftAsset(scope,{pieceId,baseVersion,kind:'base',frameId});
+      if(frameAsset)return frameAsset;
+    }
+    if(baseVersion>=1){
+      const preview=await storage.getDraftAsset(scope,{pieceId,baseVersion,kind:'preview'});
+      if(preview)return preview;
+    }
+    return storage.getDraftAsset(scope,{pieceId,baseVersion,kind:'base'});
+  }
   const renderChat = (conversationId:string|undefined,intro=false,readOnly=false,referenceWorkbench=false) => (
     <StudioChat key={`${userId}:${project.id}:${conversationId??"legacy"}`} conversationId={conversationId} selectedVisualsAvailable={selectedVisualsAvailable} selectedVisualsRequired={selectedVisualsRequired} referenceAuthorityBlocked={effectiveReferences(s,conversationId).some(legacyPin)||referenceAuthorityEnabled&&authorityStatus!=='ready'} {...(referenceAuthorityEnabled?{checkReferenceAuthority,createVisualAuthoritySnapshot,visualAuthorityHeaders}:{})} portalTarget={conversationId===referenceScope&&referencesOpen?referenceChatTarget:inFirstComposer&&conversationId===draft?.pieceId?composerChatTarget:null} intro={intro&&!inFirstComposer&&!(conversationId===referenceScope&&referenceChatTarget)} readOnly={readOnly} referenceWorkbench={referenceWorkbench||Boolean(conversationId===referenceScope&&referencesOpen)} allowReferenceAnalysis={!selectedGeneratedIds.length&&!visualChoice&&!(visualMode&&visualReferences.length&&!idea.trim())&&!inFirstComposer&&referencesOpen&&(explorationRequested||Boolean(s?.references.length))&&!proposalsLocked&&conversationId===referenceScope} onReferenceWait={reportReferenceWait} onRevealArt={conversationId&&conversationId!=='references'?()=>setChatMinimized(true):undefined}
       recoveryRef={conversationId===draft?.pieceId?attempt.recoveryRef:undefined}
@@ -1725,32 +1736,11 @@ function ProjectStudio({
       prepareImageVersion={saveCurrent}
       activeFrameId={conversationId === draft?.pieceId ? activeFrameId : null}
       externalPrompt={chatPromptRequest && chatPromptRequest.conversationId === conversationId ? { text: chatPromptRequest.text, nonce: chatPromptRequest.nonce } : null}
-      initialMessage=""
       initialPostRequest={initialPostRequest&&initialPostRequest.pieceId===conversationId?initialPostRequest:undefined}
       connection={<p className="studio-hint">{canUseProjectAI?sourceLabel:'Escolha uma IA nas configurações para conversar, ou continue no editor sem IA.'}</p>}
 
-      loadBase={async ({pieceId,baseVersion,frameId}) => {
-        const storage=local.storage.current;
-        if(!storage)return null;
-        const scope={userId,projectId:project.id};
-        if(frameId){
-          const frameAsset=await storage.getDraftAsset(scope,{pieceId,baseVersion,kind:'base',frameId});
-          if(frameAsset)return frameAsset;
-        }
-        if(baseVersion>=1){
-          const preview=await storage.getDraftAsset(scope,{pieceId,baseVersion,kind:'preview'});
-          if(preview)return preview;
-        }
-        return storage.getDraftAsset(scope,{pieceId,baseVersion,kind:'base'});
-      }}
-      loadAnchor={async ({pieceId,baseVersion}, anchorFrameId) => {
-        const storage=local.storage.current;
-        if(!storage)return null;
-        const scope={userId,projectId:project.id};
-        return await storage.getDraftAsset(scope,{pieceId,baseVersion,kind:'base',frameId:anchorFrameId})
-          ?? (baseVersion>=1 ? await storage.getDraftAsset(scope,{pieceId,baseVersion,kind:'preview'}) : null)
-          ?? await storage.getDraftAsset(scope,{pieceId,baseVersion,kind:'base'});
-      }}
+      loadBase={loadDraftAsset}
+      loadAnchor={(draft,frameId)=>loadDraftAsset({...draft,frameId})}
       loadReference={async (id) =>
         local.storage.current?.getReference(
           { userId, projectId: project.id },
@@ -2013,7 +2003,7 @@ function ProjectStudio({
   };
   const validPostName=postNameSchema.safeParse(preparedName).success;
   const initialPost=Boolean(pendingPost?.initial);
-  const canGenerateFirstPost=!hasLegacyPins&&canUseProjectAI&&!visualUnavailable&&(!referenceAuthorityEnabled||authorityStatus==='ready')&&!pendingTurn;
+  const canGenerateFirstPost=!postHasLegacyPins&&canUseProjectAI&&!visualUnavailable&&(!referenceAuthorityEnabled||authorityStatus==='ready')&&!pendingTurn;
   const POST_ANGLE_STARTERS:[string,string,string][]=[
     ['+ Quebrar objeção','Quebrar objeção comum do público','Mostre por que a dúvida mais comum sobre '+(s.brief.offer.trim()||'o tema do projeto')+' não precisa travar quem está começando.'],
     ['+ Bastidores','Mostrar bastidores e processo real','Compartilhe um detalhe real de bastidor sobre '+(s.brief.offer.trim()||'este projeto')+' para gerar proximidade.'],
@@ -2047,7 +2037,7 @@ function ProjectStudio({
     cover:carouselPlan?(draft.content.carouselRender&&coverFrame?visibleFrameBlobs[coverFrame.id]??null:null):base,
     stopExploration:stopExplorationForComposer,pauseExploration:()=>exploration.pause(),setExplorationRequested,send:sendComposerRequest,
     armFirstPostReview,confirmCurrentComposer,attachPendingComposerReference,useGeneratedReference,removeFile,canonicalImage,
-    base,setBase,setNotice,notice:hasLegacyPins?'Remova os pins antigos em Referências antes de gerar.':notice,openAttempt,returnToDraft:onReturnToDraft?returnToDraft:undefined,setReferenceScope,setSettings,
+    base,setBase,setNotice,notice:postHasLegacyPins?'Retire os pins antigos deste post antes de gerar.':notice,openAttempt,returnToDraft:onReturnToDraft?returnToDraft:undefined,setReferenceScope,setSettings,
     closeSettings,setChatMinimized,renderReferencePanel,openReview:()=>nextStage('review'),
   });
   const postPreparation=preparingPost&&(initialPost&&bootstrappedFirstPost.current&&creatingPost?<StudioLoading>Preparando seu primeiro post…</StudioLoading>:(
@@ -2078,7 +2068,7 @@ function ProjectStudio({
       {!composer&&attempt.recovery.blocker&&<PostRecoveryNotice recovery={attempt.recovery} open={openAttempt}/>}
       {pendingTurn&&!preparing&&!composer&&!viewingPendingConversation&&<p className="studio-hint" role="status">Há um pedido ainda não confirmado. <button type="button" onClick={()=>{if(!pendingTurn.context.conversationId){setSettings('history');}else if(pendingTurn.context.conversationId==='references'){setReferenceScope('references');setSettings('references');}else{setChatMinimized(false);openPost(pendingTurn.context.pieceId);}}}>Abrir a conversa desse pedido</button></p>}
       {preparing&&s.workflow.phase!=='references'&&<><PreparationSteps phase={s.workflow.phase}/>{s.workflow.phase==='context'?<ProjectQuestions state={s} defaultAvailable={defaultAvailable} canSkipToPost={defaultAvailable||canUseAI} aiBadgeLabel={credentialSource==='byok'&&canUseAI?'✦ Sua chave OpenAI conectada':defaultAvailable?'✦ IA do Compor incluída':undefined} onChange={patch=>local.change(value=>updateWorkflow(updateBrief(value,patch),{contextStarted:true}))} onStep={contextStep=>local.change(value=>updateWorkflow(value,{contextStep}))} onContinue={()=>local.change(value=>updateWorkflow(value,{phase:'ai'}))} onSkipToPost={()=>prepareInitialComposer(credentialSource)}/>:aiPanel}</>}
-      {!preparing&&inPostCatalog&&<ProjectPosts state={s} versions={versions} posts={postRecords} hasPreview={hasPreview} loadThumbnail={async(pieceId,version,signal)=>await workingImage(pieceId,version)??readPostThumbnail(project.id,pieceId,version,signal)} onOpen={openPost} onNew={()=>newPost()} onDelete={(pieceId,name)=>{setPostDeleteError('');setPostDeleteTarget({pieceId,name});}}/>}
+      {!preparing&&inPostCatalog&&<ProjectPosts catalogStatus={catalogStatus} state={s} versions={versions} posts={postRecords} hasPreview={hasPreview} loadThumbnail={async(pieceId,version,signal)=>await workingImage(pieceId,version)??readPostThumbnail(project.id,pieceId,version,signal)} onOpen={openPost} onNew={()=>newPost()} onDelete={(pieceId,name)=>{setPostDeleteError('');setPostDeleteTarget({pieceId,name});}}/>}
       <div className="guided-post-host" hidden={preparing||s.workflow.view==='posts'} style={{height:'100%',minHeight:0,overflowY:preparingPost?'auto':undefined}}>{postPreparation}{composer}<div className="studio-workspace-view" data-active={!preparing&&!referencesOpen&&s.workflow.view!=='posts'&&!preparingPost&&!composer} hidden={preparingPost||Boolean(composer)} style={{height:'100%',minHeight:0}}><GuidedWorkspace chat={chats} artwork={artwork} intro={intro} chatMinimized={chatMinimized} onChatMinimizedChange={setChatMinimized} onManual={()=>local.change(value=>updateWorkflow(value,{view:'studio'}))}/></div></div>
     </div>
   </>;
@@ -2169,6 +2159,7 @@ function ProjectStudio({
       footer={
         <>
           {local.error && <p role="alert">{local.error}</p>}
+          {catalog==='failed'&&!inPostCatalog&&catalogStatus}
           {notice && <p role="status">{notice}</p>}
         </>
       }
