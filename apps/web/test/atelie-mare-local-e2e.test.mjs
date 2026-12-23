@@ -176,7 +176,7 @@ test('Ateliê Maré · Chromium, Supabase local completo e MCP autenticado',{ski
       await page.setViewportSize(viewport);
       const panel=page.locator(selector);
       await panel.scrollIntoViewIfNeeded();
-      await decoded(panel.locator('img'));
+      await decoded(panel.locator('img:visible'));
       // O main tem rolagem própria. Amplie só a altura da captura para incluir o painel inteiro.
       const extra=await panel.evaluate(async element=>{
         await document.fonts.ready;
@@ -286,7 +286,7 @@ test('Ateliê Maré · Chromium, Supabase local completo e MCP autenticado',{ski
     await page.getByLabel('SVG exportado pelo Ateliê').setInputFiles({name:'atelie.svg',mimeType:'image/svg+xml',buffer:svg});
     await measure('Reabrir SVG',async()=>{
       await click(page,'Reabrir e conferir');
-      await notice(page,'Arte reaberta: Mesa Aberta · '+title);
+      await notice(page,'Título original: '+title);
       await decoded(page.locator('#editar img'));
     });
     const reopening=performance.now()-started;
@@ -432,6 +432,14 @@ test('Ateliê Maré · Chromium, Supabase local completo e MCP autenticado',{ski
       return current.version;
     };
     const first=await choose(page,1);
+    const checkRevision=async version=>{
+      await notice(page,'Contrato aprovado · Mesa Aberta · v'+version);
+      const proofCards=page.locator('#provas .variant-status');
+      assert.deepEqual(await proofCards.allTextContents(),Array(3).fill('Aprovação pendente'));
+      for(const label of await page.locator('#provas figcaption strong').allTextContents())
+        assert.ok(label.endsWith(' · v'+version));
+    };
+    await checkRevision(first);
     await screenshot('08-imagem','#provas');
     assert.equal(await choose(tab,2),first+1);
     await page.bringToFront();
@@ -454,6 +462,9 @@ test('Ateliê Maré · Chromium, Supabase local completo e MCP autenticado',{ski
     await check(nextSvg,1);
     assert.ok(nextSvg.includes('data-version="'+(first+1)+'"'));
     await page.bringToFront();
+    await page.reload();
+    await checkRevision(first+1);
+    await screenshot('08-segunda','#provas');
     await notice(page,'Guarde o SVG original. O Compor não reabre cópias editadas em outro programa.');
     const reopen=async buffer=>{
       await page.getByLabel('SVG exportado pelo Ateliê').setInputFiles({name:'prova.svg',mimeType:'image/svg+xml',buffer});
@@ -461,10 +472,14 @@ test('Ateliê Maré · Chromium, Supabase local completo e MCP autenticado',{ski
     };
     await reopen(svg);
     await page.getByLabel('Novo título portátil').selectOption({index:0});
+    await notice(page,'Projeto atual · v'+(first+1));
+    await notice(page,'SVG reaberto · Cartaz 01 · Mesa Aberta · v'+first);
     await screenshot('09-original','#editar');
-    const [edited]=await Promise.all([page.waitForEvent('download'),click(page,'Baixar SVG com título editado')]);
+    const [edited]=await Promise.all([page.waitForEvent('download'),page.getByRole('button',{name:'Baixar cópia da v'+first+' com novo título',exact:true}).click()]);
     const portable=await readFile(await edited.path());
     await check(portable,2);
+    assert.equal((await scoped(client,{op:'read'})).version,first+1);
+    for(const version of [first,first+1])assert.deepEqual((await scoped(client,{op:'approvals',version})).proofs,[]);
     const unchanged=file=>file.toString().replace(/<text id="titulo"[\s\S]*?<\/text>/,'TITLE');
     assert.notEqual(svg.toString(),portable.toString());
     assert.equal(unchanged(portable),unchanged(svg));

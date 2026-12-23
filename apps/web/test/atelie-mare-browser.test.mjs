@@ -150,7 +150,7 @@ test('designer percorre Ateliê Maré, edita e reabre a prova no Chromium', {ski
       const button=page.getByRole('button',{name,exact:true});
       assert.equal(await button.getAttribute('aria-pressed'),String(index<count),name);
       assert.equal(await button.isDisabled(),index<count,name);
-      assert.equal(statuses[index].trim(),index<count?'Aprovada':'Pendente',name);
+      assert.equal(statuses[index].trim(),index<count?'Peça aprovada':'Aprovação pendente',name);
     }
   };
   const assertFeedbackVisible=async section=>{
@@ -279,7 +279,7 @@ test('designer percorre Ateliê Maré, edita e reabre a prova no Chromium', {ski
   }),[['loaded'],true]);
   await svgPage.close();
   await page.getByLabel('SVG exportado pelo Ateliê').setInputFiles({name:'atelie.svg',mimeType:'image/svg+xml',buffer:original});
-  await click('Reabrir e conferir');await visible('Arte reaberta: Mesa Aberta · Oficina para iniciantes');
+  await click('Reabrir e conferir');await visible('Título original: Oficina para iniciantes');
   await assertFeedbackVisible('editar');
   await shot('editar','07-reabertura-svg');
   await page.getByLabel('Novo título portátil').selectOption(title);
@@ -322,10 +322,10 @@ test('designer percorre Ateliê Maré, edita e reabre a prova no Chromium', {ski
     }
   }
   assert.match(markdown,new RegExp('aprovado · v'+approvedVersion));
-  await visible('Exportações da versão aprovada v'+approvedVersion+'.');
+  await visible('Exportações do contrato aprovado · v'+approvedVersion+'.');
   assert.equal(await page.getByRole('button',{name:'Aplicar só o título'}).count(),0);
   await page.getByLabel('SVG exportado pelo Ateliê').setInputFiles({name:'atelie.svg',mimeType:'image/svg+xml',buffer:original});
-  await click('Reabrir e conferir');await visible('Arte reaberta: Mesa Aberta · Oficina para iniciantes');
+  await click('Reabrir e conferir');await visible('Título original: Oficina para iniciantes');
   await page.getByLabel('Novo título portátil').selectOption(title);
   const [draftDownload]=await Promise.all([page.waitForEvent('download'),click('Baixar SVG com título editado')]);
   assert.deepEqual(await reopenAtelieSvg(await readFile(await draftDownload.path(),'utf8')),{choice:'A',title,proof:'poster1'});
@@ -338,7 +338,7 @@ test('designer percorre Ateliê Maré, edita e reabre a prova no Chromium', {ski
     assert.equal(result.status,'applied');
   }
   await open();
-  await visible('Exportações da versão aprovada v'+approvedVersion+'.');
+  await visible('Exportações do contrato aprovado · v'+approvedVersion+'.');
   assert.equal(await page.locator('#rota-historico li').count(),30);
   assert.deepEqual(await exportLinks(page,approvedVersion),links);
 
