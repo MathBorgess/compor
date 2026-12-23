@@ -26,3 +26,31 @@ A execução geral de `quality:browser` teve 1.084 aprovações, nenhuma falha e
 As capturas completas de `next analyze` cobriram 57 rotas na base e 58 com a nova rota de API. A soma dos bytes comprimidos atribuídos a pares únicos de arquivo JS de cliente e fonte foi 364.210 na base e 363.480 no fim. A atribuição do analisador é parcial. O limite é aplicado sobre todos os arquivos JS do build comprimidos individualmente.
 
 O primeiro build com importação dinâmica chegou a 301.891 bytes gzip. O import direto evitou a divisão do código compartilhado em mais chunks. O build final ficou em **299.153 de 300.000 bytes** e a entrada sem sessão carregou zero bytes de JavaScript. Nas cinco execuções de Lighthouse, as medianas foram LCP 635 ms, TBT 0 ms e CLS 0,008. São medidas da entrada sem sessão. A latência do Pinterest e a qualidade das referências exigem avaliação separada.
+
+## Triagem visual no painel · 23/12/2026
+
+**Implementação local `1cb4d38` sobre `6952e0a`.** Matheus escolheu CLIP com intenção visual para a primeira triagem. O [ADR 0112](../adr/0112-triagem-visual-pinterest.md) registra a decisão, os limites e o uso transitório das prévias. A [receita de execução](../../scripts/pinterest-clip/README.md) inclui o serviço local e os testes com pesos verificados.
+
+### Consulta à conta Business
+
+Com OAuth real, o [curador do servidor](../../apps/web/lib/pinterest-curator.ts) e o processo CLIP local, cada operação releu as três pastas públicas e comparou 24 imagens sem indicação de cobertura parcial. O processo de medição chamou diretamente o adaptador, fora da interface e do Supabase. O tempo de cada operação inclui leitura da API, download das prévias, inferência e ordenação. Exclui login, inicialização do processo e exibição no navegador.
+
+| Operação | Tempo observado | Resultado |
+| --- | ---: | --- |
+| Buscar “Nike” | 4,382 s | Seis resultados distintos. Os cinco primeiros mostram ação esportiva, incluindo três corridas. |
+| Mais como estes | 3,099 s | Seis resultados distintos, com cinco ações e três corridas no top 5. A primeira imagem da busca anterior saiu da lista e entrou uma opção nova. |
+| Buscar “submarino” | 3,015 s | Um falso positivo em uma coleção sem exemplos. A avaliação anterior sem corte devolvia cinco no top 5. |
+
+As notas são dos agentes que montaram a coleção, anteriores à ordenação. O teste de refinamento usou a primeira imagem como escolha simulada. Somente a exclusão desse pin já poderia trazer uma nova opção. O ensaio não demonstra preferência humana nem ganho causal da afinidade. Um teste controlado com escores fixos verifica que a afinidade pode inverter dois candidatos. As seis imagens receberam uma única pista visual distinta em cada uma das duas consultas esportivas. A variedade das pistas ainda precisa ser avaliada.
+
+Foi uma medida por operação, na mesma amostra do [ensaio inicial](../../scripts/evals/pinterest/BUSINESS.md). O corte de 0,22 e o peso de 0,15 são hipóteses de implementação. Não há calibração independente, percentis de latência ou evidência de que as mesmas decisões funcionem em acervos grandes. Testar pedidos sem resposta e intenções em outras famílias visuais continua necessário. Os ajustes posteriores para frases completas em português preservam as descrições usadas nesses controles. Nenhuma prévia foi enviada ao agente gerenciado ou à OpenAI. Esta rodada não gerou propostas.
+
+### Integração e verificações
+
+- **Supabase local e Chromium** passaram nos modos manual e com CLIP real. O teste conferiu 64 migrações em ordem até `20261220205234`, verificou dois logins e dois projetos, a seleção, a falta de acesso cruzado e a saída. Com OAuth e CDN simulados, o primeiro resultado foi o círculo vermelho pedido em um conjunto de 24 formas. O refinamento excluiu a referência marcada e preservou a seleção. “Quero criar um post sobre submarino” retornou vazio nessa amostra sintética. A pilha dedicada foi encerrada e a VM compartilhada permaneceu ligada.
+- **Compositor** em 390 e 1440 px reaproveitou o pedido, pesquisou apenas com ação explícita, refinou sem outra mensagem e retornou ao texto original sem registrar o post ou enviar uma mensagem. As respostas do Pinterest foram simuladas. Os testes também cobriram cancelamento, erros sem resultados antigos, seleção fora da amostra, indisponibilidade e expiração.
+- **Suíte web** com 1.101 aprovações e três testes optativos pulados. O teste do Pinterest passou separadamente. Ateliê Maré integrado e benchmark de catálogo ficaram de fora. Após a suíte geral, os ajustes no descarte da lista anterior e na leitura de frases completas tiveram uma execução focada com 75 aprovações e o teste optativo de Supabase pulado, seguido pelas duas execuções explícitas acima.
+- **Demais verificações** passaram em `quality:lint`, `quality:typecheck`, `quality:test` (138), `quality:unit`, `quality:generation` (18), oito testes do processo CLIP, sete do avaliador Python e quatro do laboratório Node. O diagnóstico de manutenção aponta complexidade 50 no painel e 36 no tratamento das respostas, acima da referência de 20.
+- **Bundle** medido antes e depois com `next analyze` em 58 rotas. Nos sete arquivos JS de cliente com partes atribuídas, a soma comprimida de pares únicos de arquivo e fonte foi de 349.965 para 350.526 bytes. A parte do seletor passou de 2.586 para 3.284 bytes. O analisador não atribuiu módulos de interpretação, classificação, OAuth ou acesso à API ao JavaScript de cliente. O ajuste final de vocabulário foi restrito ao servidor. A métrica do analisador é parcial e não equivale ao orçamento do build.
+
+O build de produção e `quality:performance` passaram no commit da implementação. O JavaScript total ficou em **299.778 de 300.000 bytes gzip**, 625 bytes acima do build anterior e com 222 bytes de margem. A entrada sem sessão teve zero bytes de JavaScript inicial. Nas cinco execuções do Lighthouse, as medianas foram LCP 627 ms, TBT 0 ms e CLS 0,008. Essas medidas não incluem a consulta ao Pinterest. Não houve publicação ou migração remota.
