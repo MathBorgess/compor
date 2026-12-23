@@ -112,7 +112,8 @@ export function createPinterestApi({clientId, clientSecret, redirectUri, include
   async function request(url: URL, init: RequestInit): Promise<unknown> {
     try {
       const response = await fetchApi(url, {
-        ...init, cache: 'no-store', redirect: 'error', credentials: 'omit', signal: AbortSignal.timeout(8000),
+        ...init, cache: 'no-store', redirect: 'error', credentials: 'omit',
+        signal: init.signal ? AbortSignal.any([AbortSignal.timeout(8000), init.signal]) : AbortSignal.timeout(8000),
       });
       return await readJson(response);
     } catch (error) {
@@ -121,7 +122,7 @@ export function createPinterestApi({clientId, clientSecret, redirectUri, include
     }
   }
 
-  async function list(path: string, accessToken: string, bookmark?: string) {
+  async function list(path: string, accessToken: string, bookmark?: string, signal?:AbortSignal) {
     if (!bearer.safeParse(accessToken).success) throw new PinterestError(401);
     const url = new URL(path, apiBase);
     url.searchParams.set('page_size', String(pageSize));
@@ -130,7 +131,7 @@ export function createPinterestApi({clientId, clientSecret, redirectUri, include
       url.searchParams.set('bookmark', bookmark);
     }
     const result = page.safeParse(await request(url, {
-      method: 'GET', headers: {authorization: `Bearer ${accessToken}`},
+      method: 'GET', headers: {authorization: `Bearer ${accessToken}`}, signal,
     }));
     if (!result.success) throw new PinterestError(502);
     const {items, bookmark: next} = result.data;
@@ -163,8 +164,8 @@ export function createPinterestApi({clientId, clientSecret, redirectUri, include
       return {accessToken: result.data.access_token, expiresIn: result.data.expires_in};
     },
 
-    async boards(accessToken: string, bookmark?: string) {
-      const {items, ...pagination} = await list('boards?privacy=PUBLIC', accessToken, bookmark);
+    async boards(accessToken: string, bookmark?: string, signal?:AbortSignal) {
+      const {items, ...pagination} = await list('boards?privacy=PUBLIC', accessToken, bookmark, signal);
       const boards = items.flatMap(item => {
         const result = board.safeParse(item);
         if (!result.success) return [];
@@ -174,12 +175,12 @@ export function createPinterestApi({clientId, clientSecret, redirectUri, include
       return {boards, ...pagination};
     },
 
-    async pins(accessToken: string, boardId?: string, bookmark?: string) {
+    async pins(accessToken: string, boardId?: string, bookmark?: string, options?:{signal:AbortSignal; reportSkipped:boolean}) {
       if (boardId !== undefined && !id.safeParse(boardId).success) throw new PinterestError(400);
       const path = boardId === undefined ? 'pins?include_protected_pins=false' : `boards/${boardId}/pins`;
-      const {items, ...pagination} = await list(path, accessToken, bookmark);
+      const {items, ...pagination} = await list(path, accessToken, bookmark, options?.signal);
       const compatible = references(items);
-      return {references: compatible, ...(includeMetadata ? {skipped:items.length-compatible.length} : {}), ...pagination};
+      return {references: compatible, ...(includeMetadata || options?.reportSkipped ? {skipped:items.length-compatible.length} : {}), ...pagination};
     },
   };
 }

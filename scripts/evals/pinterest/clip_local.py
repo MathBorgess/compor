@@ -1,4 +1,4 @@
-"""Frozen CLIP inference only. No remote model loading during an evaluation."""
+"""Frozen CLIP inference for the isolated benchmark and loopback worker."""
 import hashlib
 import io
 from pathlib import Path
@@ -65,7 +65,12 @@ class Clip:
     def image(self, data):
         from PIL import Image, ImageOps
         np = self.np
-        with Image.open(io.BytesIO(data), formats=('PNG', 'JPEG')) as src:
+        # PIL can reject excessive dimensions before our own pixel limit runs.
+        try:
+            source = Image.open(io.BytesIO(data), formats=('PNG', 'JPEG'))
+        except Image.DecompressionBombError as error:
+            raise ValueError('invalid dimensions') from error
+        with source as src:
             if src.width * src.height > 8_000_000 or getattr(src, 'n_frames', 1) != 1:
                 raise ValueError('invalid dimensions')
             rgb = ImageOps.exif_transpose(src).convert('RGB')

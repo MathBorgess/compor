@@ -45,11 +45,12 @@ export async function loadReadinessFeedback(projectId:string,references:StudioRe
     if(!response.ok)throw Error('feedback unavailable');
     return response.json();
   };
+  const historical=references.some(ref=>ref.source&&'originUrl' in ref.source);
   const [generated,pins]=await Promise.allSettled([
     Promise.all([read('/api/studio/explorations/signals','project'),...(pieceId?[read('/api/studio/explorations/signals','project',true)]:[])]).then(values=>values.flatMap((value,index)=>scoped(generatedSignalsSchema.parse(value).signals,index>0))).then(values=>{if(values.some(item=>item.projectId!==projectId))throw Error('project mismatch');return values;}),
-    Promise.all([read('/api/studio/references/signals','account'),...(pieceId?[read('/api/studio/references/signals','project',true)]:[])]).then(values=>values.flatMap((value,index)=>scoped(referenceSignalsResponseSchema.parse(value).signals,index>0))),
+    historical ? Promise.all([read('/api/studio/references/signals','account'),...(pieceId?[read('/api/studio/references/signals','project',true)]:[])]).then(values=>values.flatMap((value,index)=>scoped(referenceSignalsResponseSchema.parse(value).signals,index>0))) : [],
   ]);
   const values=matchReadinessFeedback(projectId,references,generated.status==='fulfilled'?generated.value:[],pins.status==='fulfilled'?pins.value:[]);
   const success=Number(generated.status==='fulfilled')+Number(pins.status==='fulfilled');
-  return {...values,availability:success===2?'available':success===1?'partial':'unavailable'};
+  return {...values,availability:success===2?'available':historical&&success===1?'partial':'unavailable'};
 }

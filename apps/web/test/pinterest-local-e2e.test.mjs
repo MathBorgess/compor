@@ -11,6 +11,7 @@ import {build} from 'esbuild';
 import {chromium} from 'playwright-core';
 
 const enabled = process.env.COMPOR_PINTEREST_LOCAL_E2E === 'true';
+const withClip = enabled && process.env.COMPOR_PINTEREST_CLIP_E2E === 'true';
 const api = '/api/studio/pinterest/';
 const root = new URL('../../../', import.meta.url);
 
@@ -52,6 +53,10 @@ async function localStack(t) {
 function transport(t, local) {
   const original = globalThis.fetch;
   const calls = [];
+  if (!withClip) delete process.env.PINTEREST_CLIP_TOKEN;
+  const shapes = withClip ? JSON.parse(execFileSync(process.env.CLIP_TEST_PYTHON, [
+    '-B','-c','from control import corpus; import json; print(json.dumps([r["image"] for r in corpus("en")]))',
+  ],{cwd:new URL('scripts/evals/pinterest/',root), encoding:'utf8',env:{PATH:process.env.PATH}})) : [];
   const https = local.origin.replace('http:', 'https:');
   // Map only this test's Supabase transport to loopback HTTP. Do not relax authConfig.
   t.mock.method(globalThis, 'fetch', async (input, init) => {
@@ -59,12 +64,28 @@ function transport(t, local) {
     if (url.origin === https && /^\/(auth|rest)\/v1\//.test(url.pathname)) {
       return original(local.origin + url.pathname + url.search, {...init, redirect:'error'});
     }
+    if (withClip && url.href==='http://127.0.0.1:'+(process.env.PINTEREST_CLIP_PORT??'8787')+'/rank') {
+      assert.equal(init.redirect,'error');
+      return original(url,init);
+    }
+    if (withClip && url.origin==='https://i.pinimg.com') {
+      const i = Number(url.pathname.match(/\/(\d+)\.png$/)?.[1]);
+      assert.ok(shapes[i]);
+      return new Response(Buffer.from(shapes[i],'base64'),{headers:{'content-type':'image/png'}});
+    }
     if (url.origin !== 'https://api.pinterest.com') throw Error('Unexpected outbound request');
     calls.push(url.pathname);
     if (url.pathname === '/v5/oauth/token') return Response.json({
       token_type:'bearer', access_token:'test-pinterest', expires_in:600, scope:'boards:read pins:read',
     });
     if (new Headers(init.headers).get('authorization') !== 'Bearer test-pinterest') return new Response(null,{status:401});
+    if (withClip && url.pathname === '/v5/boards/10/pins') {
+      const start=url.searchParams.has('bookmark')?12:0;
+      return Response.json({items:shapes.slice(start,start+12).map((_,i)=>({
+        id:String(start+i+1),title:'Forma '+(start+i),is_owner:false,
+        media:{media_type:'image',images:{'600x':{url:'https://i.pinimg.com/600x/'+(start+i)+'.png'}}},
+      })), bookmark:start?null:'second'});
+    }
     if (url.pathname === '/v5/boards') return Response.json({items:[{id:'10',name:'Corrida',privacy:'PUBLIC'}]});
     if (url.pathname === '/v5/pins') return Response.json({items:[]});
     if (url.pathname === '/v5/boards/10/pins') return Response.json({items:[{
@@ -119,7 +140,7 @@ async function openLibrary(page, origin, projectId) {
       if (url.pathname === '/app.js') return route.fulfill({contentType:'text/javascript',body:bundle.outputFiles[0].text});
       if (url.pathname.startsWith(api)) return route.continue();
     }
-    if (url.href === 'https://i.pinimg.com/600x/synthetic.png') return route.fulfill({status:204});
+    if (url.origin === 'https://i.pinimg.com') return route.fulfill({status:204});
     return route.abort();
   });
   page.setDefaultTimeout(5000);
@@ -169,22 +190,56 @@ test('Pinterest · dois logins e projetos Supabase locais, Pages e seletor reais
     callback.searchParams.set('code', 'synthetic');
     assert.equal((await owner.ctx.request.get(callback.href, {maxRedirects:0})).status(), 200);
     await button('Atualizar conexão').click();
-    await button('Pastas').click();
-    await button('Corrida').click();
-    await page.getByLabel('Selecionar pin: Largada').check();
-    await button('Selecionados (1)').click();
-    assert.equal(await page.getByLabel('Selecionar pin: Largada').isChecked(), true);
+    if (withClip) {
+      page.setDefaultTimeout(25000);
+      const search=page.getByRole('searchbox',{name:'Buscar nos salvos'});
+      await search.fill('red circle on white background');
+      await button('Buscar por imagem').click();
+      const choice=page.getByLabel('Selecionar pin: Forma 0',{exact:true});
+      await choice.waitFor();
+      assert.equal(await page.getByRole('checkbox').first().getAttribute('aria-label'),'Selecionar pin: Forma 0');
+      await page.getByText('24 imagens analisadas',{exact:true}).waitFor();
+      await choice.check();
+      const [response] = await Promise.all([
+        page.waitForResponse(r=>r.url()===origin+api+'curate'),
+        button('Mais como estes').click(),
+      ]);
+      assert.equal(response.status(),200);
+      await choice.waitFor({state:'detached'});
+      await page.locator('[aria-label="Pinterest"][aria-busy="false"]').waitFor();
+      assert.equal(await choice.count(),0);
+      assert.ok(await page.getByRole('checkbox').count()>0);
+      await button('Selecionados (1)').click();
+      assert.ok(await choice.isChecked());
+      await search.fill('Quero criar um post sobre submarino');
+      await search.press('Enter');
+      await page.getByText('Nenhuma correspondência nesta amostra.').waitFor();
+      assert.equal(await page.getByRole('checkbox').count(),0);
+      assert.equal(await page.evaluate(()=>localStorage.length+sessionStorage.length),0);
+      t.diagnostic('CLIP real · 24 imagens sintéticas · busca, refinamento e abstenção');
+    } else {
+      await button('Pastas').click();
+      await button('Corrida').click();
+      await page.getByLabel('Selecionar pin: Largada').check();
+      await button('Selecionados (1)').click();
+      assert.equal(await page.getByLabel('Selecionar pin: Largada').isChecked(), true);
+    }
 
     const {sessionId} = await (await owner.send('status')).json();
     assert.ok(sessionId);
     assert.equal((await other.send('status',{projectId})).status(), 404);
     assert.equal((await other.send('pins',{projectId,sessionId})).status(), 404);
     assert.equal((await other.send('pins',{sessionId})).status(), 401);
+    assert.equal((await other.send('curate',{projectId,sessionId,query:'Nike'})).status(),404);
+    assert.equal((await other.send('curate',{sessionId,query:'Nike'})).status(),401);
     assert.equal((await owner.send('pins',{projectId:other.project.id,sessionId})).status(), 404);
     await button('Encerrar acesso').click();
     await button('Conectar Pinterest').waitFor();
     assert.equal((await owner.send('pins',{sessionId})).status(), 401);
-    assert.deepEqual(calls, ['/v5/oauth/token','/v5/pins','/v5/boards','/v5/boards/10/pins']);
+    assert.equal((await owner.send('curate',{sessionId,query:'Nike'})).status(),401);
+    assert.deepEqual(calls, withClip
+      ? ['/v5/oauth/token',...Array(3).fill(['/v5/boards','/v5/boards/10/pins','/v5/boards/10/pins']).flat()]
+      : ['/v5/oauth/token','/v5/pins','/v5/boards','/v5/boards/10/pins']);
     for (const {ctx} of [owner, other]) {
       assert.equal((await ctx.request.post(origin + '/auth/sign-out', {headers, maxRedirects:0})).status(), 200);
     }

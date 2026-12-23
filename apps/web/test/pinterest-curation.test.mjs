@@ -21,7 +21,7 @@ function Demo(){
   return <>
     <button onClick={()=>change('b')}>Outra conta</button>
     <button onClick={()=>toggle(!active)}>Alternar painel</button>
-    <ReferenceExploration active={active} userId={user} projectId="${projectId}"/>
+    <ReferenceExploration active={active} userId={user} projectId="${projectId}" intent="Nike"/>
   </>;
 }
 createRoot(document.getElementById('app')).render(<Demo/>);`;
@@ -56,6 +56,66 @@ async function fixture(t,reply) {
   const check=id=>page.getByLabel('Selecionar pin: Pin '+id,{exact:true});
   return {page,button,calls,check};
 }
+
+test('pedido do post traz sugestões só ao solicitar e a seleção refina a busca sem outra mensagem',options,async t=>{
+  const {page,button,calls,check}=await fixture(t,(op,body)=>{
+    if(op==='status')return {json:{...status(),curation:true}};
+    if(op==='boards')return {json:{boards:[{id:'10.pasta',name:'Foto'}]}};
+    if(op==='pins')return {json:{references:[pin('2')]}};
+    if(op==='disconnect')return {json:{available:true,connected:false}};
+    if(body.query==='ausente')return {json:{references:[],partial:false,checked:24}};
+    if(body.query==='erro')return {status:503,json:{}};
+    if(body.query==='conta')return {status:403,json:{error:'pinner_data_access_denied'}};
+    if(body.query==='troca')return {status:422,json:{error:'selection_changed'}};
+    return {json:{references:[{...pin(body.anchors?'3':'1'),cue:'Movimento'}],checked:24,partial:true}};
+  });
+  const field=page.getByRole('searchbox',{name:/Buscar nos salvos/});
+  await field.waitFor();
+  assert.equal(await field.inputValue(),'Nike');
+  assert.deepEqual(calls.map(([op])=>op),['status']);
+  await field.press('Enter');
+  await page.getByText('Movimento',{exact:true}).waitFor();
+  await page.getByText(/24 imagens analisadas.*parcial/).waitFor();
+  await check('1').check();
+  assert.deepEqual(calls.at(-1),['curate',{projectId,sessionId,query:'Nike'}]);
+  await button('Mais como estes').click();
+  await check('3').waitFor();
+  assert.deepEqual(calls.at(-1),['curate',{projectId,sessionId,query:'Nike',anchors:['1']}]);
+  await button('Selecionados (1)').click();
+  assert.ok(await check('1').isChecked());
+  await button('Pastas').click();
+  await button('Foto').click();
+  await check('2').waitFor();
+  await field.fill('ausente');
+  await button('Buscar por imagem').click();
+  await page.getByText('Nenhuma correspondência nesta amostra.').waitFor();
+  assert.deepEqual(calls.at(-1),['curate',{projectId,sessionId,query:'ausente',boardId:'10.pasta'}]);
+  for (const [query,message] of [['erro',/Busca visual indisponível/],['troca',/fora da amostra/],['conta',/ainda não liberou/]]) {
+    await field.fill(query);
+    await field.press('Enter');
+    await page.getByRole('alert').filter({hasText:message}).waitFor();
+    assert.equal(await page.getByText('Nenhuma correspondência nesta amostra.').count(),0);
+    assert.equal(await page.locator('.reference-results').count(),0);
+  }
+  await button('Selecionados (0)').waitFor();
+  await button('Encerrar acesso').click();
+  await button('Conectar Pinterest').waitFor();
+  assert.equal(await field.count(),0);
+  assert.deepEqual(await page.evaluate(()=>[localStorage.length,sessionStorage.length]),[0,0]);
+});
+
+test('cancelar a curadoria impede que uma resposta tardia recomponha a lista',options,async t=>{
+  let complete;
+  const delayed=new Promise(resolve=>{complete=resolve;});
+  const {page,button,check}=await fixture(t,op=>op==='status'?{json:{...status(),curation:true}}:delayed);
+  await button('Buscar por imagem').click();
+  await button('Cancelar busca').click();
+  await page.locator('[aria-label="Pinterest"][aria-busy="false"]').waitFor();
+  complete({json:{references:[pin('1')],checked:1,partial:false}});
+  await button('Selecionados (0)').click();
+  await button('Selecionados (0)').click();
+  assert.equal(await check('1').count(),0);
+});
 
 test('OAuth em outra aba, seleção entre pastas e encerramento sem anexos, histórico ou IA',options,async t=>{
   let connected=false;

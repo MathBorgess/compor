@@ -5,6 +5,37 @@ import {
   origin, fixture, button, editor, field, input, format, createCalls, createProject, openPinSelection,
 } from './first-post-composer-fixture.mjs';
 
+for (const width of [1440,390]) test(`triagem visual no primeiro post a ${width}px reaproveita o pedido sem criar um post`, {skip,timeout:60000}, async t=>{
+  const {page,catalog,chats,referenceCalls}=await fixture(t,{width,height:844},{withPin:true});
+  const searches=[];
+  await page.route('**/api/studio/pinterest/status',route=>route.fulfill({json:{
+    available:true,connected:true,sessionId:projectId,expiresAt:Date.now()+60000,curation:true,
+  }}));
+  await page.route('**/api/studio/pinterest/curate',route=>{
+    const body=route.request().postDataJSON();
+    searches.push(body);
+    return route.fulfill({json:{checked:24,partial:false,references:body.anchors?[]:[{...pin,cue:'Plano fechado'}]}});
+  });
+  await createProject(page,'Oficina');
+  await input(page).fill(requestText);
+  await button(editor(page),'Adicionar referências ao post').click();
+  const panel=page.getByRole('dialog',{name:'Referências deste post'});
+  await button(panel,'Pinterest').click();
+  const query=panel.getByRole('searchbox',{name:'Buscar nos salvos'});
+  assert.equal(await query.inputValue(),requestText);
+  assert.deepEqual(searches,[]);
+  await query.press('Enter');
+  await panel.getByRole('checkbox',{name:`Selecionar pin: ${pin.title}`}).check();
+  await panel.getByText('Plano fechado',{exact:true}).waitFor();
+  assert.ok(await panel.evaluate(node=>node.scrollWidth<=node.clientWidth+1));
+  await button(panel,'Mais como estes').click();
+  await panel.getByText('Nenhuma correspondência nesta amostra.').waitFor();
+  assert.deepEqual(searches.map(({query,anchors})=>[query,anchors]),[[requestText,undefined],[requestText,[pin.id]]]);
+  await button(panel,'Voltar ao post').click();
+  assert.equal(await input(page).inputValue(),requestText);
+  assert.deepEqual([referenceCalls,chats,createCalls(catalog)],[[],[],[]]);
+});
+
 for (const variant of [
   { label: 'desktop', width: 1440, height: 960, modal: false, usePhoto: true },
   { label: 'mobile', width: 390, height: 844, modal: true, usePhoto: false },

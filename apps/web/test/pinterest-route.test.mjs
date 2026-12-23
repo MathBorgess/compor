@@ -47,7 +47,7 @@ function fixture() {
         return state.owns;
       },
     });
-    if (['pins','boards','disconnect'].includes(operation)) input = {sessionId, ...input};
+    if (['pins','boards','disconnect','curate'].includes(operation)) input = {sessionId, ...input};
     const request = new Request(path + operation + query, {
       method: method ?? (operation === 'callback' ? 'GET' : 'POST'),
       headers: {
@@ -73,7 +73,7 @@ function fixture() {
       if (status.connected) {
         assert.match(status.sessionId, /^[a-f0-9-]{36}$/);
         assert.equal(status.expiresAt, state.now + Math.min(state.expires, 3600) * 1000);
-        assert.deepEqual(Object.keys(status).sort(), ['available', 'connected', 'expiresAt', 'sessionId']);
+        assert.deepEqual(Object.keys(status).sort(), ['available', 'connected', ...state.provider.curator?['curation']:[], 'expiresAt', 'sessionId']);
         sessionId = status.sessionId;
       }
     }
@@ -128,6 +128,41 @@ test('conecta uma vez, pagina pins e pastas no escopo do projeto e encerra o ace
   assert.deepEqual(await (await send('disconnect')).json(), {available: true, connected: false});
   assert.equal(cookies.size, 0);
   assert.equal((await send('pins')).status, 401);
+});
+
+test('curadoria exige sessão, pasta assinada e projeto do titular antes de ler imagens',async()=>{
+  const {send,connect,state}=fixture();
+  const input={projectId,query:'Nike'};
+  assert.equal((await send('curate',{input})).status,401);
+  await connect();
+  assert.equal((await send('curate',{input})).status,503);
+  let count=0;
+  state.provider.curator=async(api,token,request,signal)=>{
+    count++;
+    assert.equal(api,state.provider.api);
+    assert.equal(token,'provider-token');
+    assert.deepEqual(request,{query:'Nike',anchors:['5'],boardId:'1234'});
+    assert.equal(signal.aborted,false);
+    return {checked:0,references:[],partial:false};
+  };
+  assert.equal((await (await send('status')).json()).curation,true);
+  for(const extra of [{query:'  '},{query:'...'}, {query:'a'.repeat(321)}, {anchors:Array(7).fill('1')},
+    {anchors:['2','2']},{anchors:['http://localhost/']},{boardId:'1234'}, {images:['forged']}, {bookmark:'1234'}]){
+    assert.equal((await send('curate',{input:{...input,...extra}})).status,400);
+  }
+  assert.equal((await send('curate',{origin:'https://other.example',input})).status,403);
+  assert.equal((await send('curate',{input:{...input,sessionId:randomUUID()}})).status,401);
+  const {boards:[{id:boardId}]}=await (await send('boards')).json();
+  state.owns=false;
+  assert.equal((await send('curate',{input})).status,404);
+  state.owns=true;
+  assert.equal(count,0);
+  assert.equal((await send('curate',{input:{...input,boardId,anchors:['5']}})).status,200);
+  await connect();
+  assert.equal((await send('curate',{input:{...input,boardId}})).status,400);
+  assert.equal(count,1);
+  state.provider.curator=async()=>{state.now+=3600001;return {references:[]};};
+  assert.equal((await send('curate',{input})).status,401);
 });
 
 test('sem chaves válidas a conexão fica indisponível, sem simular acesso', async () => {

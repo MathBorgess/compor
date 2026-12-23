@@ -24,7 +24,13 @@
 .reference-step .reference-search-heading { order:0;margin:0 0 24px; }
 .reference-step .reference-search-heading > h2 { display:none; }
 .reference-step .reference-search-heading p { margin:0;color:var(--studio-muted);font-size:14px; }
-.reference-step .pinterest-library { grid-template-columns:minmax(0,1fr);overflow-wrap:anywhere; }
+.reference-step .pinterest-library { display:grid;gap:14px;grid-template-columns:minmax(0,1fr);overflow-wrap:anywhere; }
+.pinterest-library > :is(small,p) { color:var(--studio-muted);margin:0;line-height:1.45; }
+.pinterest-library .reference-card-copy strong { display:block;font-size:13px;color:var(--studio-cobalt);margin-top:8px; }
+.pinterest-library form input { min-width:0;width:100%; }
+@media(max-width:560px) {
+ .reference-exploration .pinterest-library form { display:grid;grid-template-columns:minmax(0,1fr); }
+}
 .reference-step .pinterest-library .reference-workbench-actions > button { white-space:normal;max-width:100%; }
 .reference-step .reference-exploration form { display:flex;flex-wrap:wrap;align-items:end;gap:16px; }
 .reference-step .reference-exploration form label { display:grid;gap:8px; }

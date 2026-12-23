@@ -2,6 +2,8 @@ import {createHash, randomBytes} from 'node:crypto';
 import {z} from 'zod';
 import type {Actor} from './agent-auth.ts';
 import {createPinterestApi, PinterestError} from './pinterest-api.ts';
+import {createPinterestCurator, SelectionChanged} from './pinterest-curator.ts';
+import {visualIntent} from './pinterest-intent.ts';
 import {boardHandle, verifiedBoardId, pinterestPath, pinterestSession, setPinterestCookie, verifiedSessionId} from './pinterest-session.ts';
 
 const noStore = {'Cache-Control': 'private, no-store', 'Referrer-Policy': 'no-referrer'};
@@ -10,9 +12,14 @@ const project = z.strictObject({projectId: z.uuid()});
 const connected = project.extend({sessionId: z.uuid()});
 const boards = connected.extend({bookmark: z.string().regex(/^[!-~]{1,2048}$/).optional()});
 const pins = boards.extend({boardId: z.string().regex(/^[0-9]{1,32}\.[a-zA-Z0-9_-]{43}$/).optional()});
-const schemas = {status: project, disconnect: connected, boards, pins};
+const curate = connected.extend({
+  boardId:pins.shape.boardId,
+  query:z.string().trim().min(1).max(320).refine(text => Boolean(visualIntent(text))),
+  anchors:z.array(z.string().regex(/^[0-9]{1,32}$/)).min(1).max(6).refine(ids => new Set(ids).size === ids.length).optional(),
+});
+const schemas = {status: project, disconnect: connected, boards, pins, curate};
 type PostOperation = keyof typeof schemas | 'start';
-type RequestBody = z.infer<typeof project> & Partial<z.infer<typeof pins>>;
+type RequestBody = z.infer<typeof project> & Partial<z.infer<typeof pins> & z.infer<typeof curate>>;
 
 export function pinterestProvider(appOrigin: string, env: NodeJS.ProcessEnv = process.env) {
   const {PINTEREST_CLIENT_ID: clientId, PINTEREST_CLIENT_SECRET: clientSecret, PINTEREST_COOKIE_KEY: secret} = env;
@@ -20,7 +27,7 @@ export function pinterestProvider(appOrigin: string, env: NodeJS.ProcessEnv = pr
   const key = Buffer.from(secret, 'base64');
   if (key.length !== 32 || key.toString('base64') !== secret) return null;
   const redirectUri = appOrigin + pinterestPath + '/callback';
-  return {clientId, key, api: createPinterestApi({clientId, clientSecret, redirectUri})};
+  return {clientId, key, api: createPinterestApi({clientId, clientSecret, redirectUri}), curator:createPinterestCurator(env)};
 }
 
 type Dependencies = {
@@ -103,7 +110,7 @@ async function callback(
 }
 
 async function list(
-  operation: 'boards' | 'pins', input: RequestBody, provider: Provider,
+  operation: 'boards' | 'pins' | 'curate', input: RequestBody, provider: Provider, signal:AbortSignal,
   access: NonNullable<ReturnType<Session['read']>>,
 ) {
   try {
@@ -113,11 +120,18 @@ async function list(
     }
     const boardId = input.boardId ? verifiedBoardId(input.boardId, access.boardKey) : undefined;
     if (boardId === null) return json({error: 'invalid_request'}, 400);
+    if (operation === 'curate') {
+      if (!provider.curator || !input.query) return json({error:'unavailable'},503);
+      return json(await provider.curator(provider.api, access.value, {
+        query:input.query, anchors:input.anchors, boardId,
+      },signal));
+    }
     const {references, bookmark} = await provider.api.pins(access.value, boardId, input.bookmark);
     return json({references: references.map(({id, title, originUrl, previewUrl}) => ({
       id, title, originUrl, previewUrl,
     })), bookmark});
   } catch (error) {
+    if (error instanceof SelectionChanged) return json({error:'selection_changed'},422);
     if (error instanceof PinterestError && error.status === 401) {
       // A late response must not erase a newer OAuth grant from another tab.
       return json({error: 'connection_required'}, 401);
@@ -139,6 +153,7 @@ async function post(
   const access = stored?.projectId === input.projectId ? stored : null;
   if (operation === 'status') return json({
     available: Boolean(provider), connected: Boolean(access),
+    ...(access && provider?.curator ? {curation:true} : {}),
     ...(access ? {sessionId: access.sessionId, expiresAt: access.expires} : {}),
   });
   if (!provider || !session) return operation === 'start' ? resultPage(503) : json({error: 'unavailable'}, 503);
@@ -155,7 +170,9 @@ async function post(
     setPinterestCookie(response, appOrigin, 'pending');
     return setPinterestCookie(response, appOrigin, 'access');
   }
-  return list(operation, input, provider, access);
+  const response = await list(operation, input, provider, request.signal, access);
+  if (access.expires <= (deps.now ?? Date.now)()) return json({error:'connection_required'},401);
+  return response;
 }
 
 function isOperation(value: string): value is PostOperation | 'callback' {
