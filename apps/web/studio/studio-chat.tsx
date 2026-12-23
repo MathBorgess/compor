@@ -32,7 +32,7 @@ import { prepareArtworkTransport, artworkSourceFingerprint, ArtworkTransportRequ
 import { sameCreativeFields } from "../lib/studio-state.ts";
 import { postFormatSummary } from "../lib/studio-post-formats.ts";
 import {carouselCopyForChat} from '../lib/studio-carousel-client';
-import { loadReadinessFeedback } from '../lib/studio-readiness.ts';
+import { loadStudioFeedback } from '../lib/studio-feedback.ts';
 import { canStartReferenceRound, ensureReferenceRound, readReferenceRound, referenceFingerprint, referenceRoundKey } from '../lib/studio-reference-round.ts';
 import { assessReadiness } from '@compor/agile-deliberation/readiness';
 import { referenceImagesForRequest } from "../lib/studio-reference-images.ts";
@@ -61,7 +61,7 @@ function historyForChat(state:StudioState,conversationId:string|undefined) {
 }
 function contextForChat(
   state:StudioState, draft:StudioState['drafts'][number] | null, conversationId:string|undefined,
-  feedback:Awaited<ReturnType<typeof loadReadinessFeedback>>,
+  feedback:Awaited<ReturnType<typeof loadStudioFeedback>>,
   readiness:Omit<ReturnType<typeof assessReadiness>,'next'>,
 ) {
   return {
@@ -159,6 +159,7 @@ const resolvedPostTitle=(state:StudioState,pieceId:string|undefined,headline:str
 
 export default function StudioChat({
   state:sourceState,
+  readFeedback=loadStudioFeedback,
   projectRevision,
   getState:readState,
   change:writeState,
@@ -206,6 +207,7 @@ export default function StudioChat({
   onReadImage,
   onOpenAttempt,
 }: { state:StudioState;projectRevision?:number;getState:()=>StudioState;change:(update:(state:StudioState)=>StudioState)=>StudioState|null;flush:()=>Promise<unknown>;tools:RefObject<ReturnType<typeof createStudioTools>|null>;hasApiKey:boolean;getApiKey:()=>string;credentialSource?:CredentialSource;credentialEpoch?:number;canUseAI?:boolean;onUseAI?:()=>void;onUseImage:(image:ImageSelection)=>Promise<boolean>;prepareImageVersion?:(context:SaveDraftInput)=>Promise<ActionResult>;loadReference:(id:string)=>Promise<StoredImage|null|undefined>;loadBase?:(context:ImageContext&{frameId?:string})=>Promise<StoredImage|null|undefined>;loadAnchor?:(context:ImageContext,anchorFrameId:string)=>Promise<StoredImage|null|undefined>;activeFrameId?:string|null;externalPrompt?:{text:string;nonce:number}|null;initialMessage?:string;initialPostRequest?:InitialPostRequest;messageDraft?:string;onMessageDraftChange?:(value:string)=>void;connection?:ReactNode;explorationRecovery?:ReactNode;developerMode?:boolean;conversationId?:string;readOnly?:boolean;allowReferenceAnalysis?:boolean;onReferenceWait?:(conversationId:string,waiting:boolean)=>void;onRevealArt?:()=>void;
+  readFeedback?:typeof loadStudioFeedback;
   onReviewPlan?:()=>void;
   checkImageMarker?:(newPost?:boolean)=>Promise<boolean>;
   retiredImage?:{id:string;stored:boolean};
@@ -989,7 +991,7 @@ export default function StudioChat({
         const digest=await sha256Hex(referenceContextValue);
         if(!allowed())return;
         if(!canStartReferenceRound({record:existing,round,fingerprint:referenceSet,context:digest,failed:failedAutomatic.current===identity}))return;
-        const feedback=await loadReadinessFeedback(before.projectId,before.references,fetch,conversationId==='references'?undefined:conversationId);
+        const feedback=await readFeedback(before.projectId,before.references,fetch,conversationId==='references'?undefined:conversationId);
         const readiness=assessReadiness({brief:before.brief,persona:before.persona,direction:before.direction,references:before.references,referenceFeedback:feedback.referenceFeedback});
         if(!allowed()||getState().revision!==before.revision||referenceFingerprint(getState())!==referenceSet||readReferenceRound(getState())?.epoch!==round.epoch)return;
         const visuals=selectedVisualsAvailable?await prepareRequestVisuals(before,conversationId,requestId,loadReference,Boolean(createVisualAuthoritySnapshot)):null;
@@ -1081,7 +1083,7 @@ export default function StudioChat({
       assertInitialPostIsCurrent();
       if(!credentialIsCurrent()||!visualIsCurrent())return;
       if(!selected)throw Error("Selecione um post antes de conversar.");
-      const feedback=before.references.length?await loadReadinessFeedback(before.projectId,before.references,fetch,conversationId==='references'?undefined:conversationId):{referenceFeedback:[],accountHints:[],availability:'available' as const};
+      const feedback=before.references.length?await readFeedback(before.projectId,before.references,fetch,conversationId==='references'?undefined:conversationId):{referenceFeedback:[],accountHints:[],availability:'available' as const};
       const baseId=storedBase?selected?.pieceId:null;
       const anchorId=storedAnchor&&anchorFrame&&anchorFrame.id!==baseId?anchorFrame.id:null;
       const requestIsCurrent=()=>mounted.current&&credentialIsCurrent()&&visualIsCurrent()&&

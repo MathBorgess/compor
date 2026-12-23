@@ -59,7 +59,8 @@ const phoenixTargetFormat = (postFormat?: PostFormat) =>
   : postFormat === 'collection' ? 'ad_performance_4:5'
   : 'single_feed';
 
-export async function searchReferences({projectId,query,postFormat,signals,history=[],discoveryOnly=false,fetchApi=fetch}:{projectId:string;query:string;postFormat?:PostFormat;signals:ReferenceSignal[];history?:ReferenceHistoryEntry[];discoveryOnly?:boolean;fetchApi?:typeof fetch}) {
+/** Historical evaluation only. A fixture is mandatory; the studio never fetches RSS. */
+export async function searchReferences({projectId,query,postFormat,signals,history=[],discoveryOnly=false,fetchApi}:{projectId:string;query:string;postFormat?:PostFormat;signals:ReferenceSignal[];history?:ReferenceHistoryEntry[];discoveryOnly?:boolean;fetchApi:typeof fetch}) {
   const projectSignals=signals.filter(signal=>signal.projectId===projectId);
   const taste:UserTasteProfile={user_id:'current',preferred_boards_by_goal:{},visual_dna_rules:[],negative_constraints:[],updated_at:new Date().toISOString()};
   const affinities=boardAffinities(projectSignals);

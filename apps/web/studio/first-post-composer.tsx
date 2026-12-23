@@ -54,6 +54,8 @@ export type FirstPostComposerProps = {
   question?: {prompt: string; choices: readonly FirstPostAction[]};
   chatDetails?: ReactNode;
   chatOpen?: boolean;
+  onChatClose:()=>void;
+  chatKey: string;
   plan?: readonly {id:string; position:number; headline:string; role:string}[];
   cover?: Blob|null;
   readOnly?: boolean;
@@ -102,8 +104,11 @@ export default function FirstPostComposer({
   details, materials = noMaterials, referenceSelectionPending = false, onRemoveMaterial, onMaterialRoleChange,
   referencesOpen, onOpenReferences, onCloseReferences, references,
   primaryAction, secondaryActions, status, issue, question, chatDetails, readOnly = false,
-  notice, previewRatio, previewStatus, plan, cover, chatOpen,
+  notice, previewRatio, previewStatus, plan, cover, chatOpen, chatKey, onChatClose,
 }: FirstPostComposerProps) {
+  const [expanded,setExpanded]=useState(()=>{
+    try{return sessionStorage.getItem(chatKey)==='1';}catch{return false;}
+  });
   const coverUrl = useObjectUrl(cover ?? null);
   const headingId = useId(), messageId = useId(), nameId = useId(), contextId = useId(), dialogId = useId(), previewId = useId();
   const contextHeadingId = useId(), contextDescriptionId = useId();
@@ -231,7 +236,12 @@ export default function FirstPostComposer({
               {secondaryActions&&<div className="first-post-composer__inline-actions">{secondaryActions}</div>}
             </div>}
           </form>
-          {chatDetails && <details className="first-post-composer__chat-details" open={chatOpen}>
+          {chatDetails && <details className="first-post-composer__chat-details" open={chatOpen||expanded} onToggle={event=>{
+            const open=event.currentTarget.open;
+            setExpanded(open);
+            if(!open)onChatClose();
+            try{if(open)sessionStorage.setItem(chatKey,'1');else sessionStorage.removeItem(chatKey);}catch{/* Keep the choice in this view. */}
+          }}>
             <summary>Ver conversa</summary>
             {chatDetails}
           </details>}

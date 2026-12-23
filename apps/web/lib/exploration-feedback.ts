@@ -1,8 +1,7 @@
 import * as z from './schema.ts';
 import {criterionChoice} from './studio-direction.ts';
 import type {StudioState} from './studio-domain.ts';
-import {generatedSignalsSchema,currentGeneratedFeedback,type GeneratedSignal} from './generated-feedback-contract.ts';
-import {referenceSignalsResponseSchema,currentReferenceFeedback,type ReferenceSignal} from './reference-exploration-contract.ts';
+import {generatedSignalsSchema} from './generated-feedback-contract.ts';
 
 const gateSchema=z.object({status:z.enum(['active','awaiting_feedback'])});
 
@@ -14,25 +13,17 @@ export async function readExplorationGate(projectId:string, signal?:AbortSignal)
   return gateSchema.parse(await response.json()).status;
 }
 
-/** Account history is always read; a post additionally reads its own project-scoped signals. */
+/** Only generated images inform new plans. Legacy Pinterest signals remain in the profile. */
 export async function readExplorationSignals(projectId:string, conversationId:string, fetchApi:typeof fetch, signal?:AbortSignal) {
-  async function read(path:string,scope:'account'|'project') {
-    const response=await fetchApi(path,{method:'POST',headers:{'content-type':'application/json'},signal,
+  async function read(scope:'account'|'project') {
+    const response=await fetchApi('/api/studio/explorations/signals',{method:'POST',headers:{'content-type':'application/json'},signal,
       body:JSON.stringify({projectId,scope,...(scope==='project'?{pieceId:conversationId}:{})}),
     });
     if(!response.ok)throw Error('feedback_unavailable');
-    return response.json();
+    return generatedSignalsSchema.parse(await response.json()).signals;
   }
-  const [generated,external]=await Promise.all(['/api/studio/explorations/signals','/api/studio/references/signals']
-    .map(path=>Promise.all([read(path,'account'),...(conversationId==='references'?[]:[read(path,'project')])])));
-  return {
-    generatedSignals:generated.flatMap(value=>generatedSignalsSchema.parse(value).signals),
-    referenceSignals:external.flatMap(value=>referenceSignalsResponseSchema.parse(value).signals),
-  };
-}
-
-export function planningFeedback(generated:GeneratedSignal[],external:ReferenceSignal[]) {
-  return [...currentGeneratedFeedback(generated),...currentReferenceFeedback(external)];
+  if(conversationId==='references')return read('account');
+  return (await Promise.all([read('account'),read('project')])).flat();
 }
 
 export function planningCriteria(direction:StudioState['direction']) {

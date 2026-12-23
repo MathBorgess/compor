@@ -18,7 +18,7 @@ test('usa sinais explícitos vigentes sem contar múltiplas vezes a mesma refer�
   const comment={...signal,id:'00000000-0000-4000-8000-000000000005',action:'comment',comment:'gosto do contraste',createdAt:'2026-11-06T12:02:00.000Z'};
   assert.deepEqual(boardAffinities([signal,correction,comment]),[{board,positive_actions:0,total_impressions:1,affinity_score:1/3}]);
 });
-test('busca restrita a boards do catálogo e não envia briefing ao provedor',async()=>{
+test('baseline offline do PR 61 restringe boards e não envia briefing ao provedor',async()=>{
   const urls=[];const result=await searchReferences({projectId,query:'tipografia informação privada',signals:[],fetchApi:async url=>{urls.push(String(url));return new Response(feed,{status:200});}});
   assert.equal(result.status,'ok');assert.ok(result.references.length>0);assert.ok(urls.length>0);
   assert.ok(urls.every(url=>url.startsWith('https://www.pinterest.com/')&&!url.includes('privada')&&!url.includes('?')));
@@ -61,15 +61,20 @@ test('consulta de histórico só lê a conta autenticada, sem autorização para
   assert.deepEqual(await(await route(request({projectId}))).json(),{references:[]});
   assert.equal(reads,1);assert.equal(searches,0);
 });
-test('metadados de seleção precisam corresponder ao pin escolhido',async()=>{
+test('metadados inconsistentes são recusados e uma seleção de pin legado nunca é gravada',async()=>{
   const reference={id:'12345',title:'Tipografia',board,originUrl,previewUrl};
   let writes=0;
   const route=createReferenceSignalsRoute({appOrigin:origin,resolveActor:async()=>({userId:projectId,token:'token'}),ownsProject:async()=>true,store:()=>({list:async()=>[],insert:async input=>{writes++;return {...input,createdAt:signal.createdAt};}})});
-  const {createdAt,...input}=signal;
+  const input={...signal};delete input.createdAt;
   assert.equal((await route(request({...input,reference:{...reference,id:'unrelated'}}))).status,400);
   assert.equal((await route(request({...input,action:'rejected',reference}))).status,400);
   assert.equal(writes,0);
-  assert.equal((await route(request({...input,reference}))).status,201);assert.equal(writes,1);
+  for(const body of [input,{...input,reference},{...input,action:'comment',comment:'novo pin'}]){
+    const response=await route(request(body));
+    assert.equal(response.status,410);
+    assert.deepEqual(await response.json(),{error:'pinterest_disconnected_retired'});
+  }
+  assert.equal(writes,0);
 });
 test('bloqueia busca sem consentimento ou projeto de outra pessoa',async()=>{
   let searches=0;const deps={appOrigin:origin,resolveActor:async()=>({userId:projectId,token:'token'}),ownsProject:async(_,id)=>id===projectId,store:()=>({list:async()=>[],insert:async()=>signal}),search:async()=>{searches++;return {status:'ok',references:[]};}};
@@ -165,7 +170,7 @@ test('repetir a seleção consulta o mesmo id e só aceita conteúdo idêntico',
   const row={id:signal.id,project_id:projectId,origin_url:originUrl,board,action:'selected',comment:'',supersedes:null,created_at:signal.createdAt,reference_data:reference};
   const calls=[];
   const store=createReferenceSignalStore({config:{service:'https://db.example',app:origin,key:'public'},actor:{userId:projectId,token:'jwt'},fetchApi:async(url,options)=>{calls.push({url:new URL(url),options});return options.method==='POST'?new Response('{}',{status:409}):Response.json([row]);}});
-  const {createdAt,...input}=signal;
+  const input={...signal};delete input.createdAt;
   assert.deepEqual(await store.insert({...input,reference}),{...signal,reference});
   assert.equal(calls[1].url.searchParams.get('id'),`eq.${signal.id}`);assert.equal(calls[1].url.searchParams.get('owner_id'),`eq.${projectId}`);
   assert.equal(calls[1].options.headers.authorization,'Bearer jwt');
@@ -185,15 +190,31 @@ test('aceita identificador opaco usado no feed público sem ampliar hosts',()=>{
   const result=parseReferenceFeed(feed.replaceAll('12345',opaque),board);
   assert.equal(result[0]?.originUrl,`https://www.pinterest.com/pin/${opaque}/`);
 });
-test('prévia exige conta, projeto, consentimento e host fixo; recusa redirecionamento',async()=>{
+test('busca desligada não consulta histórico, sinais ou rede mesmo com sessão e consentimento',async t=>{
+  const outgoing=t.mock.method(globalThis,'fetch',async()=>{throw Error('network');});
+  const store=t.mock.fn(()=>{throw Error('unexpected history or signal read');});
+  const route=createReferenceSearchRoute({appOrigin:origin,resolveActor:async()=>({userId:projectId,token:'token'}),ownsProject:async()=>true,store});
+  for(const discoveryOnly of [true,false]){
+    const response=await route(request({projectId,query:'tipografia',consentExternalSearch:true,discoveryOnly}));
+    assert.equal(response.status,410);
+    assert.deepEqual(await response.json(),{error:'pinterest_disconnected_retired'});
+    assert.equal(response.headers.get('cache-control'),'no-store');
+  }
+  assert.equal(store.mock.callCount(),0);
+  assert.equal(outgoing.mock.callCount(),0);
+});
+test('prévia desativada não baixa pins, mesmo com sessão, consentimento e host autorizado',async t=>{
   const {createReferencePreviewRoute}=await import('../lib/reference-preview-route.ts');
-  let calls=0,options;const route=createReferencePreviewRoute({appOrigin:origin,resolveActor:async()=>({userId:projectId,token:'token'}),ownsProject:async(_,id)=>id===projectId,fetchApi:async(_url,opts)=>{calls++;options=opts;return new Response(Buffer.from([255,216,255,1,2]));}});
+  const outgoing=t.mock.method(globalThis,'fetch',async()=>{throw Error('network');});
+  const route=createReferencePreviewRoute({appOrigin:origin,resolveActor:async()=>({userId:projectId,token:'token'}),ownsProject:async(_,id)=>id===projectId});
   assert.equal((await route(request({projectId,previewUrl:'https://localhost/secret.jpg',consent:true}))).status,400);
   assert.equal((await route(request({projectId,previewUrl,consent:false}))).status,400);
   assert.equal((await route(request({projectId:otherProject,previewUrl,consent:true}))).status,404);
-  assert.equal(calls,0);
   const response=await route(request({projectId,previewUrl,consent:true}));
-  assert.equal(response.status,200);assert.equal(response.headers.get('content-type'),'image/jpeg');assert.equal(options.redirect,'error');assert.equal(calls,1);
+  assert.equal(response.status,410);
+  assert.deepEqual(await response.json(),{error:'pinterest_disconnected_retired'});
+  assert.equal(response.headers.get('cache-control'),'no-store');
+  assert.equal(outgoing.mock.callCount(),0);
 });
 test('metadados da referência preservam origem e rejeitam links fora da fonte',async()=>{
   const {referenceSchema}=await import('../lib/studio-domain.ts');

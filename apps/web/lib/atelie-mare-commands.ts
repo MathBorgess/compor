@@ -24,6 +24,7 @@ export async function readForm(request:Request) {
 function actionFor(task:FormDataEntryValue|null, input:FormData){
   if(task==='A'||task==='B'||task==='C')return {kind:'choose',choice:task};
   if(task==='font-selected'||task==='font-cleared')return {kind:'font',status:task==='font-selected'?'selected':'cleared'};
+  if(task==='image')return {kind:'image',imageId:input.get('imageId')};
   if(task==='apply')return {kind:'title',title:campaignTitles.find(title=>title===input.get('title'))};
   if(task==='undo')return {kind:'undo'};
 }
@@ -42,7 +43,7 @@ export async function submitReview(input:FormData,projectId:string,review:Campai
   if(!command.success)return invalid();
   const result=await run(command.data);
   if(result.status==='applied'||result.status==='approved_variant'){
-    const section=task==='approve_variant'?'provas':task==='apply'||task==='undo'?'editar':
+    const section=task==='approve_variant'||task==='image'?'provas':task==='apply'||task==='undo'?'editar':
       action?.kind==='choose'?'rotas':action?.kind==='font'?'referencias':'contrato';
     return new Response(null,{status:303,headers:{...headers,Location:`${endpoint}?projectId=${projectId}#${section}`}});
   }

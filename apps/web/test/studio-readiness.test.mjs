@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {loadStudioFeedback} from '../lib/studio-feedback.ts';
 import {loadReadinessFeedback} from '../lib/studio-readiness.ts';
 import {recordVisualFeedback} from '../lib/studio-visual-feedback.ts';
 import {createStudioState,createPost,addReference,prepareAdjustment} from '../lib/studio-state.ts';
@@ -39,4 +40,23 @@ test('falhas não transformam seleção em confirmação',async()=>{
 test('referência gerada exige a imagem e o projeto exatos',async()=>{
  const result=await loadReadinessFeedback(projectId,[image],reader([imageSignal(),imageSignal({id:id(13),imageId:id(99),comment:'Outra imagem'})],[]));
  assert.equal(result.availability,'available');assert.deepEqual(result.referenceFeedback,[{referenceId:imageRef,text:'Prefiro traços suaves'}]);assert.deepEqual(result.accountHints,[]);
+});
+
+test('novas seleções não consultam o histórico de pins para planejar',async()=>{
+ const calls=[];
+ const loaded=await loadReadinessFeedback(projectId,[image],async path=>{calls.push(path);return Response.json({signals:[imageSignal()]});});
+ assert.deepEqual(calls,['/api/studio/explorations/signals']);
+ assert.equal(loaded.availability,'available');
+ assert.equal((await loadReadinessFeedback(projectId,[image],async()=>{throw Error('offline');})).availability,'unavailable');
+});
+
+test('o chat lê apenas comentários de imagens geradas mesmo com um pin antigo no estado',async()=>{
+ const paths=[];
+ const result=await loadStudioFeedback(projectId,[pin,image],async(path,options)=>{
+  paths.push(path);
+  const {pieceId}=JSON.parse(options.body);
+  return Response.json({signals:pieceId?[imageSignal({pieceId})]:[]});
+ },pieceId);
+ assert.deepEqual(paths,Array(2).fill('/api/studio/explorations/signals'));
+ assert.deepEqual(result,{referenceFeedback:[{referenceId:imageRef,text:'Prefiro traços suaves'}],accountHints:[],availability:'available'});
 });

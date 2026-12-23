@@ -195,6 +195,38 @@ test('turno visual exige autorização, bytes íntegros e nenhum envio paralelo 
  assert.equal(created.body.input[0].content.filter(item=>item.type==='input_image').length,1);
  assert.equal(created.body.input[0].content.find(item=>item.type==='input_image').image_url,`data:image/png;base64,${visualImages[0].data}`);
 });
+test('chat não envia Pins desconectados em texto, seleção automática ou manifesto externo',async()=>{
+ const source={originUrl:'https://www.pinterest.com/pin/123/',board:'exemplo/cartazes'};
+ const context={...body.context,references:[{id:request2,source}]};
+ const external={...visualInput,externalConsent:true,entries:[{...visualInput.entries[0],inputOrigin:'external',source}]};
+ for(const [options,input] of [
+  [{},{...body,context}],
+  [{},{...body,context,referenceImages:visualImages}],
+  [{},{...body,op:'reference_selection',message:undefined,context,referenceImages:visualImages}],
+  [signedVisuals,{...signedTurn,context}],
+  [signedVisuals,{...signedTurn,visualInput:external}],
+ ]){
+  const f=fixture(options);
+  assert.equal((await f.chat(request(input))).status,400);
+  assert.equal(f.records.size,0);
+  assert.equal(f.calls.length,0);
+ }
+});
+test('uploads e imagens geradas continuam disponíveis e o bloqueio de Pins preserva consultas anteriores',async()=>{
+ const f=fixture();
+ const references=[{id:request2,source:{kind:'local-upload'}},{id:attemptId,source:{kind:'generated',projectId,imageId:attemptId}}];
+ const referenceImages=[...visualImages,{...visualImages[0],id:attemptId}];
+ const input={...body,context:{...body.context,references},referenceImages};
+ assert.equal((await f.chat(request(input))).status,202);
+ assert.equal(f.calls[0].body.input[0].content.filter(item=>item.type==='input_image').length,2);
+ const pin={id:request2,source:{originUrl:'https://www.pinterest.com/pin/123/',board:'exemplo/cartazes'}};
+ assert.equal((await f.chat(request({...body,requestId:request2,context:{...body.context,references:[pin]}}))).status,400);
+ f.set({status:'idle',turnState:'completed'});
+ const result=await f.chat(request({op:'poll',apiKey,projectId,requestId}));
+ assert.equal((await result.json()).status,'completed');
+ assert.equal(f.calls.filter(call=>call.method==='POST').length,1);
+ assert.equal(f.records.size,1);
+});
 test('flag visual sem dependências bloqueia novo envio antes da reserva e preserva consulta',async()=>{
  const f=fixture({selectedVisualsRequired:true,selectedVisualsEnabled:false});
  assert.equal((await f.chat(request(body))).status,503);assert.equal(f.calls.length,0);assert.equal(f.records.size,0);

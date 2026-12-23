@@ -29,7 +29,7 @@ test('etapa da pessoa compradora permite lacunas e preserva informações com fo
   await writeFile(resolve(fixture, 'lib/studio-carousel-contract.ts'), await readFile(new URL('../lib/studio-carousel-contract.ts', import.meta.url)));
   await writeFile(resolve(fixture, 'lib/schema.ts'), await readFile(new URL('../lib/schema.ts', import.meta.url)));
   await writeFile(resolve(fixture, 'lib/post-catalog.ts'), await readFile(new URL('../lib/post-catalog.ts', import.meta.url)));
-  await writeFile(resolve(fixture, 'lib/reference-exploration-contract.ts'), await readFile(new URL('../lib/reference-exploration-contract.ts', import.meta.url)));
+  await writeFile(resolve(fixture, 'lib/pin-urls.ts'), await readFile(new URL('../lib/pin-urls.ts', import.meta.url)));
   await writeFile(resolve(fixture, 'lib/current-exploration-feedback.ts'), await readFile(new URL('../lib/current-exploration-feedback.ts', import.meta.url)));
   await writeFile(resolve(fixture, 'lib/phoenix/catalog.ts'), await readFile(new URL('../lib/phoenix/catalog.ts', import.meta.url)));
   await writeFile(resolve(fixture, 'app/page.jsx'), `"use client";

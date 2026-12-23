@@ -9,7 +9,8 @@ import {audienceResolution} from '../lib/studio-context.ts';
 import {createParallelJournalStore} from '../lib/parallel-exploration-journal.ts';
 import { markBeforeDispatch } from "../lib/exploration-pending";
 import { BATCH_SIZE,pendingSchema,readBatchProgress,recordBatchCompletion,nextBatch,freezeBatchWait,resumeBatchWait,reviewBatchProgress,resumeAfterFeedback,selectedExplorationKey,type BatchProgress } from "../lib/exploration-batch";
-import {readExplorationGate,readExplorationSignals,planningCriteria,planningFeedback} from '../lib/exploration-feedback.ts';
+import {readExplorationGate,readExplorationSignals,planningCriteria} from '../lib/exploration-feedback.ts';
+import {currentGeneratedFeedback} from '../lib/generated-feedback-contract.ts';
 import {postContext} from '../lib/studio-post-context.ts';
 import {explorationClosureReasons,explorationImageOutcomes,explorationProviderOutcomes,explorationQualityReasons} from '../lib/exploration-image-outcome.ts';
 
@@ -214,7 +215,7 @@ export function useExplorationLoop(props: LoopProps) {
               localStorage.setItem(batchKey(props.projectId),JSON.stringify(progress));
               setAwaitingFeedback(true);setPhase('idle');setCountdown(null);return;
             }
-            const {generatedSignals,referenceSignals}=await readExplorationSignals(props.projectId,props.conversationId||'references',fetch,cancel.signal);
+            const generatedSignals=await readExplorationSignals(props.projectId,props.conversationId||'references',fetch,cancel.signal);
             const latestState=current.current.getState();
             if(!active || cancel.signal.aborted || !latestState)return;
             const engaged=new Set(generatedSignals.filter(item=>item.projectId===props.projectId&&(item.action==='selected'||Boolean(item.comment.trim()))).map(item=>item.imageId));
@@ -225,7 +226,7 @@ export function useExplorationLoop(props: LoopProps) {
             if(progress.awaitingFeedback) { setAwaitingFeedback(true);setPhase('idle');setCountdown(null);return; }
             const sequence=progress.sequence;
             const {accepted,rejected}=planningCriteria(state.direction);
-            const feedback=planningFeedback(generatedSignals,referenceSignals);
+            const feedback=currentGeneratedFeedback(generatedSignals);
             const audience=audienceResolution(latestState);
             if(audience.status==='conflict')return;
             const { prompt,composition,contrast } = createExplorationPrompt({ idea:current.current.idea??'', offer: latestState.brief.offer, audience: audience.value, facts:latestState.offerFacts?.map(({label,value,status})=>({label,value,status})), goal: latestState.brief.action, direction: latestState.brief.direction, accepted, rejected, feedback, sequence });

@@ -150,7 +150,7 @@ test('designer percorre Ateliê Maré, edita e reabre a prova no Chromium', {ski
       const button=page.getByRole('button',{name,exact:true});
       assert.equal(await button.getAttribute('aria-pressed'),String(index<count),name);
       assert.equal(await button.isDisabled(),index<count,name);
-      assert.equal(statuses[index].trim(),index<count?'Aprovada':'Pendente',name);
+      assert.equal(statuses[index].trim(),index<count?'Peça aprovada':'Aprovação pendente',name);
     }
   };
   const assertFeedbackVisible=async section=>{
@@ -279,7 +279,7 @@ test('designer percorre Ateliê Maré, edita e reabre a prova no Chromium', {ski
   }),[['loaded'],true]);
   await svgPage.close();
   await page.getByLabel('SVG exportado pelo Ateliê').setInputFiles({name:'atelie.svg',mimeType:'image/svg+xml',buffer:original});
-  await click('Reabrir e conferir');await visible('Arte reaberta: Mesa Aberta · Oficina para iniciantes');
+  await click('Reabrir e conferir');await visible('Título original: Oficina para iniciantes');
   await assertFeedbackVisible('editar');
   await shot('editar','07-reabertura-svg');
   await page.getByLabel('Novo título portátil').selectOption(title);
@@ -322,10 +322,10 @@ test('designer percorre Ateliê Maré, edita e reabre a prova no Chromium', {ski
     }
   }
   assert.match(markdown,new RegExp('aprovado · v'+approvedVersion));
-  await visible('Exportações da versão aprovada v'+approvedVersion+'.');
+  await visible('Exportações do contrato aprovado · v'+approvedVersion+'.');
   assert.equal(await page.getByRole('button',{name:'Aplicar só o título'}).count(),0);
   await page.getByLabel('SVG exportado pelo Ateliê').setInputFiles({name:'atelie.svg',mimeType:'image/svg+xml',buffer:original});
-  await click('Reabrir e conferir');await visible('Arte reaberta: Mesa Aberta · Oficina para iniciantes');
+  await click('Reabrir e conferir');await visible('Título original: Oficina para iniciantes');
   await page.getByLabel('Novo título portátil').selectOption(title);
   const [draftDownload]=await Promise.all([page.waitForEvent('download'),click('Baixar SVG com título editado')]);
   assert.deepEqual(await reopenAtelieSvg(await readFile(await draftDownload.path(),'utf8')),{choice:'A',title,proof:'poster1'});
@@ -338,7 +338,7 @@ test('designer percorre Ateliê Maré, edita e reabre a prova no Chromium', {ski
     assert.equal(result.status,'applied');
   }
   await open();
-  await visible('Exportações da versão aprovada v'+approvedVersion+'.');
+  await visible('Exportações do contrato aprovado · v'+approvedVersion+'.');
   assert.equal(await page.locator('#rota-historico li').count(),30);
   assert.deepEqual(await exportLinks(page,approvedVersion),links);
 
@@ -365,4 +365,60 @@ test('designer percorre Ateliê Maré, edita e reabre a prova no Chromium', {ski
   await click('Reabrir como rascunho',second);
   assert.equal(await second.locator('[data-mare-export], [data-mare-proof]').count(),0);
   await second.close();
+});
+
+test('PNG e SVG usam a exploração da revisão, sem cache compartilhado nem fallback',async()=>{
+  const ids=['11111111-2222-4333-8444-555555555555','22222222-2222-4333-8444-555555555555'];
+  const colors=['#0055ff','#00cc33'];
+  let missing=false;
+  const handler=atelieMareWorkspace({
+    resolveActor:async()=>({userId:projectId,token:'local'}),
+    store:{execute:async(_actor,{version})=>({status:'found',projectId,version,
+      contract:{review:'approved',workspace:{title,choice:'A',imageId:ids[version-1]}}})},
+    images:{read:async(_actor,scope,id)=>{
+      assert.equal(scope,projectId);
+      if(missing)throw Error("unavailable");
+      const png=await sharp({create:{width:128,height:128,channels:3,background:colors[ids.indexOf(id)]}}).png().toBuffer();
+      return new Response(png);
+    }},
+  });
+  const get=(version,format)=>handler(new Request('http://localhost/?projectId='+projectId+'&asset=poster1-'+format+'&version='+version));
+  for(const version of [2,1]){
+    const svg=await (await get(version,'svg')).text();
+    const png=Buffer.from(await (await get(version,'png')).arrayBuffer());
+    for(const bytes of [png,Buffer.from(svg)]){
+      const pixel=await sharp(bytes).extract({left:540,top:645,width:1,height:1}).removeAlpha().raw().toBuffer();
+      assert.ok(version===1?pixel[2]>245:pixel[1]>190, 'a cor da mídia deve acompanhar a revisão');
+    }
+  }
+  missing=true;
+  assert.equal((await get(1,'png')).status,503);
+});
+
+test('reabrir o SVG de exemplo valida a revisão sem ler a imagem privada atual',async()=>{
+  const proof={status:'found',projectId,version:2,
+    contract:{review:'approved',workspace:{choice:'A',title,imageId:'11111111-2222-4333-8444-555555555555'}}};
+  const requests=[];
+  let mediaReads=0;
+  const handler=atelieMareWorkspace({
+    resolveActor:async()=>({userId:projectId,token:'local'}),
+    store:{execute:async(_actor,input)=>{
+      requests.push(input);
+      return input.version===3?{status:'not_found'}:proof;
+    }},
+    images:{read:async()=>{mediaReads++;return new Response(null,{status:404});}},
+  });
+  const get=(asset,version=2,example=true)=>handler(new Request(
+    `http://localhost/?projectId=${projectId}&asset=${asset}&version=${version}&title=${encodeURIComponent(baseline)}${example?'&original=example':''}`));
+  const reopened=await get('poster1-reopen-B');
+  assert.equal(reopened.status,200);
+  assert.equal(await reopened.text(),await atelieSvg('B',baseline,'poster1'));
+  assert.deepEqual(requests,[{op:'proof',projectId,version:2}]);
+  assert.equal((await get('poster1-reopen-B',1)).status,404);
+  assert.equal((await get('poster1-reopen-B',3)).status,404);
+  assert.equal(mediaReads,0);
+
+  assert.equal((await get('poster1-reopen-B',2,false)).status,503);
+  for(const asset of ['poster1','poster1-svg','poster1-png'])assert.equal((await get(asset)).status,503);
+  assert.equal(mediaReads,4);
 });

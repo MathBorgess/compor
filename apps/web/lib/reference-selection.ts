@@ -1,6 +1,6 @@
 import * as z from './schema.ts';
 import {exploredReferenceSchema,type ExploredReference} from './reference-exploration-contract.ts';
-import {confirmExternalReferenceSelection} from './studio-reference-client.ts';
+import {confirmExternalReferenceSelection} from './legacy-reference-client.ts';
 type Selection={userId:string;projectId:string;pieceId?:string;reference:ExploredReference;commit:()=>Promise<void>};
 const pendingSchema=z.strictObject({id:z.uuid(),reference:exploredReferenceSchema});
 

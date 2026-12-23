@@ -1,10 +1,15 @@
+import sharp from 'sharp';
+import {createExplorationImageRoute} from '../lib/exploration-image-route.ts';
+import {createExplorationImageStore} from '../lib/exploration-image-store.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createServer} from 'node:https';
 import {createServer as socketServer,request as httpRequest} from 'node:http';
 import {execFileSync,spawn} from 'node:child_process';
 import {once} from 'node:events';
-import {randomUUID} from 'node:crypto';
+import {createHash,randomUUID} from 'node:crypto';
+import {carouselPlanJson} from '../lib/carousel-plan-json.ts';
+import {carouselPlanFor} from '../lib/studio-carousel-client.ts';
 import {mkdtemp,readFile,readdir,rm,mkdir,writeFile} from 'node:fs/promises';
 import {homedir} from 'node:os';
 import {join} from 'node:path';
@@ -68,7 +73,7 @@ test('Ateliê Maré · Chromium, Supabase local completo e MCP autenticado',{ski
   const app=spawn(process.execPath,['node_modules/next/dist/bin/next','dev','-H','127.0.0.1','-p',String(port)],{
     cwd:new URL('../',import.meta.url),stdio:['ignore','pipe','pipe'],
     env:{PATH:process.env.PATH,HOME:process.env.HOME,NEXT_TELEMETRY_DISABLED:'1',NODE_EXTRA_CA_CERTS:pem,
-      COMPOR_LOCAL_AUTH_ENABLED:'true',APP_ORIGIN:origin,SUPABASE_URL:`https://127.0.0.1:${gateway.address().port}`,
+      COMPOR_LOCAL_AUTH_ENABLED:'true',COMPOR_PRIVATE_IMAGES_ENABLED:'true',APP_ORIGIN:origin,SUPABASE_URL:`https://127.0.0.1:${gateway.address().port}`,
       SUPABASE_PUBLISHABLE_KEY:key,COMPOR_TEST_NEXT_DIST_DIR:'.next-mare-local-e2e'},
   });
   let startup='';
@@ -173,7 +178,7 @@ test('Ateliê Maré · Chromium, Supabase local completo e MCP autenticado',{ski
       await page.setViewportSize(viewport);
       const panel=page.locator(selector);
       await panel.scrollIntoViewIfNeeded();
-      await decoded(panel.locator('img'));
+      await decoded(panel.locator('img:visible'));
       // O main tem rolagem própria. Amplie só a altura da captura para incluir o painel inteiro.
       const extra=await panel.evaluate(async element=>{
         await document.fonts.ready;
@@ -256,8 +261,10 @@ test('Ateliê Maré · Chromium, Supabase local completo e MCP autenticado',{ski
   await t.test('list_piece_versions preserva carrosséis legado e governado',async()=>{
     const frames=[1,2,3].map(position=>({id:randomUUID(),position,role:'Quadro',headline:'Argila',body:'',visualCue:'',assetId:null}));
     const legacy={headline:'Argila',price:'R$ 180',date:'',caption:'Ateliê Maré',captionOrigin:'user',format:'carousel',visualInvariants:'Aro inteiro',frames};
-    const governed={...legacy,carouselPlan:{mode:'editorial_art',tokens:{light:'#FAF0E6'},slides:frames.map(({id})=>({frameId:id,layout:'framed_plate',alt:'Argila'}))},
-      carouselRender:{planSha256:'a'.repeat(64),frames:frames.map(({id})=>({frameId:id,sha256:'b'.repeat(64),alt:'Argila'}))}};
+    const planned={...legacy,carouselPlan:{mode:'editorial_art',tokens:{light:'#FAF0E6'},slides:frames.map(({id})=>({frameId:id,layout:'framed_plate',alt:'Argila'}))}};
+    // GET /api/pieces checks the render against the plan even when opening a different post.
+    const planSha256=createHash('sha256').update(carouselPlanJson(carouselPlanFor(planned))).digest('hex');
+    const governed={...planned,carouselRender:{planSha256,frames:frames.map(({id})=>({frameId:id,sha256:'b'.repeat(64),alt:'Argila'}))}};
     psql(`insert into public.piece_versions(project_id,piece_id,version,content) values ('${projectId}','${pieceId}',1,$seed$${JSON.stringify(legacy)}$seed$),('${projectId}','${pieceId}',2,$seed$${JSON.stringify(governed)}$seed$)`);
     const result=await tool(client,'list_piece_versions',{projectId,pieceId});
     assert.deepEqual(result.structuredContent?.versions?.map(row=>row.content),[legacy,governed]);
@@ -283,7 +290,7 @@ test('Ateliê Maré · Chromium, Supabase local completo e MCP autenticado',{ski
     await page.getByLabel('SVG exportado pelo Ateliê').setInputFiles({name:'atelie.svg',mimeType:'image/svg+xml',buffer:svg});
     await measure('Reabrir SVG',async()=>{
       await click(page,'Reabrir e conferir');
-      await notice(page,'Arte reaberta: Mesa Aberta · '+title);
+      await notice(page,'Título original: '+title);
       await decoded(page.locator('#editar img'));
     });
     const reopening=performance.now()-started;
@@ -399,6 +406,140 @@ test('Ateliê Maré · Chromium, Supabase local completo e MCP autenticado',{ski
       assert.equal(await page.locator('main').getAttribute('data-mare-version'),String(receipt.version));
       assert.equal(sent.length,1);
     }finally{await page.unroute(workspaceRequest,loseAfterCommit);}
+  });
+  await t.test('a mídia da exploração acompanha a revisão nos dois downloads e na edição portátil',async()=>{
+    const store=createExplorationImageStore({service:status.API_URL,key});
+    const generate=async(_actor,_key,color)=>sharp(Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="750">
+      <defs><linearGradient id="glaze"><stop stop-color="#142132"/><stop offset=".5" stop-color="${color}"/><stop offset="1" stop-color="#142132"/></linearGradient></defs>
+      <rect width="1080" height="750" fill="#edd4ac"/><path d="M0 480L1080 330V750H0Z" fill="#d8ac7e"/>
+      <ellipse cx="610" cy="600" rx="306" ry="45" fill="#583c32" opacity=".4"/>
+      <path d="M419 138Q468 217 357 280C246 348 313 540 406 600Q540 650 674 600C767 540 834 348 723 280Q612 217 661 138Z" fill="url(#glaze)"/>
+      <ellipse cx="540" cy="138" rx="121" ry="33" fill="#241c23" stroke="${color}" stroke-width="12"/>
+      </svg>`)).png().toBuffer();
+    const route=createExplorationImageRoute({appOrigin:origin,store,generate,
+      resolveActor:async()=>({userId:owner.id,token:owner.token}),ownsProject:async(_,id)=>id===projectId});
+    const ids=[randomUUID(),randomUUID()];
+    for(const [index,prompt] of ['#2266ff','#38cc77'].entries()){
+      const response=await route.post(new Request(origin+'/api/studio/explorations',{method:'POST',
+        headers:{origin,'Content-Type':'application/json','x-compor-openai-key':'sk-'+randomUUID()},
+        body:JSON.stringify({projectId,requestId:ids[index],prompt})}));
+      assert.equal((await response.json()).status,'completed');
+    }
+    const choose=async(target,ordinal)=>{
+      await target.goto(workspace);
+      await target.getByText('Escolher imagem da Exploração').click();
+      await decoded(target.locator('#provas details img'));
+      if(ordinal===1)await screenshot('08-escolha','#provas');
+      await click(target,'Usar imagem · '+ordinal);
+      const current=await scoped(client,{op:'proof'});
+      assert.equal(current.contract.workspace.imageId,ids[ordinal-1]);
+      return current.version;
+    };
+    const first=await choose(page,1);
+    const checkRevision=async version=>{
+      await notice(page,'Contrato aprovado · Mesa Aberta · v'+version);
+      const proofCards=page.locator('#provas .variant-status');
+      assert.deepEqual(await proofCards.allTextContents(),Array(3).fill('Aprovação pendente'));
+      for(const label of await page.locator('#provas figcaption strong').allTextContents())
+        assert.ok(label.endsWith(' · v'+version));
+    };
+    await checkRevision(first);
+    await screenshot('08-imagem','#provas');
+    assert.equal(await choose(tab,2),first+1);
+    await page.bringToFront();
+    const download=async(target,name)=>{
+      const [file]=await Promise.all([target.waitForEvent('download'),target.getByRole('link',{name,exact:true}).first().click()]);
+      return readFile(await file.path());
+    };
+    const png=await download(page,'PNG plano'),svg=await download(page,'SVG editável');
+    const check=async(bytes,channel)=>{
+      const pixel=await sharp(bytes).extract({left:540,top:645,width:1,height:1}).removeAlpha().raw().toBuffer();
+      assert.ok(pixel[channel]>185, 'cor da imagem escolhida: '+pixel.toString('hex'));
+    };
+    await check(png,2);
+    await check(svg,2);
+    assert.ok(svg.includes('data-version="'+first+'"'));
+    assert.ok(svg.includes('xlink:href="data:image/jpeg;base64,'));
+    await tab.bringToFront();
+    const nextPng=await download(tab,'PNG plano'),nextSvg=await download(tab,'SVG editável');
+    await check(nextPng,1);
+    await check(nextSvg,1);
+    assert.ok(nextSvg.includes('data-version="'+(first+1)+'"'));
+    await page.bringToFront();
+    await page.reload();
+    await checkRevision(first+1);
+    await screenshot('08-segunda','#provas');
+    await notice(page,'Guarde o SVG original. O Compor não reabre cópias editadas em outro programa.');
+    const reopen=async buffer=>{
+      await page.getByLabel('SVG exportado pelo Ateliê').setInputFiles({name:'prova.svg',mimeType:'image/svg+xml',buffer});
+      await click(page,'Reabrir e conferir');
+    };
+    await reopen(svg);
+    await page.getByLabel('Novo título portátil').selectOption({index:0});
+    await notice(page,'Projeto atual · v'+(first+1));
+    await notice(page,'SVG reaberto · Cartaz 01 · Mesa Aberta · v'+first);
+    await screenshot('09-original','#editar');
+    const [edited]=await Promise.all([page.waitForEvent('download'),page.getByRole('button',{name:'Baixar cópia da v'+first+' com novo título',exact:true}).click()]);
+    const portable=await readFile(await edited.path());
+    await check(portable,2);
+    assert.equal((await scoped(client,{op:'read'})).version,first+1);
+    for(const version of [first,first+1])assert.deepEqual((await scoped(client,{op:'approvals',version})).proofs,[]);
+    const unchanged=file=>file.toString().replace(/<text id="titulo"[\s\S]*?<\/text>/,'TITLE');
+    assert.notEqual(svg.toString(),portable.toString());
+    assert.equal(unchanged(portable),unchanged(svg));
+    await reopen(Buffer.from(svg.toString().replace('R$ 180','R$ 190')));
+    await notice(page,'SVG não reconhecido. Nenhum arquivo ou contrato foi alterado.');
+    if(screens){
+      await writeFile(join(screens,'fonte.png'),await generate(null,null,'#2266ff'));
+      await writeFile(join(screens,'cartaz.png'),png);
+      await writeFile(join(screens,'cartaz.svg'),svg);
+      await writeFile(join(screens,'editado.svg'),portable);
+      await writeFile(join(screens,'segunda-aba.png'),nextPng);
+      await writeFile(join(screens,'segunda-aba.svg'),nextSvg);
+    }
+  });
+  await t.test('o projeto com carrosséis retoma o post do link após falha de leitura e preserva o rascunho',async()=>{
+    const story=await context.newPage();
+    try{
+      const remote=randomUUID(),link=origin+'/projetos/'+projectId+'/posts/'+remote;
+      const created=await context.request.post(origin+'/api/posts',{headers:{origin},data:{projectId,pieceId:remote,name:'Oficina auditada'}});
+      assert.ok(created.ok());
+      const unexpected=[];
+      story.on('request',request=>{
+        const path=new URL(request.url()).pathname;
+        if(request.method()==='POST'&&['/api/posts','/api/studio/chat','/api/images'].includes(path))unexpected.push(path);
+      });
+      let offline=true;
+      await story.route('**/api/pieces?*',route=>offline?route.fulfill({status:503,json:{error:'unavailable'}}):route.continue());
+      const button=name=>story.getByRole('button',{name,exact:true});
+      const text=story.getByRole('textbox',{name:'O que você quer criar?',exact:true});
+      await story.goto(link);
+      await button('Tentar novamente').waitFor();
+      assert.equal(story.url(),link);
+      offline=false;
+      const recovered=story.waitForResponse(response=>new URL(response.url()).pathname==='/api/pieces');
+      await button('Tentar novamente').click();
+      const response=await recovered;
+      assert.equal(response.status(),200);
+      assert.equal((await response.json()).versions.filter(item=>item.piece_id===pieceId).length,2);
+      await text.waitFor();
+      assert.equal(story.url(),link);
+      await story.getByText(/^Sem histórico local/).waitFor();
+      await button('Posts do projeto').click();
+      await button('Criar novo post').click();
+      await text.fill('Rascunho com argila e torno');
+      await story.waitForURL(url=>url.pathname.includes('/posts/')&&url.href!==link);
+      const local=story.url();
+      await button('Todos os projetos').click();
+      await story.getByRole('button',{name:/Ateliê Maré — E2E.*Abrir projeto/}).click();
+      await story.waitForURL(local);
+      assert.equal(await text.inputValue(),'Rascunho com argila e torno');
+      await story.setViewportSize(mobile);
+      await story.reload();
+      assert.equal(await text.inputValue(),'Rascunho com argila e torno');
+      assert.equal(story.url(),local);
+      assert.deepEqual(unexpected,[]);
+    }finally{await story.close();}
   });
   await t.test('troca de conta e revogação do token antigo',async()=>{
     assert.ok((await signOut(context)).ok());

@@ -18,7 +18,7 @@ export function createReferenceSelectionCoordinator({store,client=createReferenc
    const local=await store.readReferenceAuthority(scope);
    if(local.pending)return {status:'pending'};
    if(!local.confirmed)return {status:'unavailable'};
-   if(JSON.stringify(referenceSelectionProjection(local.state))!==JSON.stringify(local.confirmed.selection))return {status:'conflict'};
+   if(JSON.stringify(referenceSelectionProjection(local.state,local.confirmed.selection))!==JSON.stringify(local.confirmed.selection))return {status:'conflict'};
    return {status:'ready',revision:local.confirmed.revision};
   }catch{return {status:'unavailable'};}
  }
@@ -28,7 +28,7 @@ export function createReferenceSelectionCoordinator({store,client=createReferenc
    if((await store.readReferenceAuthority(scope)).pending)return {status:'pending'};
    const remote=await client.read(scope.projectId);
    const local=await store.readReferenceAuthority(scope);if(local.pending)return {status:'pending'};
-   const projection=referenceSelectionProjection(local.state);
+   const projection=referenceSelectionProjection(local.state,local.confirmed?.selection);
    if(JSON.stringify(await referenceSelectionPublic(projection))!==JSON.stringify(remote.state))return {status:'conflict'};
    await store.establishReferenceAuthority(scope,local.state.revision,remote.revision,projection);
    return {status:'ready',revision:remote.revision};

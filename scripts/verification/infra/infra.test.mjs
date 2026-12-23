@@ -10,7 +10,7 @@ import { FIXTURE_USERS, FIXTURE_OPENAI_KEY } from './stack.mjs';
 
 test('manifest refuses a changed migration instead of reporting the pinned schema', async t => {
   const expected = await verifyMigrations();
-  assert.equal(expected.migrations.length, 64);
+  assert.equal(expected.migrations.length, 65);
   const root = await mkdtemp(join(tmpdir(), 'compor-infra-migration-negative-'));
   t.after(() => rm(root, { recursive: true, force: true }));
   await mkdir(join(root, 'supabase/migrations'), { recursive: true });
@@ -447,6 +447,11 @@ test('campaign proofs outlive the history window and variant approvals belong to
   await db.query('insert into auth.users(id) values ($1),($2)', [owner, other]);
   await db.query('insert into auth.sessions(id,user_id) values ($1,$2),($3,$4)', [session, owner, otherSession, other]);
   await db.query("insert into public.projects(id,owner_id,title) values ($1,$2,'Proofs')", [projectId, owner]);
+  const image = randomUUID(), pending = randomUUID(), foreign = randomUUID(), anotherProject = randomUUID();
+  await db.query("insert into public.projects(id,owner_id,title) values ($1,$2,'Other')", [anotherProject, owner]);
+  await db.query(`insert into public.exploration_images(id,owner_id,project_id,prompt_digest,state,ordinal)
+    values ($1,$4,$5,repeat('a',64),'completed',1), ($2,$4,$5,repeat('b',64),'running',2),
+           ($3,$4,$6,repeat('c',64),'completed',3)`, [image, pending, foreign, owner, projectId, anotherProject]);
   await db.exec('set role authenticated');
   const as = (sub, sessionId) => db.query("select set_config('request.jwt.claims',$1,false)", [JSON.stringify({
     role: 'authenticated', sub, session_id: sessionId, exp: Math.floor(Date.now() / 1000) + 3600,
@@ -519,6 +524,17 @@ test('campaign proofs outlive the history window and variant approvals belong to
   assert.deepEqual(await approvals(), invalid);
   assert.deepEqual(await approve(undefined, 'banner'), invalid);
   assert.deepEqual(await approve(36, 'invalid'), invalid);
+  const select = imageId => ({ op: 'review_contract', commandId: randomUUID(), expectedVersion: 36,
+    review: 'approved', facts: newer.contract.facts, action: {kind: 'image', imageId} });
+  for (const id of [pending, foreign, randomUUID()]) assert.deepEqual(await execute(select(id)), invalid);
+  const pick = select(image);
+  const selected = await execute(pick);
+  assert.equal(selected.version, 37);
+  assert.deepEqual(await execute(pick), selected);
+  assert.deepEqual(await execute(select(image)), { status: 'conflict', currentVersion: 37 });
+  assert.deepEqual((await approvals(37)).proofs, []);
+  assert.equal((await proof(37)).contract.workspace.imageId, image);
+  assert.equal((await proof(36)).contract.workspace.imageId, undefined);
   assert.deepEqual(await execute({ op: 'proof', extra: true }), invalid);
   assert.deepEqual(await execute({ op: 'approve_variant', expectedVersion: 36, proof: 'poster1', extra: true }), invalid);
 });

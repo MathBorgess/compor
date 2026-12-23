@@ -11,7 +11,7 @@ import { brandImages, entryCopy, entryDraftStorage } from "../lib/entry-content"
 // The proxy serves the public entry separately. Mount the studio only after the identity check.
 import StudioApp, { ReferenceOnboarding } from "./studio-app";
 
-export default function Workspace({ loginAvailable, localAuth = false, developerMode = false, parallelAvailable = false, selectedVisualsAvailable = false, selectedVisualsRequired = false, referenceAuthorityEnabled = false, carouselRenderAvailable = false, referenceOnboardingEnabled = false }: { loginAvailable: boolean; localAuth?: boolean; developerMode?: boolean; parallelAvailable?:boolean;selectedVisualsAvailable?:boolean;selectedVisualsRequired?:boolean;referenceAuthorityEnabled?:boolean;carouselRenderAvailable?:boolean;referenceOnboardingEnabled?:boolean }) {
+export default function Workspace({ loginAvailable, localAuth = false, ...studioFlags }: { loginAvailable: boolean; localAuth?: boolean; developerMode?: boolean; parallelAvailable?:boolean;selectedVisualsAvailable?:boolean;selectedVisualsRequired?:boolean;referenceAuthorityEnabled?:boolean;carouselRenderAvailable?:boolean;referenceOnboardingEnabled?:boolean }) {
   const [objective, setObjective] = useState("");
   const [authState, setAuthState] = useState(loginAvailable ? "checking" : "offline");
   const [authenticatedUser, setAuthenticatedUser] = useState<string | null>(null);
@@ -276,15 +276,9 @@ export default function Workspace({ loginAvailable, localAuth = false, developer
           data-testid="studio-auth-boundary"
         >
           <Suspense key={authenticatedUser} fallback={<StudioLoading>Abrindo seu espaço de criação…</StudioLoading>}>
-            {referenceOnboardingEnabled&&<ReferenceOnboarding active={authState==='connected'} automatic/>}
+            {studioFlags.referenceOnboardingEnabled&&<ReferenceOnboarding active={authState==='connected'} automatic/>}
             <StudioApp
-              developerMode={developerMode}
-              parallelAvailable={parallelAvailable}
-              selectedVisualsAvailable={selectedVisualsAvailable}
-              selectedVisualsRequired={selectedVisualsRequired}
-              referenceAuthorityEnabled={referenceAuthorityEnabled}
-              carouselRenderAvailable={carouselRenderAvailable}
-              referenceOnboardingEnabled={referenceOnboardingEnabled}
+              {...studioFlags}
               userId={authenticatedUser}
               accountLabel={account?.label ?? "Conta conectada"}
               localAccount={account?.local ?? localAuth}
