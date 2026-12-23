@@ -54,3 +54,21 @@ Foi uma medida por operação, na mesma amostra do [ensaio inicial](../../script
 - **Bundle** medido antes e depois com `next analyze` em 58 rotas. Nos sete arquivos JS de cliente com partes atribuídas, a soma comprimida de pares únicos de arquivo e fonte foi de 349.965 para 350.526 bytes. A parte do seletor passou de 2.586 para 3.284 bytes. O analisador não atribuiu módulos de interpretação, classificação, OAuth ou acesso à API ao JavaScript de cliente. O ajuste final de vocabulário foi restrito ao servidor. A métrica do analisador é parcial e não equivale ao orçamento do build.
 
 O build de produção e `quality:performance` passaram no commit da implementação. O JavaScript total ficou em **299.778 de 300.000 bytes gzip**, 625 bytes acima do build anterior e com 222 bytes de margem. A entrada sem sessão teve zero bytes de JavaScript inicial. Nas cinco execuções do Lighthouse, as medianas foram LCP 627 ms, TBT 0 ms e CLS 0,008. Essas medidas não incluem a consulta ao Pinterest. Não houve publicação ou migração remota.
+
+## Integração com o Ateliê Maré no [PR 183](https://github.com/MathBorgess/compor/pull/183)
+
+Em 23/12/2026, `7dd6c3b` reuniu a triagem com a exportação por revisão de `3f19f322`. O Ateliê manteve o [ADR 0111](../adr/0111-imagem-da-prova-atelie.md). A conexão e a triagem passaram aos ADRs 0112 e 0113. Marcar um pin refina a consulta. A exportação continua vinculada à imagem da Exploração que a pessoa escolheu para aquela revisão.
+
+Na pilha local isolada, conferimos as 64 migrações da base e aplicamos somente a migração do Ateliê, `20261223000000`. Os dois testes integrados conferiram as 65 versões em ordem. As 12 verificações do Ateliê passaram com Chromium, MCP e geração simulada, incluindo as imagens distintas de duas abas nos arquivos PNG e SVG e a edição do título após reabrir o SVG original. A cópia temporária do teste usou o contêiner, a porta e o diretório da pilha dedicada. Também passaram os modos manual e CLIP do Pinterest. Os testes usaram contas de teste e provedor simulado.
+
+### Revisão conjunta e regressões
+
+A revisão do Devin indicou três pontos. O navegador reproduziu quatro falhas antes da correção em `8515d70`.
+
+- Ao voltar de outra aba durante a busca, tanto a desconexão quanto a troca de conta podiam deixar passar a resposta antiga. O painel agora cancela a leitura, oculta os dados e revalida a sessão. Uma falha de confirmação também limpa a seleção.
+- Cancelar um refinamento apagava a lista. Ao confirmar a mesma conexão, o teste agora recupera as três imagens na ordem original, a pasta e as duas escolhas. Uma resposta tardia não substitui a lista.
+- Uma referência na quinta pasta pode ficar fora da amostra geral. A orientação agora indica abrir a pasta dos pins. O teste com cinco pastas confirma que a consulta geral recusa o refinamento incompleto e que a consulta restrita usa a seleção. O teto de 32 prévias permanece.
+
+Após o ajuste, passaram 13 testes do painel em Chromium, dentro de 82 testes web focados. O teste optativo do Pinterest rodou separadamente. Os seis controles do curador também passaram, incluindo o caso da quinta pasta acrescentado após a bateria focada. Em uma rodada com suítes concorrentes o refinamento com CLIP real e dados sintéticos respondeu 503. A repetição passou sem alterar prazos ou código. A causa do erro ficou indeterminada. A avaliação na conta Business não foi repetida nesta integração.
+
+O build de produção, tipos, lint e cinco execuções do Lighthouse passaram. Nos arquivos JS medidos pelo gate, o total gzip foi de 299.778 para 299.817 bytes. O script no HTML independente do Ateliê tem mais 2.330 bytes gzip fora da métrica. A soma é 302.147 bytes e não representa a transferência inicial de uma única página. Nenhum orçamento foi alterado.
