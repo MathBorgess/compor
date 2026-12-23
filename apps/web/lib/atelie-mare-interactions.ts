@@ -102,8 +102,9 @@ export const atelieMareInteractions=String.raw`
       status.dataset.error = '';
       if (init.body?.get?.('task') === 'reopen') {
         const alert = document.querySelector('#mare-reopen-error');
-        const preview = document.querySelector('#mare-preview-label');
-        if (preview) preview.textContent = 'Prévia anterior';
+        for (const label of document.querySelectorAll('[data-mare-previous]')) {
+          label.textContent = label.dataset.marePrevious;
+        }
         const reason = response?.headers.get('X-Mare-Error') === 'image-unavailable'
           ? 'A imagem necessária para conferir o SVG está indisponível.' : 'Tente novamente.';
         alert.textContent = 'Não foi possível abrir “' + init.body.get('svg').name + '”. ' + reason;

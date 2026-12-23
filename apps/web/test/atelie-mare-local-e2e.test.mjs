@@ -496,6 +496,8 @@ test('Ateliê Maré · Chromium, Supabase local completo e MCP autenticado',{ski
       await screenshot('10-indisponivel','#editar');
       assert.equal(await heading.textContent(),previous.replace('SVG reaberto','Prévia anterior'));
       assert.equal(await image.getAttribute('src'),src);
+      assert.equal(await page.locator('#editar button[value=portable]').innerText(),
+        'Baixar SVG da prévia anterior com título editado');
       assert.equal(await page.locator('#editar [role=alert]').innerText(),
         'Não foi possível abrir “cartaz.svg”. A imagem necessária para conferir o SVG está indisponível.');
     }finally{unavailableImage=undefined;}

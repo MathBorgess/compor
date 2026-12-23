@@ -291,7 +291,10 @@ test('designer percorre Ateliê Maré, edita e reabre a prova no Chromium', {ski
     'Não foi possível abrir “'+failedName+'”. Tente novamente.');
   assert.equal(await page.getByRole('heading',{name:/^Prévia anterior ·/}).count(),1);
   assert.equal(await page.getByRole('heading',{name:/^SVG reaberto ·/}).count(),0);
+  const portable=page.locator('#editar button[value=portable]');
+  assert.equal(await portable.innerText(),'Baixar SVG da prévia anterior com título editado');
   await click('Reabrir e conferir');
+  assert.equal(await portable.innerText(),'Baixar SVG com título editado');
   assert.equal(await page.locator('#editar [role=alert]:visible').count(),0);
   assert.equal(await page.getByRole('heading',{name:/^SVG reaberto ·/}).count(),1);
   await page.getByLabel('Novo título portátil').selectOption(title);
