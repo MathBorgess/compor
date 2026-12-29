@@ -46,8 +46,12 @@ test('Ateliê Maré · Chromium, Supabase local completo e MCP autenticado',{ski
   const pem=join(scratch,'local.crt'),privateKey=join(scratch,'local.key');
   execFileSync('openssl',['req','-x509','-newkey','rsa:2048','-nodes','-days','1','-keyout',privateKey,'-out',pem,
     '-subj','/CN=127.0.0.1','-addext','subjectAltName=IP:127.0.0.1'],{stdio:'ignore'});
-  let loseCommand,dispatched=false;
+  let loseCommand,dispatched=false,unavailableImage;
   const gateway=createServer({key:await readFile(privateKey),cert:await readFile(pem)},async(request,response)=>{
+    if(unavailableImage&&request.method==='GET'&&request.url.endsWith('/'+unavailableImage+'.png')){
+      response.writeHead(404).end();
+      return;
+    }
     const rpc=request.url==='/rest/v1/rpc/execute_campaign_direction';
     const chunks=[];
     if(rpc)for await(const chunk of request)chunks.push(chunk);
@@ -435,6 +439,7 @@ test('Ateliê Maré · Chromium, Supabase local completo e MCP autenticado',{ski
       assert.equal(current.contract.workspace.imageId,ids[ordinal-1]);
       return current.version;
     };
+    const example=await (await page.request.get(new URL(await page.getByRole('link',{name:'SVG editável'}).first().getAttribute('href'),origin).href)).body();
     const first=await choose(page,1);
     const checkRevision=async version=>{
       await notice(page,'Contrato aprovado · Mesa Aberta · v'+version);
@@ -470,11 +475,34 @@ test('Ateliê Maré · Chromium, Supabase local completo e MCP autenticado',{ski
     await checkRevision(first+1);
     await screenshot('08-segunda','#provas');
     await notice(page,'Guarde o SVG original. O Compor não reabre cópias editadas em outro programa.');
-    const reopen=async buffer=>{
-      await page.getByLabel('SVG exportado pelo Ateliê').setInputFiles({name:'prova.svg',mimeType:'image/svg+xml',buffer});
+    const reopen=async(buffer,name='prova.svg')=>{
+      await page.getByLabel('SVG exportado pelo Ateliê').setInputFiles({name,mimeType:'image/svg+xml',buffer});
       await click(page,'Reabrir e conferir');
     };
+    await reopen(example,'exemplo.svg');
+    const heading=page.locator('#editar h3').last();
+    const previous=await heading.textContent();
+    assert.match(previous,/^SVG reaberto .*sem versão registrada$/);
+    const image=page.getByAltText('Prova portátil reaberta');
+    await decoded(image);
+    const src=await image.getAttribute('src');
+    unavailableImage=ids[0];
+    try{
+      const [failure]=await Promise.all([
+        page.waitForResponse(r=>r.request().method()==='POST'&&r.url().includes(appPath)),
+        reopen(svg,'cartaz.svg'),
+      ]);
+      assert.equal(failure.status(),503);
+      await screenshot('10-indisponivel','#editar');
+      assert.equal(await heading.textContent(),previous.replace('SVG reaberto','Prévia anterior'));
+      assert.equal(await image.getAttribute('src'),src);
+      assert.equal(await page.locator('#editar button[value=portable]').innerText(),
+        'Baixar SVG da prévia anterior com título editado');
+      assert.equal(await page.locator('#editar [role=alert]').innerText(),
+        'Não foi possível abrir “cartaz.svg”. A imagem necessária para conferir o SVG está indisponível.');
+    }finally{unavailableImage=undefined;}
     await reopen(svg);
+    assert.equal(await page.locator('#editar [role=alert]:visible').count(),0);
     await page.getByLabel('Novo título portátil').selectOption({index:0});
     await notice(page,'Projeto atual · v'+(first+1));
     await notice(page,'SVG reaberto · Cartaz 01 · Mesa Aberta · v'+first);

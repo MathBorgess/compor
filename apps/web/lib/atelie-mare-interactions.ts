@@ -26,8 +26,9 @@ export const atelieMareInteractions=String.raw`
     const before = new Map([...controls()].map(control => [control, control.value]));
     review.hidden = true;
     show(label + '… Aguarde a confirmação.');
+    let response;
     try {
-      const response = await fetch(url, {...init, signal: AbortSignal.timeout(15000)});
+      response = await fetch(url, {...init, signal: AbortSignal.timeout(15000)});
       if (!response.ok) throw Error();
       const disposition = response.headers.get('Content-Disposition');
       if (disposition) {
@@ -99,6 +100,19 @@ export const atelieMareInteractions=String.raw`
       notice?.remove();
     } catch {
       status.dataset.error = '';
+      if (init.body?.get?.('task') === 'reopen') {
+        const alert = document.querySelector('#mare-reopen-error');
+        for (const label of document.querySelectorAll('[data-mare-previous]')) {
+          label.textContent = label.dataset.marePrevious;
+        }
+        const reason = response?.headers.get('X-Mare-Error') === 'image-unavailable'
+          ? 'A imagem necessária para conferir o SVG está indisponível.' : 'Tente novamente.';
+        alert.textContent = 'Não foi possível abrir “' + init.body.get('svg').name + '”. ' + reason;
+        alert.hidden = false;
+        show('Falha ao reabrir o SVG.');
+        alert.scrollIntoView({block: 'nearest'});
+        return;
+      }
       uncertain ||= lookup;
       show(uncertain ? 'Resultado pendente. Sua seleção e texto foram mantidos. Consulte a versão antes de reenviar.' :
         'Não foi possível concluir. Sua seleção foi mantida. Tente novamente quando quiser.');

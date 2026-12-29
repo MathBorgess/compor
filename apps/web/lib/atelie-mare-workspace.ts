@@ -50,7 +50,12 @@ async function workspace(request:Request,options:Options){
   };
   const historicalMedia=async(version:number)=>{
     const proof=await pinnedProof(projectId,version,run);
-    return proof&&mediaFor(proof);
+    if(!proof)return;
+    try{return await mediaFor(proof);}
+    catch(error){
+      if(!proof.imageId)throw error;
+      throw new HistoricalImageUnavailable();
+    }
   };
   if(!post&&params.has('asset'))return serveAsset(params,projectId,run,mediaFor);
 
@@ -110,11 +115,19 @@ async function workspace(request:Request,options:Options){
   return documentView({images,projectId,revision,contract,revisions:history.revisions,...proof,soul,notice:notice||receipt,preview,reopened});
 }
 
+class HistoricalImageUnavailable extends Error {}
+
 export function atelieMareWorkspace(options:Options){
   return async(request:Request)=>{
     const start=performance.now();
-    const response=await workspace(request,options).catch(()=>html(
-      '<h1>Não foi possível verificar o resultado</h1><p>Consulte o estado antes de reenviar a alteração.</p>',503));
+    const response=await workspace(request,options).catch(error=>{
+      if(error instanceof HistoricalImageUnavailable){
+        const failure=html('<h1>Imagem da prova indisponível</h1>',503);
+        failure.headers.set('X-Mare-Error','image-unavailable');
+        return failure;
+      }
+      return html('<h1>Não foi possível verificar o resultado</h1><p>Consulte o estado antes de reenviar a alteração.</p>',503);
+    });
     response.headers.append('Server-Timing',`workspace;dur=${(performance.now()-start).toFixed(1)}`);
     return response;
   };

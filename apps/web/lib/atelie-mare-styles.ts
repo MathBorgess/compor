@@ -123,10 +123,10 @@ figure:has([aria-pressed="true"]) .variant-status { color:var(--studio-cobalt); 
   padding-block:12px max(12px, env(safe-area-inset-bottom)); border-top:1px solid currentColor;
 }
 #mare-feedback[data-pending] { background:white }
-#mare-feedback[data-error], #mare-feedback:has(#mare-recover:not([hidden])), [data-mare-notice] {
+#mare-feedback[data-error], #mare-feedback:has(#mare-recover:not([hidden])), :is([data-mare-notice], #mare-reopen-error) {
   color:#822d21; background:#fbefe9;
 }
-[data-mare-notice] { padding:12px; border-radius:8px }
+:is([data-mare-notice], #mare-reopen-error) { padding:12px; border-radius:8px }
 @media (max-width:600px) {
   main { padding-top:12px }
   nav { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)) }
